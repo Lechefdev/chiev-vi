@@ -1,0 +1,407 @@
+# Chiev VI menu translations. One text a line: English | Français | Español | Português | 中文 | العربية
+# make_lang.py turns this into shvi\lang\fr.txt, es.txt, pt.txt, zh.txt, ar.txt. %s and %d are filled in.
+# Weapon models, car makes and models stay as the game names them.
+Settings|Paramètres|Ajustes|Configurações|设置|الإعدادات
+Language|Langue|Idioma|Idioma|语言|اللغة
+The menu's language. Vehicle names follow it in English; in other languages they are the game's own.|La langue du menu. Les noms des véhicules sont ceux du jeu.|El idioma del menú. Los nombres de vehículos son los del juego.|O idioma do menu. Os nomes dos veículos são os do jogo.|菜单语言。车辆名称使用游戏自身的名称。|لغة القائمة. أسماء المركبات كما في اللعبة.
+Menu size|Taille du menu|Tamaño del menú|Tamanho do menu|菜单大小|حجم القائمة
+0.6 to 1.6 times the normal size. Kept for the next sessions.|De 0,6 à 1,6 fois la taille normale. Gardé pour les prochaines sessions.|De 0,6 a 1,6 veces el tamaño normal. Se guarda para las próximas sesiones.|De 0,6 a 1,6 vezes o tamanho normal. Guardado para as próximas sessões.|正常大小的 0.6 到 1.6 倍。下次启动时保留。|من 0.6 إلى 1.6 من الحجم العادي. يُحفظ للجلسات القادمة.
+Keyboard while the menu is open|Clavier quand le menu est ouvert|Teclado con el menú abierto|Teclado com o menu aberto|菜单打开时的键盘|لوحة المفاتيح أثناء فتح القائمة
+The game gets every key|Le jeu reçoit toutes les touches|El juego recibe todas las teclas|O jogo recebe todas as teclas|游戏接收所有按键|اللعبة تستقبل كل المفاتيح
+Menu keys stay in the menu|Les touches du menu restent au menu|Las teclas del menú se quedan en el menú|As teclas do menu ficam no menu|菜单按键只用于菜单|مفاتيح القائمة تبقى للقائمة
+Whole keyboard stays in the menu|Tout le clavier reste au menu|Todo el teclado se queda en el menú|Todo o teclado fica no menu|整个键盘只用于菜单|كل لوحة المفاتيح تبقى للقائمة
+Menu keys: the numpad no longer works the car (turn signals) while the menu is open. A controller is never blocked.|Touches du menu : le pavé numérique ne commande plus la voiture (clignotants) pendant que le menu est ouvert. La manette n'est jamais bloquée.|Teclas del menú: el teclado numérico ya no maneja el coche (intermitentes) con el menú abierto. El mando nunca se bloquea.|Teclas do menu: o teclado numérico deixa de controlar o carro (piscas) com o menu aberto. O comando nunca é bloqueado.|菜单按键：菜单打开时小键盘不再控制车辆（转向灯）。手柄永远不会被屏蔽。|مفاتيح القائمة: لوحة الأرقام لا تتحكم بالسيارة (الإشارات) أثناء فتح القائمة. يد التحكم لا تُحظر أبداً.
+Type to search vehicle lists|Taper pour chercher dans les véhicules|Escribir para buscar vehículos|Digitar para buscar veículos|输入以搜索车辆列表|اكتب للبحث في قوائم المركبات
+Off: the numpad only moves. On: letters and digits search the list (and may move you).|Désactivé : le pavé numérique ne fait que déplacer. Activé : lettres et chiffres cherchent dans la liste (et peuvent te faire bouger).|Desactivado: el teclado numérico solo mueve. Activado: letras y números buscan en la lista (y pueden moverte).|Desligado: o teclado numérico só move. Ligado: letras e números buscam na lista (e podem mover você).|关闭：小键盘只用于移动。开启：字母和数字用于搜索列表（也可能让你移动）。|إيقاف: لوحة الأرقام للتنقل فقط. تشغيل: الحروف والأرقام تبحث في القائمة (وقد تحرّكك).
+Re-apply interval (ms)|Intervalle de réapplication (ms)|Intervalo de reaplicación (ms)|Intervalo de reaplicação (ms)|重新应用间隔（毫秒）|فترة إعادة التطبيق (مللي ثانية)
+How often held toggles are applied again|Fréquence de réapplication des options actives|Cada cuánto se reaplican las opciones activas|Frequência de reaplicação das opções ativas|保持开启的选项多久重新应用一次|كم مرة تُطبَّق الخيارات المفعّلة من جديد
+Status line|Ligne d'état|Línea de estado|Linha de estado|状态栏|سطر الحالة
+Position, heading and speed at the top left|Position, cap et vitesse en haut à gauche|Posición, rumbo y velocidad arriba a la izquierda|Posição, direção e velocidade no canto superior esquerdo|左上角显示位置、朝向和速度|الموقع والاتجاه والسرعة أعلى اليسار
+Log feature availability|Journaliser les fonctions disponibles|Registrar funciones disponibles|Registrar funções disponíveis|记录功能可用性|تسجيل توفّر الميزات
+Writes every feature's state to shvi.log|Écrit l'état de chaque fonction dans shvi.log|Escribe el estado de cada función en shvi.log|Escreve o estado de cada função em shvi.log|将每个功能的状态写入 shvi.log|يكتب حالة كل ميزة في shvi.log
+Menu size, re-apply interval, status line|Taille du menu, intervalle, ligne d'état|Tamaño del menú, intervalo, línea de estado|Tamanho do menu, intervalo, linha de estado|菜单大小、重新应用间隔、状态栏|حجم القائمة، فترة إعادة التطبيق، سطر الحالة
+Player|Joueur|Jugador|Jogador|玩家|اللاعب
+Appearance|Apparence|Apariencia|Aparência|外观|المظهر
+Weapons|Armes|Armas|Armas|武器|الأسلحة
+Vehicle|Véhicule|Vehículo|Veículo|载具|المركبة
+Vehicles|Véhicules|Vehículos|Veículos|载具|المركبات
+Teleport|Téléportation|Teletransporte|Teletransporte|传送|الانتقال
+Time|Heure|Hora|Hora|时间|الوقت
+Weather|Météo|Clima|Clima|天气|الطقس
+World|Monde|Mundo|Mundo|世界|العالم
+Misc|Divers|Varios|Diversos|杂项|متفرقات
+PLAYER|JOUEUR|JUGADOR|JOGADOR|玩家|اللاعب
+APPEARANCE|APPARENCE|APARIENCIA|APARÊNCIA|外观|المظهر
+WEAPONS|ARMES|ARMAS|ARMAS|武器|الأسلحة
+VEHICLE|VÉHICULE|VEHÍCULO|VEÍCULO|载具|المركبة
+SPAWN|APPARITION|APARECER|SPAWN|生成|الاستدعاء
+TELEPORT|TÉLÉPORTATION|TELETRANSPORTE|TELETRANSPORTE|传送|الانتقال
+TIME|HEURE|HORA|HORA|时间|الوقت
+WEATHER|MÉTÉO|CLIMA|CLIMA|天气|الطقس
+WORLD|MONDE|MUNDO|MUNDO|世界|العالم
+MISC|DIVERS|VARIOS|DIVERSOS|杂项|متفرقات
+SETTINGS|PARAMÈTRES|AJUSTES|CONFIGURAÇÕES|设置|الإعدادات
+EXPERIMENTAL|EXPÉRIMENTAL|EXPERIMENTAL|EXPERIMENTAL|实验性|تجريبي
+Experimental|Expérimental|Experimental|Experimental|实验性|تجريبي
+Health, wanted level, abilities, movement|Santé, recherche, capacités, déplacement|Salud, búsqueda, habilidades, movimiento|Vida, procurado, habilidades, movimento|生命、通缉等级、能力、移动|الصحة، مستوى المطاردة، القدرات، الحركة
+Change your look: people around you, the other character, saved looks|Change ton look : les gens autour, l'autre personnage, looks enregistrés|Cambia tu aspecto: gente cercana, el otro personaje, aspectos guardados|Mude seu visual: pessoas por perto, o outro personagem, visuais salvos|改变外观：周围的人、另一个角色、已保存的外观|غيّر مظهرك: الناس حولك، الشخصية الأخرى، المظاهر المحفوظة
+Ammo, weapon collections, equip|Munitions, collections d'armes, équiper|Munición, colecciones de armas, equipar|Munição, coleções de armas, equipar|弹药、武器组合、装备|الذخيرة، مجموعات الأسلحة، التجهيز
+The vehicle you are in: repair, handling, lights, doors|Le véhicule où tu es : réparation, conduite, phares, portes|El vehículo en el que estás: reparar, manejo, luces, puertas|O veículo em que você está: reparar, dirigibilidade, luzes, portas|你所在的载具：修理、操控、灯光、车门|المركبة التي أنت فيها: إصلاح، قيادة، أضواء، أبواب
+Story characters, models, nearby entities|Personnages de l'histoire, modèles, entités proches|Personajes de la historia, modelos, entidades cercanas|Personagens da história, modelos, entidades próximas|剧情角色、模型、附近实体|شخصيات القصة، النماذج، الكيانات القريبة
+Waypoint, slots, coordinates, no-clip|Point de passage, emplacements, coordonnées, no-clip|Punto de ruta, ranuras, coordenadas, no-clip|Waypoint, espaços, coordenadas, no-clip|路径点、位置槽、坐标、穿墙|نقطة الطريق، الخانات، الإحداثيات، اختراق الجدران
+Clock, presets, game speed|Horloge, préréglages, vitesse du jeu|Reloj, ajustes rápidos, velocidad del juego|Relógio, predefinições, velocidade do jogo|时钟、预设、游戏速度|الساعة، الإعدادات المسبقة، سرعة اللعبة
+Weather type, rain and wind|Type de météo, pluie et vent|Tipo de clima, lluvia y viento|Tipo de clima, chuva e vento|天气类型、雨和风|نوع الطقس، المطر والرياح
+Traffic, pedestrians, nearby actions, gravity|Circulation, piétons, actions à proximité, gravité|Tráfico, peatones, acciones cercanas, gravedad|Trânsito, pedestres, ações próximas, gravidade|交通、行人、附近操作、重力|المرور، المشاة، أفعال قريبة، الجاذبية
+Camera, screen effects, radio, logging|Caméra, effets d'écran, radio, journal|Cámara, efectos de pantalla, radio, registro|Câmera, efeitos de tela, rádio, registro|镜头、屏幕效果、电台、日志|الكاميرا، تأثيرات الشاشة، الراديو، السجل
+Health|Santé|Salud|Vida|生命|الصحة
+Invincible|Invincible|Invencible|Invencível|无敌|لا يُقهر
+Cannot be damaged|Ne peut pas être blessé|No recibe daño|Não sofre dano|不会受到伤害|لا يتلقى ضرراً
+Heal|Soigner|Curar|Curar|治疗|علاج
+Keep health full|Santé toujours pleine|Salud siempre llena|Vida sempre cheia|保持满血|إبقاء الصحة ممتلئة
+Max health|Santé max|Salud máxima|Vida máxima|最大生命值|الصحة القصوى
+Health recharge multiplier|Multiplicateur de régénération|Multiplicador de regeneración|Multiplicador de regeneração|生命恢复倍率|مضاعف استعادة الصحة
+Restore all vitals (health, armour, ...)|Restaurer toutes les jauges (santé, armure...)|Restaurar todas las barras (salud, blindaje...)|Restaurar todas as barras (vida, colete...)|恢复所有状态（生命、护甲……）|استعادة كل المؤشرات (الصحة، الدرع...)
+Keep all vitals full|Toutes les jauges toujours pleines|Todas las barras siempre llenas|Todas as barras sempre cheias|保持所有状态满值|إبقاء كل المؤشرات ممتلئة
+Vital index|Numéro de jauge|Índice de barra|Índice da barra|状态编号|رقم المؤشر
+Set that vital (fraction of max)|Régler cette jauge (fraction du max)|Ajustar esa barra (fracción del máximo)|Ajustar essa barra (fração do máximo)|设置该状态（最大值比例）|ضبط هذا المؤشر (نسبة من الأقصى)
+Wanted level|Niveau de recherche|Nivel de búsqueda|Nível de procurado|通缉等级|مستوى المطاردة
+Never wanted|Jamais recherché|Nunca buscado|Nunca procurado|永不通缉|غير مطلوب أبداً
+Clear wanted level|Effacer la recherche|Quitar búsqueda|Limpar procurado|清除通缉|مسح مستوى المطاردة
+Set wanted level|Régler le niveau de recherche|Fijar nivel de búsqueda|Definir nível de procurado|设置通缉等级|تحديد مستوى المطاردة
+Max wanted level|Niveau de recherche max|Nivel de búsqueda máximo|Nível de procurado máximo|最高通缉等级|أقصى مستوى مطاردة
+Disable wanted system|Désactiver le système de recherche|Desactivar el sistema de búsqueda|Desativar o sistema de procurado|关闭通缉系统|تعطيل نظام المطاردة
+Police ignore player|La police ignore le joueur|La policía ignora al jugador|A polícia ignora o jogador|警察无视玩家|الشرطة تتجاهل اللاعب
+Everyone ignores player|Tout le monde ignore le joueur|Todos ignoran al jugador|Todos ignoram o jogador|所有人无视玩家|الجميع يتجاهل اللاعب
+Everyone flees from player|Tout le monde fuit le joueur|Todos huyen del jugador|Todos fogem do jogador|所有人逃离玩家|الجميع يهرب من اللاعب
+Abilities|Capacités|Habilidades|Habilidades|能力|القدرات
+Charge special ability|Charger la capacité spéciale|Cargar habilidad especial|Carregar habilidade especial|充满特殊能力|شحن القدرة الخاصة
+Keep special ability charged|Capacité spéciale toujours chargée|Habilidad especial siempre cargada|Habilidade especial sempre carregada|保持特殊能力充满|إبقاء القدرة الخاصة مشحونة
+Reset special ability|Réinitialiser la capacité spéciale|Reiniciar habilidad especial|Reiniciar habilidade especial|重置特殊能力|إعادة ضبط القدرة الخاصة
+Infinite stamina|Endurance infinie|Resistencia infinita|Fôlego infinito|无限耐力|قدرة تحمّل لا نهائية
+Unlimited breath underwater|Souffle illimité sous l'eau|Aire ilimitado bajo el agua|Fôlego ilimitado debaixo d'água|水下无限呼吸|تنفّس غير محدود تحت الماء
+Movement|Déplacement|Movimiento|Movimento|移动|الحركة
+Move rate|Vitesse de déplacement|Velocidad de movimiento|Velocidade de movimento|移动速度|سرعة الحركة
+Hold move rate|Garder la vitesse de déplacement|Mantener velocidad de movimiento|Manter velocidade de movimento|保持移动速度|تثبيت سرعة الحركة
+Jump|Saut|Salto|Pulo|跳跃|القفز
+No ragdoll|Pas de chute (ragdoll)|Sin caídas (ragdoll)|Sem queda (ragdoll)|不会摔倒|بدون سقوط
+Never fall off or fly out|Ne jamais tomber ni être éjecté|Nunca caerse ni salir despedido|Nunca cair nem ser ejetado|永不摔落或被甩出|لا يسقط ولا يُقذف أبداً
+Invisible|Invisible|Invisible|Invisível|隐身|غير مرئي
+Freeze position|Figer la position|Congelar posición|Congelar posição|冻结位置|تثبيت الموقع
+Put out fire on player|Éteindre le feu sur le joueur|Apagar el fuego del jugador|Apagar o fogo do jogador|扑灭玩家身上的火|إطفاء النار عن اللاعب
+Clean blood and water|Nettoyer sang et eau|Limpiar sangre y agua|Limpar sangue e água|清除血迹和水|تنظيف الدم والماء
+Sweat|Sueur|Sudor|Suor|汗水|العرق
+Suicide|Suicide|Suicidio|Suicídio|自杀|انتحار
+All damage proofs|Immunité à tous les dégâts|Inmune a todo daño|Imune a todo dano|免疫所有伤害|مناعة من كل الأضرار
+Only damaged by player|Blessé seulement par le joueur|Solo recibe daño del jugador|Só sofre dano do jogador|只受玩家伤害|يتضرر من اللاعب فقط
+Keep weapons when dead|Garder les armes à la mort|Conservar armas al morir|Manter armas ao morrer|死亡时保留武器|الاحتفاظ بالأسلحة عند الموت
+Auto-walk forward|Marche automatique|Caminar automáticamente|Andar automaticamente|自动向前走|المشي التلقائي للأمام
+Story|Histoire|Historia|História|剧情|القصة
+current character|personnage actuel|personaje actual|personagem atual|当前角色|الشخصية الحالية
+character|personnage|personaje|personagem|角色|الشخصية
+Log current character|Journaliser le personnage actuel|Registrar personaje actual|Registrar personagem atual|记录当前角色|تسجيل الشخصية الحالية
+Bring the second character here|Amener le second personnage ici|Traer al segundo personaje aquí|Trazer o segundo personagem aqui|把第二个角色带到这里|إحضار الشخصية الثانية إلى هنا
+Teleport to the second character|Se téléporter vers le second personnage|Teletransportarse al segundo personaje|Teletransportar-se ao segundo personagem|传送到第二个角色|الانتقال إلى الشخصية الثانية
+Money|Argent|Dinero|Dinheiro|金钱|المال
+Cash: fill up to 20 000 $ (Jason)|Liquide : remplir jusqu'à 20 000 $ (Jason)|Efectivo: llenar hasta 20 000 $ (Jason)|Dinheiro vivo: encher até 20 000 $ (Jason)|现金：补满到 20 000 $（Jason）|النقود: ملء حتى 20 000 $ (Jason)
+Cash: fill up to 20 000 $ (Lucia)|Liquide : remplir jusqu'à 20 000 $ (Lucia)|Efectivo: llenar hasta 20 000 $ (Lucia)|Dinheiro vivo: encher até 20 000 $ (Lucia)|现金：补满到 20 000 $（Lucia）|النقود: ملء حتى 20 000 $ (Lucia)
+Bank: your BuckMe limit|Banque : ta limite BuckMe|Banco: tu límite BuckMe|Banco: seu limite BuckMe|银行：你的 BuckMe 上限|البنك: حدّك في BuckMe
+Bank: fill up to that limit|Banque : remplir jusqu'à cette limite|Banco: llenar hasta ese límite|Banco: encher até esse limite|银行：补满到该上限|البنك: الملء حتى هذا الحد
+At 0 $ the game removes cash: then this fills the bank. Withdraw at an ATM, then fill cash again.|À 0 $ le jeu retire le liquide : ceci remplit alors la banque. Retire à un distributeur, puis remplis à nouveau.|Con 0 $ el juego quita el efectivo: entonces esto llena el banco. Retira en un cajero y vuelve a llenar.|Com 0 $ o jogo remove o dinheiro: então isto enche o banco. Saque num caixa e encha de novo.|现金为 0 $ 时游戏会清除现金：此时会补满银行。去 ATM 取款，然后再补满现金。|عند 0 $ تزيل اللعبة النقود: فيملأ هذا البنك. اسحب من صراف آلي ثم املأ النقود مجدداً.
+Cash to put on nearby peds|Liquide à donner aux passants|Efectivo para los peatones cercanos|Dinheiro para os pedestres próximos|给附近行人的现金|نقود لوضعها مع المارّة القريبين
+Log cash carried (me and nearest ped)|Journaliser le liquide (moi et le passant le plus proche)|Registrar efectivo (yo y el peatón más cercano)|Registrar dinheiro (eu e o pedestre mais próximo)|记录携带现金（我和最近的行人）|تسجيل النقود المحمولة (أنا وأقرب شخص)
+Outfit|Tenue|Atuendo|Roupa|服装|الزي
+Outfits|Tenues|Atuendos|Roupas|服装|الأزياء
+Show my current outfit|Afficher ma tenue actuelle|Mostrar mi atuendo actual|Mostrar minha roupa atual|显示我当前的服装|عرض زيّي الحالي
+Save my current outfit|Enregistrer ma tenue actuelle|Guardar mi atuendo actual|Salvar minha roupa atual|保存我当前的服装|حفظ زيّي الحالي
+Collect outfits of story characters|Récupérer les tenues des personnages|Recoger atuendos de los personajes|Coletar roupas dos personagens|收集剧情角色的服装|جمع أزياء شخصيات القصة
+Wear that outfit|Porter cette tenue|Ponerse ese atuendo|Vestir essa roupa|穿上该服装|ارتداء هذا الزي
+(save or collect outfits first)|(enregistre ou récupère des tenues d'abord)|(guarda o recoge atuendos primero)|(salve ou colete roupas primeiro)|（请先保存或收集服装）|(احفظ أو اجمع أزياء أولاً)
+Appearance only, not a switch. Go back to your own look before you save.|Apparence seulement, pas un changement de personnage. Reprends ton look avant de sauvegarder.|Solo apariencia, no un cambio de personaje. Vuelve a tu aspecto antes de guardar.|Só aparência, não uma troca de personagem. Volte ao seu visual antes de salvar.|仅改变外观，不是切换角色。保存游戏前请换回自己的外观。|المظهر فقط وليس تبديلاً. عُد إلى مظهرك قبل الحفظ.
+Pistols|Pistolets|Pistolas|Pistolas|手枪|المسدسات
+Revolvers|Revolvers|Revólveres|Revólveres|左轮手枪|المسدسات الدوارة
+SMGs|Pistolets-mitrailleurs|Subfusiles|Submetralhadoras|冲锋枪|الرشاشات الصغيرة
+Rifles|Fusils|Rifles|Fuzis|步枪|البنادق
+Shotguns|Fusils à pompe|Escopetas|Espingardas|霰弹枪|بنادق الخرطوش
+Snipers|Fusils de précision|Francotiradores|Rifles de precisão|狙击枪|بنادق القنص
+Heavy|Lourdes|Pesadas|Pesadas|重武器|الثقيلة
+Launchers|Lanceurs|Lanzadores|Lançadores|发射器|القاذفات
+Thrown|Lancer|Arrojadizas|Arremesso|投掷武器|المقذوفات
+Special|Spéciales|Especiales|Especiais|特殊|خاصة
+Melee|Mêlée|Cuerpo a cuerpo|Corpo a corpo|近战|القتال القريب
+Tools and sports|Outils et sport|Herramientas y deporte|Ferramentas e esporte|工具和运动|أدوات ورياضة
+Unknown|Inconnu|Desconocido|Desconhecido|未知|غير معروف
+Handguns.|Armes de poing.|Armas cortas.|Armas de mão.|手枪类。|أسلحة يدوية.
+Submachine guns.|Pistolets-mitrailleurs.|Subfusiles.|Submetralhadoras.|冲锋枪类。|رشاشات صغيرة.
+Assault, battle and marksman rifles.|Fusils d'assaut, de combat et de tireur.|Rifles de asalto, de batalla y de tirador.|Fuzis de assalto, de batalha e de atirador.|突击步枪、战斗步枪和精确射手步枪。|بنادق هجومية وقتالية ودقيقة.
+Long range rifles.|Fusils longue portée.|Rifles de largo alcance.|Fuzis de longo alcance.|远程步枪。|بنادق بعيدة المدى.
+Machine guns.|Mitrailleuses.|Ametralladoras.|Metralhadoras.|机枪。|رشاشات.
+Rocket and grenade launchers.|Lance-roquettes et lance-grenades.|Lanzacohetes y lanzagranadas.|Lança-foguetes e lança-granadas.|火箭和榴弹发射器。|قاذفات صواريخ وقنابل.
+Grenades, molotovs, sticky bombs, flash grenades.|Grenades, cocktails Molotov, bombes collantes, grenades aveuglantes.|Granadas, molotovs, bombas adhesivas, granadas cegadoras.|Granadas, molotovs, bombas adesivas, granadas de luz.|手雷、燃烧瓶、粘弹、闪光弹。|قنابل يدوية، مولوتوف، قنابل لاصقة، قنابل ضوئية.
+Stun gun and flare gun.|Pistolet paralysant et pistolet de détresse.|Pistola eléctrica y pistola de bengalas.|Arma de choque e sinalizador.|电击枪和信号枪。|مسدس صاعق ومسدس إشارة.
+Knives, bats, machete, hammer...|Couteaux, battes, machette, marteau...|Cuchillos, bates, machete, martillo...|Facas, tacos, facão, martelo...|刀、球棒、砍刀、锤子……|سكاكين، مضارب، ساطور، مطرقة...
+Golf clubs, flashlight, camera, metal detector.|Clubs de golf, lampe torche, appareil photo, détecteur de métaux.|Palos de golf, linterna, cámara, detector de metales.|Tacos de golfe, lanterna, câmera, detector de metais.|高尔夫球杆、手电筒、相机、金属探测器。|مضارب غولف، مصباح، كاميرا، كاشف معادن.
+Hashes the game's scripts give that are not weapon specs. Tell us what you get.|Codes donnés par les scripts du jeu qui ne sont pas des armes connues. Dis-nous ce que tu obtiens.|Códigos de los scripts del juego que no son armas conocidas. Dinos qué obtienes.|Códigos dos scripts do jogo que não são armas conhecidas. Diga o que você recebe.|游戏脚本提供的、未识别为武器的代码。告诉我们你得到了什么。|رموز من سكربتات اللعبة ليست أسلحة معروفة. أخبرنا بما تحصل عليه.
+Enter: open the list.|Entrée : ouvrir la liste.|Intro: abrir la lista.|Enter: abrir a lista.|Enter：打开列表。|Enter: فتح القائمة.
+Enter: gives it to you, in your hands and loaded.|Entrée : te la donne, en main et chargée.|Intro: te la da, en la mano y cargada.|Enter: entrega na sua mão, carregada.|Enter：交给你，拿在手中并已装弹。|Enter: يعطيك إياه في يدك ومحشواً.
+Give every weapon|Donner toutes les armes|Dar todas las armas|Dar todas as armas|给予所有武器|إعطاء كل الأسلحة
+Empty my weapon slots|Vider mes emplacements d'armes|Vaciar mis ranuras de armas|Esvaziar meus espaços de armas|清空我的武器栏|إفراغ خانات أسلحتي
+Ammo|Munitions|Munición|Munição|弹药|الذخيرة
+Ammo type|Type de munitions|Tipo de munición|Tipo de munição|弹药类型|نوع الذخيرة
+Raise ammo of that type to|Monter les munitions de ce type à|Subir la munición de ese tipo a|Aumentar a munição desse tipo para|将该类型弹药提高到|رفع ذخيرة هذا النوع إلى
+Refill all ammo|Recharger toutes les munitions|Rellenar toda la munición|Reabastecer toda a munição|补满所有弹药|إعادة ملء كل الذخيرة
+Keep all ammo full|Munitions toujours pleines|Munición siempre llena|Munição sempre cheia|保持弹药全满|إبقاء الذخيرة ممتلئة
+Remove all ammo|Retirer toutes les munitions|Quitar toda la munición|Remover toda a munição|移除所有弹药|إزالة كل الذخيرة
+Infinite ammo (no reload)|Munitions infinies (sans recharger)|Munición infinita (sin recargar)|Munição infinita (sem recarregar)|无限弹药（无需换弹）|ذخيرة لا نهائية (بدون إعادة تعبئة)
+Hide carried weapons|Cacher les armes portées|Ocultar armas llevadas|Esconder armas carregadas|隐藏携带的武器|إخفاء الأسلحة المحمولة
+Accuracy|Précision|Precisión|Precisão|精准度|الدقة
+Baseball Bat|Batte de baseball|Bate de béisbol|Taco de beisebol|棒球棒|مضرب بيسبول
+Brass Knuckles|Poing américain|Puño americano|Soco-inglês|指虎|قبضة حديدية
+Flash Grenade|Grenade aveuglante|Granada cegadora|Granada de luz|闪光弹|قنبلة ضوئية
+Frag Grenade|Grenade à fragmentation|Granada de fragmentación|Granada de fragmentação|破片手雷|قنبلة شظايا
+Hammer|Marteau|Martillo|Martelo|锤子|مطرقة
+Hunting Knife|Couteau de chasse|Cuchillo de caza|Faca de caça|猎刀|سكين صيد
+Machete|Machette|Machete|Facão|砍刀|ساطور
+Metal Detector|Détecteur de métaux|Detector de metales|Detector de metais|金属探测器|كاشف معادن
+Molotov|Cocktail Molotov|Molotov|Molotov|燃烧瓶|مولوتوف
+Pipewrench|Clé à molette|Llave inglesa|Chave de cano|管钳|مفتاح أنابيب
+Pool Cue|Queue de billard|Taco de billar|Taco de sinuca|台球杆|عصا بلياردو
+Sticky Bomb|Bombe collante|Bomba adhesiva|Bomba adesiva|粘弹|قنبلة لاصقة
+Switchblade|Cran d'arrêt|Navaja automática|Canivete|弹簧刀|مطواة
+Flashlight|Lampe torche|Linterna|Lanterna|手电筒|مصباح يدوي
+Camera|Caméra|Cámara|Câmera|镜头|الكاميرا
+Stun gun|Pistolet paralysant|Pistola eléctrica|Arma de choque|电击枪|مسدس صاعق
+Flare gun|Pistolet de détresse|Pistola de bengalas|Sinalizador|信号枪|مسدس إشارة
+Mini golf putter|Putter de minigolf|Putter de minigolf|Putter de minigolfe|迷你高尔夫推杆|مضرب غولف مصغّر
+Golfclub|Club de golf|Palo de golf|Taco de golfe|高尔夫球杆|مضرب غولف
+Golf Club (golf driver)|Club de golf (driver)|Palo de golf (driver)|Taco de golfe (driver)|高尔夫球杆（一号木）|مضرب غولف (درايفر)
+Golf Club (golf iron)|Club de golf (fer)|Palo de golf (hierro)|Taco de golfe (ferro)|高尔夫球杆（铁杆）|مضرب غولف (حديد)
+Golf Club (golf putter)|Club de golf (putter)|Palo de golf (putter)|Taco de golfe (putter)|高尔夫球杆（推杆）|مضرب غولف (بوتر)
+Golf Club (golf wedge)|Club de golf (wedge)|Palo de golf (wedge)|Taco de golfe (wedge)|高尔夫球杆（挖起杆）|مضرب غولف (ودج)
+Repair|Réparer|Reparar|Reparar|修理|إصلاح
+Auto repair|Réparation auto|Reparación automática|Reparo automático|自动修理|إصلاح تلقائي
+Wash|Laver|Lavar|Lavar|清洗|غسيل
+Condition|État|Estado|Estado|车况|الحالة
+Indestructible|Indestructible|Indestructible|Indestrutível|不可摧毁|غير قابل للتدمير
+Fix tyres|Réparer les pneus|Reparar neumáticos|Consertar pneus|修复轮胎|إصلاح الإطارات
+Burst tyres|Crever les pneus|Reventar neumáticos|Estourar pneus|爆胎|ثقب الإطارات
+Break off doors|Arracher les portes|Arrancar puertas|Arrancar portas|拆掉车门|خلع الأبواب
+Explode|Exploser|Explotar|Explodir|爆炸|انفجار
+Driving|Conduite|Conducción|Direção|驾驶|القيادة
+Boost|Boost|Impulso|Impulso|加速|تعزيز
+Boost speed (m/s)|Vitesse du boost (m/s)|Velocidad de impulso (m/s)|Velocidade do impulso (m/s)|加速速度（米/秒）|سرعة التعزيز (م/ث)
+Engine power boost|Puissance moteur|Potencia del motor|Potência do motor|引擎功率提升|زيادة قوة المحرك
+Top speed limit (m/s)|Vitesse max (m/s)|Velocidad máxima (m/s)|Velocidade máxima (m/s)|最高速度限制（米/秒）|حد السرعة القصوى (م/ث)
+Steering bias|Correction de direction|Desvío de dirección|Desvio de direção|转向偏移|انحراف التوجيه
+Handbrake|Frein à main|Freno de mano|Freio de mão|手刹|فرامل اليد
+Burnout|Burnout|Burnout|Burnout|原地烧胎|حرق الإطارات
+Stop dead|Arrêt net|Frenar en seco|Parar de vez|立即停下|توقف فوري
+Set on wheels|Remettre sur ses roues|Poner sobre las ruedas|Colocar nas rodas|摆正车身|إعادة على العجلات
+Launch upwards|Propulser vers le haut|Lanzar hacia arriba|Lançar para cima|向上弹射|إطلاق للأعلى
+Engine running|Moteur allumé|Motor encendido|Motor ligado|引擎运转|المحرك يعمل
+Invisible vehicle|Véhicule invisible|Vehículo invisible|Veículo invisível|载具隐身|مركبة غير مرئية
+No collision|Pas de collision|Sin colisión|Sem colisão|无碰撞|بدون تصادم
+No gravity|Pas de gravité|Sin gravedad|Sem gravidade|无重力|بدون جاذبية
+No gravity (entity)|Pas de gravité (entité)|Sin gravedad (entidad)|Sem gravidade (entidade)|无重力（实体）|بدون جاذبية (كيان)
+Physics|Physique|Física|Física|物理|الفيزياء
+Opacity|Opacité|Opacidad|Opacidade|不透明度|العتامة
+Visibility and state|Visibilité et état|Visibilidad y estado|Visibilidade e estado|可见性与状态|الظهور والحالة
+Put out fire on vehicle|Éteindre le feu du véhicule|Apagar el fuego del vehículo|Apagar o fogo do veículo|扑灭载具上的火|إطفاء النار عن المركبة
+Lights and doors|Phares et portes|Luces y puertas|Luzes e portas|灯光与车门|الأضواء والأبواب
+Headlights on|Phares allumés|Luces encendidas|Faróis ligados|打开车灯|تشغيل المصابيح
+Headlights off|Phares éteints|Luces apagadas|Faróis desligados|关闭车灯|إطفاء المصابيح
+Headlights back to the game's control|Phares rendus au jeu|Luces controladas por el juego|Faróis de volta ao controle do jogo|车灯交还游戏控制|المصابيح تعود لتحكم اللعبة
+Full beam|Pleins phares|Luces largas|Farol alto|远光灯|الضوء العالي
+Hazard lights|Feux de détresse|Luces de emergencia|Pisca-alerta|双闪灯|أضواء التحذير
+Interior light on|Plafonnier allumé|Luz interior encendida|Luz interna ligada|打开车内灯|تشغيل الضوء الداخلي
+Interior light off|Plafonnier éteint|Luz interior apagada|Luz interna desligada|关闭车内灯|إطفاء الضوء الداخلي
+Open all doors|Ouvrir toutes les portes|Abrir todas las puertas|Abrir todas as portas|打开所有车门|فتح كل الأبواب
+Close all doors|Fermer toutes les portes|Cerrar todas las puertas|Fechar todas as portas|关闭所有车门|إغلاق كل الأبواب
+Door locks|Verrouillage|Cierre de puertas|Travas|车门锁|أقفال الأبواب
+Locked|Verrouillé|Cerrado|Trancado|已上锁|مقفل
+Unlocked|Déverrouillé|Abierto|Destrancado|已解锁|مفتوح
+Locked for player|Verrouillé pour le joueur|Cerrado para el jugador|Trancado para o jogador|对玩家上锁|مقفل أمام اللاعب
+Locked (player inside)|Verrouillé (joueur dedans)|Cerrado (jugador dentro)|Trancado (jogador dentro)|上锁（玩家在内）|مقفل (اللاعب بالداخل)
+Delete|Supprimer|Eliminar|Excluir|删除|حذف
+Enter nearest vehicle|Monter dans le véhicule le plus proche|Subir al vehículo más cercano|Entrar no veículo mais próximo|进入最近的载具|ركوب أقرب مركبة
+Personal vehicle|Véhicule personnel|Vehículo personal|Veículo pessoal|个人载具|المركبة الشخصية
+Replace Jason's personal vehicle|Remplacer le véhicule personnel de Jason|Reemplazar el vehículo personal de Jason|Substituir o veículo pessoal de Jason|替换 Jason 的个人载具|استبدال مركبة Jason الشخصية
+Replacing Jason's vehicle can remove his previous car from the garage.|Remplacer le véhicule de Jason peut retirer son ancienne voiture du garage.|Reemplazar el vehículo de Jason puede quitar su coche anterior del garaje.|Substituir o veículo de Jason pode remover o carro anterior da garagem.|替换 Jason 的载具可能会让他之前的车从车库消失。|استبدال مركبة Jason قد يزيل سيارته السابقة من المرآب.
+Enter the vehicle you want to register as Jason.|Monte dans le véhicule à enregistrer pour Jason.|Sube al vehículo que quieres registrar para Jason.|Entre no veículo que quer registrar para Jason.|请进入你想登记给 Jason 的载具。|اركب المركبة التي تريد تسجيلها باسم Jason.
+Checking Jason's personal vehicle...|Vérification du véhicule personnel de Jason...|Comprobando el vehículo personal de Jason...|Verificando o veículo pessoal de Jason...|正在检查 Jason 的个人载具……|جارٍ فحص مركبة Jason الشخصية...
+Mark the vehicle I'm in as mine|Marquer mon véhicule comme le mien|Marcar el vehículo en el que estoy como mío|Marcar o veículo em que estou como meu|将我所在的载具标记为我的|تسجيل المركبة التي أنا فيها باسمي
+Reading the game's vehicle list...|Lecture de la liste des véhicules du jeu...|Leyendo la lista de vehículos del juego...|Lendo a lista de veículos do jogo...|正在读取游戏载具列表……|جارٍ قراءة قائمة مركبات اللعبة...
+It appears once the game has loaded.|Elle apparaît une fois le jeu chargé.|Aparece cuando el juego ha cargado.|Aparece quando o jogo terminar de carregar.|游戏加载完成后显示。|تظهر بعد تحميل اللعبة.
+Every vehicle of the game: cars, bikes, boats, aircraft...|Tous les véhicules du jeu : voitures, motos, bateaux, avions...|Todos los vehículos del juego: coches, motos, barcos, aviones...|Todos os veículos do jogo: carros, motos, barcos, aeronaves...|游戏中的所有载具：汽车、摩托、船、飞机……|كل مركبات اللعبة: سيارات، دراجات، قوارب، طائرات...
+Favorites|Favoris|Favoritos|Favoritos|收藏|المفضلة
+Your favourite vehicles. Right on any vehicle adds or removes it.|Tes véhicules favoris. Droite sur un véhicule l'ajoute ou le retire.|Tus vehículos favoritos. Derecha en un vehículo lo añade o lo quita.|Seus veículos favoritos. Direita em um veículo adiciona ou remove.|你收藏的载具。在任意载具上按右键添加或移除。|مركباتك المفضلة. زر اليمين على أي مركبة يضيفها أو يزيلها.
+No favourites yet|Pas encore de favoris|Aún no hay favoritos|Ainda sem favoritos|还没有收藏|لا توجد مفضلة بعد
+On a vehicle, press Right (D-pad right on a controller) to add it here.|Sur un véhicule, appuie sur Droite (croix droite à la manette) pour l'ajouter ici.|En un vehículo, pulsa Derecha (cruceta derecha en el mando) para añadirlo aquí.|Em um veículo, aperte Direita (direcional direito no comando) para adicionar aqui.|在载具上按右（手柄方向键右）即可添加到这里。|على مركبة، اضغط يمين (الأسهم يميناً في يد التحكم) لإضافتها هنا.
+All vehicles|Tous les véhicules|Todos los vehículos|Todos os veículos|所有载具|كل المركبات
+Every vehicle, by make. Type to search.|Tous les véhicules, par marque. Tape pour chercher.|Todos los vehículos, por marca. Escribe para buscar.|Todos os veículos, por marca. Digite para buscar.|所有载具，按品牌排列。输入以搜索。|كل المركبات حسب الشركة. اكتب للبحث.
+Cars by class|Voitures par catégorie|Coches por clase|Carros por classe|按类别分的汽车|السيارات حسب الفئة
+Super, sports, muscle, classics, SUVs, vans...|Super, sport, muscle, classiques, SUV, fourgons...|Súper, deportivos, muscle, clásicos, SUV, furgonetas...|Super, esportivos, muscle, clássicos, SUVs, vans...|超级跑车、跑车、肌肉车、经典车、SUV、厢式车……|خارقة، رياضية، عضلية، كلاسيكية، دفع رباعي، فانات...
+By make.|Par marque.|Por marca.|Por marca.|按品牌排列。|حسب الشركة.
+Cars the menu could not sort yet.|Voitures que le menu n'a pas encore pu classer.|Coches que el menú aún no pudo clasificar.|Carros que o menu ainda não conseguiu classificar.|菜单尚未能分类的汽车。|سيارات لم تستطع القائمة تصنيفها بعد.
+Trailers and vehicles of a type the trainer does not know.|Remorques et véhicules d'un type inconnu du trainer.|Remolques y vehículos de un tipo que el trainer no conoce.|Reboques e veículos de um tipo que o trainer não conhece.|拖车以及修改器不认识类型的载具。|مقطورات ومركبات من نوع لا يعرفه المدرب.
+Enter: spawns it.  Right: favourite.  Type to search, Backspace erases.|Entrée : le fait apparaître.  Droite : favori.  Tape pour chercher, Retour arrière efface.|Intro: lo hace aparecer.  Derecha: favorito.  Escribe para buscar, Retroceso borra.|Enter: gera o veículo.  Direita: favorito.  Digite para buscar, Backspace apaga.|Enter：生成。  右：收藏。  输入以搜索，退格删除。|Enter: استدعاء.  يمين: مفضلة.  اكتب للبحث، Backspace للمسح.
+Enter: spawns it.  Right: removes it from the favourites.|Entrée : le fait apparaître.  Droite : le retire des favoris.|Intro: lo hace aparecer.  Derecha: lo quita de favoritos.|Enter: gera o veículo.  Direita: remove dos favoritos.|Enter：生成。  右：从收藏中移除。|Enter: استدعاء.  يمين: إزالة من المفضلة.
+Spawning|Apparition|Aparición|Geração|生成|الاستدعاء
+Get in after spawning|Monter dedans après l'apparition|Subir después de aparecer|Entrar depois de gerar|生成后上车|الركوب بعد الاستدعاء
+Puts you in the driver's seat once the vehicle appears. From another vehicle, it is left next to you.|Te met au volant dès que le véhicule apparaît. Depuis un autre véhicule, il est laissé à côté de toi.|Te pone al volante cuando aparece el vehículo. Desde otro vehículo, se deja a tu lado.|Coloca você ao volante quando o veículo aparece. De outro veículo, ele fica ao seu lado.|载具出现后让你坐上驾驶座。若你在其他载具中，它会停在你旁边。|يضعك في مقعد السائق عند ظهور المركبة. إن كنت في مركبة أخرى، تُترك بجانبك.
+Keep the previous vehicle|Garder le véhicule précédent|Conservar el vehículo anterior|Manter o veículo anterior|保留上一辆载具|الاحتفاظ بالمركبة السابقة
+Bring it to me, on its wheels|L'amener à moi, sur ses roues|Traerlo hacia mí, sobre sus ruedas|Trazer até mim, sobre as rodas|带到我身边并摆正|إحضارها إليّ على عجلاتها
+Spawned on foot: the vehicle comes to where you stood (in it) or in front of you (further for big ones: trucks, planes), on the ground.|À pied : le véhicule vient là où tu étais (toi dedans) ou devant toi (plus loin pour les gros : camions, avions), au sol.|A pie: el vehículo llega a donde estabas (contigo dentro) o delante de ti (más lejos si es grande: camiones, aviones), en el suelo.|A pé: o veículo vem até onde você estava (com você dentro) ou à sua frente (mais longe para os grandes: caminhões, aviões), no chão.|步行时生成：载具出现在你站的位置（你在车内）或你前方（大型载具如卡车、飞机会更远），落在地面上。|عند الاستدعاء سيراً: تأتي المركبة إلى مكانك (وأنت فيها) أو أمامك (أبعد للكبيرة: شاحنات، طائرات)، على الأرض.
+Mark it as mine (no tracker, not stolen)|La marquer comme mienne (pas de traceur, pas volée)|Marcarlo como mío (sin rastreador, no robado)|Marcar como meu (sem rastreador, não roubado)|标记为我的（无追踪器，不算偷窃）|تسجيلها باسمي (بلا تتبع، غير مسروقة)
+Cars|Voitures|Coches|Carros|汽车|السيارات
+Motorbikes|Motos|Motos|Motos|摩托车|الدراجات النارية
+Bicycles|Vélos|Bicicletas|Bicicletas|自行车|الدراجات الهوائية
+Quad bikes|Quads|Quads|Quadriciclos|四轮摩托|دراجات رباعية
+Helicopters|Hélicoptères|Helicópteros|Helicópteros|直升机|المروحيات
+Planes|Avions|Aviones|Aviões|飞机|الطائرات
+Boats|Bateaux|Barcos|Barcos|船|القوارب
+Trains|Trains|Trenes|Trens|火车|القطارات
+Other|Autres|Otros|Outros|其他|أخرى
+Unnamed models|Modèles sans nom|Modelos sin nombre|Modelos sem nome|未命名模型|نماذج بلا اسم
+Super|Super|Súper|Super|超级跑车|خارقة
+Sports|Sport|Deportivos|Esportivos|跑车|رياضية
+Muscle|Muscle|Muscle|Muscle|肌肉车|عضلية
+Classics|Classiques|Clásicos|Clássicos|经典车|كلاسيكية
+Coupes|Coupés|Cupés|Cupês|轿跑车|كوبيه
+Sedans|Berlines|Sedanes|Sedãs|轿车|سيدان
+Compacts|Compactes|Compactos|Compactos|小型车|مدمجة
+SUVs|SUV|SUV|SUVs|SUV|دفع رباعي
+Off-road|Tout-terrain|Todoterreno|Off-road|越野车|طرق وعرة
+Vans|Fourgons|Furgonetas|Vans|厢式车|فانات
+Trucks and work|Camions et utilitaires|Camiones y trabajo|Caminhões e trabalho|卡车和工程车|شاحنات ومركبات عمل
+Emergency|Urgences|Emergencias|Emergência|紧急车辆|الطوارئ
+Buses and taxis|Bus et taxis|Autobuses y taxis|Ônibus e táxis|公交和出租车|حافلات وسيارات أجرة
+Military|Militaire|Militares|Militares|军用|عسكرية
+Trailers|Remorques|Remolques|Reboques|拖车|مقطورات
+Other cars|Autres voitures|Otros coches|Outros carros|其他汽车|سيارات أخرى
+Saved positions|Positions enregistrées|Posiciones guardadas|Posições salvas|已保存的位置|المواقع المحفوظة
+To map waypoint|Vers le point de passage|Al punto de ruta|Para o waypoint|传送到地图路径点|إلى نقطة الطريق
+Remove map waypoint|Retirer le point de passage|Quitar punto de ruta|Remover waypoint|移除地图路径点|إزالة نقطة الطريق
+Cancel engine teleport|Annuler la téléportation moteur|Cancelar teletransporte del motor|Cancelar teletransporte do motor|取消引擎传送|إلغاء انتقال المحرك
+Slot|Emplacement|Ranura|Espaço|位置槽|الخانة
+Save position to slot|Enregistrer la position|Guardar posición en ranura|Salvar posição no espaço|保存位置到槽|حفظ الموقع في خانة
+Go to slot|Aller à l'emplacement|Ir a la ranura|Ir para o espaço|前往该槽位置|الذهاب إلى الخانة
+Coordinates|Coordonnées|Coordenadas|Coordenadas|坐标|الإحداثيات
+Copy current position to X Y Z|Copier la position actuelle dans X Y Z|Copiar posición actual a X Y Z|Copiar posição atual para X Y Z|复制当前位置到 X Y Z|نسخ الموقع الحالي إلى X Y Z
+Heading (degrees)|Cap (degrés)|Rumbo (grados)|Direção (graus)|朝向（度）|الاتجاه (درجات)
+Go to X Y Z|Aller à X Y Z|Ir a X Y Z|Ir para X Y Z|前往 X Y Z|الذهاب إلى X Y Z
+Go to X Y Z (engine teleport, loads the area)|Aller à X Y Z (téléportation moteur, charge la zone)|Ir a X Y Z (teletransporte del motor, carga la zona)|Ir para X Y Z (teletransporte do motor, carrega a área)|前往 X Y Z（引擎传送，会加载区域）|الذهاب إلى X Y Z (انتقال المحرك، يحمّل المنطقة)
+No-clip (walk direction, frozen)|No-clip (direction de marche, figé)|No-clip (dirección de marcha, congelado)|No-clip (direção da caminhada, congelado)|穿墙（按行走方向，冻结）|اختراق الجدران (اتجاه المشي، مجمّد)
+Step (m)|Pas (m)|Paso (m)|Passo (m)|步长（米）|الخطوة (م)
+Step forward|Avancer|Avanzar|Avançar|向前一步|خطوة للأمام
+Step up|Monter|Subir|Subir|向上一步|خطوة للأعلى
+Step down|Descendre|Bajar|Descer|向下一步|خطوة للأسفل
+Hour|Heure|Hora|Hora|小时|الساعة
+Minute|Minute|Minuto|Minuto|分钟|الدقيقة
+Preset|Préréglage|Ajuste rápido|Predefinição|预设|إعداد مسبق
+Dawn 06:00|Aube 06:00|Amanecer 06:00|Amanhecer 06:00|黎明 06:00|الفجر 06:00
+Morning 09:00|Matin 09:00|Mañana 09:00|Manhã 09:00|上午 09:00|الصباح 09:00
+Noon 12:00|Midi 12:00|Mediodía 12:00|Meio-dia 12:00|中午 12:00|الظهر 12:00
+Afternoon 16:00|Après-midi 16:00|Tarde 16:00|Tarde 16:00|下午 16:00|العصر 16:00
+Dusk 19:30|Crépuscule 19:30|Atardecer 19:30|Anoitecer 19:30|黄昏 19:30|الغروب 19:30
+Midnight 00:00|Minuit 00:00|Medianoche 00:00|Meia-noite 00:00|午夜 00:00|منتصف الليل 00:00
+Forward one hour|Avancer d'une heure|Adelantar una hora|Avançar uma hora|快进一小时|تقديم ساعة
+Back one hour|Reculer d'une heure|Retroceder una hora|Voltar uma hora|倒退一小时|تأخير ساعة
+Freeze clock|Figer l'horloge|Congelar reloj|Congelar relógio|冻结时钟|تجميد الساعة
+Follow system clock|Suivre l'horloge du PC|Seguir el reloj del sistema|Seguir o relógio do sistema|跟随系统时钟|اتباع ساعة النظام
+Game speed|Vitesse du jeu|Velocidad del juego|Velocidade do jogo|游戏速度|سرعة اللعبة
+Hold game speed|Garder la vitesse du jeu|Mantener velocidad del juego|Manter velocidade do jogo|保持游戏速度|تثبيت سرعة اللعبة
+Pause game|Pause|Pausar juego|Pausar jogo|暂停游戏|إيقاف اللعبة مؤقتاً
+Weather type|Type de météo|Tipo de clima|Tipo de clima|天气类型|نوع الطقس
+Hold selected weather|Garder la météo choisie|Mantener el clima elegido|Manter o clima escolhido|保持所选天气|تثبيت الطقس المختار
+Random weather|Météo aléatoire|Clima aleatorio|Clima aleatório|随机天气|طقس عشوائي
+Clear weather override|Rendre la météo au jeu|Devolver el clima al juego|Devolver o clima ao jogo|取消天气覆盖|إلغاء تثبيت الطقس
+SUNNY|ENSOLEILLÉ|SOLEADO|ENSOLARADO|晴天|مشمس
+OVERCAST|COUVERT|NUBLADO|NUBLADO|阴天|غائم
+FOG|BROUILLARD|NIEBLA|NEBLINA|雾|ضباب
+HURRICANE|OURAGAN|HURACÁN|FURACÃO|飓风|إعصار
+THUNDERSTORM|ORAGE|TORMENTA|TEMPESTADE|雷暴|عاصفة رعدية
+Population|Population|Población|População|人口|السكان
+Traffic density|Densité de circulation|Densidad de tráfico|Densidade do trânsito|交通密度|كثافة المرور
+Pedestrian density|Densité de piétons|Densidad de peatones|Densidade de pedestres|行人密度|كثافة المشاة
+Apply traffic density|Appliquer la densité de circulation|Aplicar densidad de tráfico|Aplicar densidade do trânsito|应用交通密度|تطبيق كثافة المرور
+Apply pedestrian density|Appliquer la densité de piétons|Aplicar densidad de peatones|Aplicar densidade de pedestres|应用行人密度|تطبيق كثافة المشاة
+Apply pedestrian density to ambient peds too|Appliquer aussi aux passants ambiants|Aplicar también a los peatones ambientales|Aplicar também aos pedestres do ambiente|也应用到环境行人|تطبيقها على المارّة المحيطين أيضاً
+No random police|Pas de police aléatoire|Sin policía aleatoria|Sem polícia aleatória|无随机警察|بدون شرطة عشوائية
+No random boats|Pas de bateaux aléatoires|Sin barcos aleatorios|Sem barcos aleatórios|无随机船只|بدون قوارب عشوائية
+No random trains|Pas de trains aléatoires|Sin trenes aleatorios|Sem trens aleatórios|无随机火车|بدون قطارات عشوائية
+Nearby|À proximité|Cercanos|Próximos|附近|القريبون
+Radius (m)|Rayon (m)|Radio (m)|Raio (m)|半径（米）|نصف القطر (م)
+Clear area|Nettoyer la zone|Limpiar zona|Limpar área|清理区域|تنظيف المنطقة
+Repair nearby vehicles|Réparer les véhicules proches|Reparar vehículos cercanos|Reparar veículos próximos|修理附近载具|إصلاح المركبات القريبة
+Explode nearby vehicles|Faire exploser les véhicules proches|Explotar vehículos cercanos|Explodir veículos próximos|炸毁附近载具|تفجير المركبات القريبة
+Launch nearby vehicles|Propulser les véhicules proches|Lanzar vehículos cercanos|Lançar veículos próximos|弹飞附近载具|إطلاق المركبات القريبة
+Kill nearby pedestrians|Tuer les piétons proches|Matar peatones cercanos|Matar pedestres próximos|杀死附近行人|قتل المشاة القريبين
+Stop nearby pedestrians|Arrêter les piétons proches|Detener peatones cercanos|Parar pedestres próximos|让附近行人停下|إيقاف المشاة القريبين
+Put out fires nearby|Éteindre les feux proches|Apagar fuegos cercanos|Apagar incêndios próximos|扑灭附近的火|إطفاء الحرائق القريبة
+Explosion ahead|Explosion devant|Explosión delante|Explosão à frente|前方爆炸|انفجار أمامك
+Explosion type|Type d'explosion|Tipo de explosión|Tipo de explosão|爆炸类型|نوع الانفجار
+Map|Carte|Mapa|Mapa|地图|الخريطة
+Reveal the whole map (fog)|Révéler toute la carte (brouillard)|Revelar todo el mapa (niebla)|Revelar o mapa inteiro (névoa)|揭开整张地图（迷雾）|كشف الخريطة كاملة (الضباب)
+Map reveal: fog id to try|Révélation de carte : id de brouillard à essayer|Revelar mapa: id de niebla a probar|Revelar mapa: id de névoa para testar|揭开地图：要尝试的迷雾编号|كشف الخريطة: رقم الضباب للتجربة
+Screen and sound|Écran et son|Pantalla y sonido|Tela e som|画面与声音|الشاشة والصوت
+Camera shake|Tremblement de caméra|Temblor de cámara|Tremor da câmera|镜头抖动|اهتزاز الكاميرا
+Stop camera shake|Arrêter le tremblement|Detener temblor de cámara|Parar tremor da câmera|停止镜头抖动|إيقاف اهتزاز الكاميرا
+Clear screen effects|Retirer les effets d'écran|Quitar efectos de pantalla|Limpar efeitos de tela|清除屏幕效果|إزالة تأثيرات الشاشة
+Colour filter strength|Intensité du filtre de couleur|Intensidad del filtro de color|Intensidade do filtro de cor|色彩滤镜强度|قوة مرشح الألوان
+Next radio station|Station de radio suivante|Siguiente emisora|Próxima estação de rádio|下一个电台|محطة الراديو التالية
+Logging|Journal|Registro|Registro|日志|السجل
+Log position|Journaliser la position|Registrar posición|Registrar posição|记录位置|تسجيل الموقع
+Log entity counts|Journaliser le nombre d'entités|Registrar número de entidades|Registrar número de entidades|记录实体数量|تسجيل عدد الكيانات
+Log model of player and vehicle|Journaliser le modèle du joueur et du véhicule|Registrar modelo del jugador y del vehículo|Registrar modelo do jogador e do veículo|记录玩家和载具的模型|تسجيل نموذج اللاعب والمركبة
+Log a read-only probe of the player|Journaliser une lecture du joueur|Registrar una lectura del jugador|Registrar uma leitura do jogador|记录对玩家的只读探测|تسجيل فحص للقراءة فقط للاعب
+Quick|Rapide|Rápido|Rápido|快捷|سريع
+More|Plus|Más|Mais|更多|المزيد
+None|Aucun|Ninguno|Nenhum|无|لا شيء
+Not confirmed in this game: may do nothing. The result shows at the bottom left.|Non confirmé dans ce jeu : peut ne rien faire. Le résultat s'affiche en bas à gauche.|No confirmado en este juego: puede no hacer nada. El resultado sale abajo a la izquierda.|Não confirmado neste jogo: pode não fazer nada. O resultado aparece no canto inferior esquerdo.|在本游戏中尚未确认：可能没有效果。结果显示在左下角。|غير مؤكد في هذه اللعبة: قد لا يفعل شيئاً. تظهر النتيجة أسفل اليسار.
+Experimental: an argument is assumed|Expérimental : un argument est supposé|Experimental: se supone un argumento|Experimental: um argumento é suposto|实验性：参数是推测的|تجريبي: إحدى القيم مفترضة
+Experimental: native names are unconfirmed|Expérimental : noms de fonctions non confirmés|Experimental: nombres de funciones sin confirmar|Experimental: nomes de funções não confirmados|实验性：函数名称未确认|تجريبي: أسماء الدوال غير مؤكدة
+Experimental: switched off for this run|Expérimental : désactivé pour cette session|Experimental: desactivado en esta sesión|Experimental: desligado nesta sessão|实验性：本次运行已关闭|تجريبي: معطّل في هذه الجلسة
+Not available in this build|Indisponible dans cette version|No disponible en esta versión|Indisponível nesta versão|此版本不可用|غير متوفر في هذا الإصدار
+Needs %s|Nécessite %s|Necesita %s|Precisa de %s|需要 %s|يحتاج %s
+Blocked: %s|Bloqué : %s|Bloqueado: %s|Bloqueado: %s|已屏蔽：%s|محظور: %s
+[blocked] %s|[bloqué] %s|[bloqueado] %s|[bloqueado] %s|[已屏蔽] %s|[محظور] %s
+[locked] %s|[verrouillé] %s|[bloqueado] %s|[travado] %s|[已锁定] %s|[مقفل] %s
+[exp] %s|[exp] %s|[exp] %s|[exp] %s|[实验] %s|[تجريبي] %s
+[n/a] %s|[indispo] %s|[n/d] %s|[n/d] %s|[不可用] %s|[غير متاح] %s
+%s: on|%s : activé|%s: activado|%s: ligado|%s：开启|%s: مفعّل
+%s: off|%s : désactivé|%s: desactivado|%s: desligado|%s：关闭|%s: معطّل
+%s: set|%s : réglé|%s: ajustado|%s: ajustado|%s：已设置|%s: تم الضبط
+Done: %s|Fait : %s|Hecho: %s|Feito: %s|完成：%s|تم: %s
+%s (experimental: check that it changed)|%s (expérimental : vérifie que ça a changé)|%s (experimental: comprueba que cambió)|%s (experimental: verifique se mudou)|%s（实验性：请确认是否生效）|%s (تجريبي: تحقق من حدوث التغيير)
+No player character right now|Pas de personnage joueur pour l'instant|Ahora no hay personaje jugador|Nenhum personagem jogador agora|当前没有玩家角色|لا توجد شخصية لاعب حالياً
+Got the %s|Tu as reçu : %s|Recibiste: %s|Você recebeu: %s|已获得 %s|حصلت على %s
+You already have the %s|Tu as déjà : %s|Ya tienes: %s|Você já tem: %s|你已经有 %s|لديك بالفعل %s
+The game refused the %s (see shvi.log)|Le jeu a refusé : %s (voir shvi.log)|El juego rechazó: %s (ver shvi.log)|O jogo recusou: %s (veja shvi.log)|游戏拒绝了 %s（见 shvi.log）|رفضت اللعبة %s (راجع shvi.log)
+The game did not give the %s: your slots may be full. Use Empty my weapon slots, then try again|Le jeu n'a pas donné : %s. Tes emplacements sont peut-être pleins. Utilise Vider mes emplacements d'armes, puis réessaie|El juego no dio: %s. Puede que tus ranuras estén llenas. Usa Vaciar mis ranuras de armas y vuelve a intentarlo|O jogo não deu: %s. Seus espaços podem estar cheios. Use Esvaziar meus espaços de armas e tente de novo|游戏没有给予 %s：你的武器栏可能已满。请使用“清空我的武器栏”后重试|لم تعطِ اللعبة %s: قد تكون خاناتك ممتلئة. استخدم إفراغ خانات أسلحتي ثم حاول مجدداً
+Weapons given: %d of %d|Armes données : %d sur %d|Armas dadas: %d de %d|Armas dadas: %d de %d|已给予武器：%d / %d|الأسلحة المعطاة: %d من %d
+Giving %d weapons...|Don de %d armes...|Dando %d armas...|Dando %d armas...|正在给予 %d 件武器……|جارٍ إعطاء %d سلاحاً...
+Still giving the last weapon|Le don de la dernière arme est en cours|Todavía dando la última arma|Ainda dando a última arma|仍在给予上一件武器|ما زال إعطاء السلاح الأخير جارياً
+Weapons need SHVI_EXPERIMENTAL_ITEM=1 in the launcher|Les armes nécessitent SHVI_EXPERIMENTAL_ITEM=1 dans le lanceur|Las armas necesitan SHVI_EXPERIMENTAL_ITEM=1 en el lanzador|As armas precisam de SHVI_EXPERIMENTAL_ITEM=1 no inicializador|武器功能需要在启动器中设置 SHVI_EXPERIMENTAL_ITEM=1|الأسلحة تحتاج SHVI_EXPERIMENTAL_ITEM=1 في المشغّل
+Weapons need ScriptHook VI 1.7 (task pin)|Les armes nécessitent ScriptHook VI 1.7 (task pin)|Las armas necesitan ScriptHook VI 1.7 (task pin)|As armas precisam do ScriptHook VI 1.7 (task pin)|武器功能需要 ScriptHook VI 1.7（task pin）|الأسلحة تحتاج ScriptHook VI 1.7 (task pin)
+Weapon slots emptied (melee only): now give the weapons you want|Emplacements d'armes vidés (mêlée seulement) : donne maintenant les armes voulues|Ranuras de armas vaciadas (solo cuerpo a cuerpo): ahora da las armas que quieras|Espaços de armas esvaziados (só corpo a corpo): agora dê as armas que quiser|武器栏已清空（仅保留近战）：现在给予你想要的武器|أُفرغت خانات الأسلحة (قتال قريب فقط): أعطِ الآن الأسلحة التي تريدها
+Outfit saved: %s|Tenue enregistrée : %s|Atuendo guardado: %s|Roupa salva: %s|服装已保存：%s|تم حفظ الزي: %s
+This outfit is already saved|Cette tenue est déjà enregistrée|Este atuendo ya está guardado|Esta roupa já está salva|该服装已保存过|هذا الزي محفوظ مسبقاً
+Save or collect an outfit first|Enregistre ou récupère une tenue d'abord|Guarda o recoge un atuendo primero|Salve ou colete uma roupa primeiro|请先保存或收集服装|احفظ أو اجمع زياً أولاً
+The game did not say which outfit you wear|Le jeu n'a pas indiqué quelle tenue tu portes|El juego no dijo qué atuendo llevas|O jogo não disse qual roupa você veste|游戏没有告知你穿的是哪套服装|لم تذكر اللعبة أي زي ترتديه
+%d new outfit(s), %d saved|%d nouvelle(s) tenue(s), %d enregistrée(s)|%d atuendo(s) nuevo(s), %d guardado(s)|%d roupa(s) nova(s), %d salva(s)|新增 %d 套服装，共保存 %d 套|%d زي جديد، %d محفوظ
+SEARCH|RECHERCHE|BUSCAR|BUSCAR|搜索|بحث
+Type a name or a make|Tape un nom ou une marque|Escribe un nombre o una marca|Digite um nome ou uma marca|输入名称或品牌|اكتب اسماً أو شركة
+No match|Aucun résultat|Sin resultados|Nenhum resultado|无匹配结果|لا نتائج
+Enter  switch on / off|Entrée  activer / désactiver|Intro  activar / desactivar|Enter  ligar / desligar|Enter  开启 / 关闭|Enter  تشغيل / إيقاف
+Left / Right  change|Gauche / Droite  changer|Izquierda / Derecha  cambiar|Esquerda / Direita  mudar|左 / 右  调整|يسار / يمين  تغيير
+Enter  open      Backspace  back|Entrée  ouvrir      Retour arrière  retour|Intro  abrir      Retroceso  volver|Enter  abrir      Backspace  voltar|Enter  打开      退格  返回|Enter  فتح      Backspace  رجوع
+Enter  run|Entrée  lancer|Intro  ejecutar|Enter  executar|Enter  执行|Enter  تنفيذ
+%s, saved %d|%s, enregistrée %d|%s, guardado %d|%s, salva %d|%s，已保存 %d|%s، محفوظ %d
+For a vehicle you took or spawned before: not stolen, no tracker, no police for it. Kept that way while you drive it.|Pour un véhicule pris ou apparu avant : pas volé, pas de traceur, pas de police pour lui. Gardé ainsi tant que tu le conduis.|Para un vehículo que tomaste o apareciste antes: no robado, sin rastreador, sin policía por él. Se mantiene así mientras lo conduces.|Para um veículo que você pegou ou gerou antes: não roubado, sem rastreador, sem polícia por ele. Fica assim enquanto você dirige.|用于之前抢到或生成的载具：不算偷窃，没有追踪器，不会因它招来警察。驾驶期间一直保持。|لمركبة أخذتها أو استدعيتها سابقاً: غير مسروقة، بلا تتبع، ولا شرطة بسببها. تبقى كذلك ما دمت تقودها.
+Delete my last spawned vehicle|Supprimer mon dernier véhicule apparu|Eliminar mi último vehículo aparecido|Excluir meu último veículo gerado|删除我上一次生成的载具|حذف آخر مركبة استدعيتها
+Removes the last vehicle the menu spawned, if you are not in it.|Retire le dernier véhicule apparu par le menu, si tu n'es pas dedans.|Quita el último vehículo que apareció el menú, si no estás dentro.|Remove o último veículo gerado pelo menu, se você não estiver nele.|移除菜单上一次生成的载具（你不在车内时）。|يزيل آخر مركبة استدعتها القائمة، إن لم تكن فيها.
+Off: a new vehicle replaces the last one the menu spawned (unless you sit in it). On: they all stay; too many can stop new ones appearing.|Désactivé : un nouveau véhicule remplace le dernier apparu par le menu (sauf si tu es dedans). Activé : tous restent ; trop de véhicules peuvent empêcher les nouveaux d'apparaître.|Desactivado: un vehículo nuevo reemplaza al último del menú (salvo si estás dentro). Activado: todos se quedan; demasiados pueden impedir que aparezcan nuevos.|Desligado: um veículo novo substitui o último gerado pelo menu (a menos que você esteja nele). Ligado: todos ficam; muitos podem impedir novos de aparecer.|关闭：新载具会替换菜单上一次生成的载具（你在车内时除外）。开启：全部保留；数量太多可能导致新载具无法出现。|إيقاف: المركبة الجديدة تحل محل آخر مركبة استدعتها القائمة (إلا إن كنت فيها). تشغيل: تبقى كلها؛ كثرتها قد تمنع ظهور مركبات جديدة.
+A spawned vehicle is yours: no wanted level for taking it, no tracker, alarm off. Kept that way while you drive it.|Un véhicule apparu est à toi : pas de recherche pour l'avoir pris, pas de traceur, alarme coupée. Gardé ainsi tant que tu le conduis.|Un vehículo aparecido es tuyo: sin búsqueda por tomarlo, sin rastreador, alarma apagada. Se mantiene así mientras lo conduces.|Um veículo gerado é seu: sem procurado por pegá-lo, sem rastreador, alarme desligado. Fica assim enquanto você dirige.|生成的载具属于你：开走不会被通缉，没有追踪器，警报关闭。驾驶期间一直保持。|المركبة المستدعاة لك: لا مطاردة لأخذها، بلا تتبع، والإنذار مطفأ. تبقى كذلك ما دمت تقودها.
+No spawned vehicle to delete|Aucun véhicule apparu à supprimer|No hay vehículo aparecido que eliminar|Nenhum veículo gerado para excluir|没有可删除的生成载具|لا توجد مركبة مستدعاة لحذفها
+Get out of it first, or use Vehicle > Delete|Sors-en d'abord, ou utilise Véhicule > Supprimer|Bájate primero, o usa Vehículo > Eliminar|Saia dele primeiro, ou use Veículo > Excluir|请先下车，或使用“载具 > 删除”|انزل منها أولاً، أو استخدم المركبة > حذف
+Deleting your last spawned vehicle|Suppression de ton dernier véhicule apparu|Eliminando tu último vehículo aparecido|Excluindo seu último veículo gerado|正在删除你上一次生成的载具|جارٍ حذف آخر مركبة استدعيتها

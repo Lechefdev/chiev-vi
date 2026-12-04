@@ -1,0 +1,39 @@
+Chiev VI
+Copyright (C) 2026 the Chiev VI contributors
+Licence: GNU General Public License, version 3 or later (see LICENSE).
+
+=====================================================================
+Code taken from ScriptHook VI
+=====================================================================
+
+Everything in this repository except the files listed below is taken from
+ScriptHook VI (https://github.com/modpapi/scripthook-vi, GPL-3.0-or-later),
+at commit 78032d49, and keeps its copyright notices. nativedb/db/ keeps
+ScriptHook VI's CC BY 4.0 licence for its data.
+
+Chiev VI's own work on top of it:
+
+  samples/trainer/            the menu: weapons by type, cars by class,
+                              outfits, vehicle placement and replacement,
+                              languages (lang.hpp, arabic_shape.hpp, lang/)
+  sdk/include/shvi/ui.hpp     translation hook and menu changes
+  sdk/include/shvi/vi_ui.hpp  menu look
+  src/core/overlay_d3d12.cpp  fonts for Arabic and Chinese
+  src/core/core_main.cpp, src/engine/draw.*, src/games/gta6/
+                              script-call and spawn changes
+  tests/                      tests for the above
+  hosts/darner/shvi-loader.patch
+                              loads ScriptHook VI from the Darner layer
+  README.md, CONTRIBUTING.md, docs/asset-policy.md, NOTICE, SECURITY.md
+
+=====================================================================
+Other credits
+=====================================================================
+
+  FRO Trainer (https://github.com/fraustiz/fro-trainer): where ScriptHook
+  VI's trainer started (samples/trainer/fro_update.hpp).
+  Darner and VIctory: the layers that run the title on PC. Chiev VI ships
+  none of their code except the loader patch above.
+
+Trademarks belong to their owners. Chiev VI is not affiliated with or
+endorsed by the title's publisher or any platform holder.

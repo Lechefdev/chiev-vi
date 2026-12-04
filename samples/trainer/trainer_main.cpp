@@ -1,0 +1,533 @@
+// ScriptHook VI trainer plugin. One source, every platform:
+//   PC: trainer.asi -> <game>\shvi\plugins\     PS5: trainer.so -> /data/shvi/plugins/
+//
+// F4 opens/closes. Numpad only: 8/2 move, 4/6 change a value, 5 selects, 0 goes back (the arrows, Enter and
+// Backspace stay the game's). While the menu is open its keys are hidden from the game (Settings > Keyboard). On a controller: RB + D-pad left opens, D-pad moves, A selects, B goes back. With no-clip on, W/S (or numpad 9/3) move along the camera.
+//
+// All game logic is in trainer.hpp. This file is the host glue: input, the frame loop and drawing
+// through whatever the host binds behind shvi/vi_ui.hpp (the overlay draw list on the Xbox build).
+// A feature is offered only when the installed native table binds every native it calls; install
+// nativedb/db/<build>/native_table_full.json as <game>\shvi\natives\<build>.json to get the full set.
+#include "trainer.hpp"
+#include "fro_update.hpp"
+
+#include <shvi/platform.h>
+#include <shvi/vi_ui.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::uint32_t NowMs() {
+    using namespace std::chrono;
+    return static_cast<std::uint32_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+// The numpad only: arrows, Enter and Backspace were the game's too, and typing letters into a search
+// moved the player (2026-12-04 play test).
+shvi::ui::KeyMap NumpadOnly() {
+    namespace vk = shvi::ui::vk;
+    shvi::ui::KeyMap m;
+    m.up = {vk::Numpad8};
+    m.down = {vk::Numpad2};
+    m.left = {vk::Numpad4};
+    m.right = {vk::Numpad6};
+    m.select = {vk::Numpad5};
+    m.back = {vk::Numpad0};
+    return m;
+}
+shvi::ui::InputQueue g_input{NumpadOnly()};
+
+#if defined(_WIN32)
+// Keeping the menu's keys from the game. Under Darner the game reads the keyboard through Darner, which asks
+// GetAsyncKeyState for every key each poll (darner-hle gameinput.rs); the numpad then also worked the car's
+// turn signals. The host exe's import of GetAsyncKeyState is pointed here, and answers "up" for the keys the
+// menu holds. The menu itself reads keys from window messages, which this does not touch.
+namespace keyhide {
+std::atomic<int> g_mode{0};  // 0 nothing hidden, 1 F4 only (menu closed), 2 F4 and the numpad, 3 the whole keyboard
+using Fn = SHORT(WINAPI*)(int);
+Fn g_real = nullptr;
+bool Hidden(int vk, int mode) {
+    if (mode <= 0) return false;
+    if (vk == VK_F4) return true;
+    if (mode == 1) return false;
+    if (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) return true;
+    if (mode == 2) return false;
+    // the whole keyboard: not the mouse buttons, not the function keys (Darner's own F1, F3, F7 to F9 menus)
+    const bool mouse = vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
+    const bool function = vk >= VK_F1 && vk <= VK_F24;
+    return !mouse && !function;
+}
+SHORT WINAPI Hooked(int vk) {
+    if (Hidden(vk, g_mode.load(std::memory_order_relaxed))) return 0;
+    return g_real(vk);
+}
+// Points every import of GetAsyncKeyState in the host exe at Hooked. Returns how many it changed.
+int Install() {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    auto real = user32 ? reinterpret_cast<Fn>(GetProcAddress(user32, "GetAsyncKeyState")) : nullptr;
+    auto* base = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));
+    if (!real || !base) return 0;
+    g_real = real;
+    auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return 0;
+    int patched = 0;
+    for (auto* d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d) {
+        for (auto* t = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->FirstThunk); t->u1.Function; ++t) {
+            if (reinterpret_cast<Fn>(t->u1.Function) != real) continue;
+            DWORD old = 0;
+            if (!VirtualProtect(&t->u1.Function, sizeof(t->u1.Function), PAGE_READWRITE, &old)) continue;
+            t->u1.Function = reinterpret_cast<ULONG_PTR>(&Hooked);
+            VirtualProtect(&t->u1.Function, sizeof(t->u1.Function), old, &old);
+            ++patched;
+        }
+    }
+    return patched;
+}
+}  // namespace keyhide
+#endif
+std::atomic<int> g_forward{0}, g_back{0};
+
+void OnKey(std::uint32_t vk, int isDown, void* user) {
+    if (vk == 'W' || vk == shvi::ui::vk::Numpad9) g_forward = isDown ? 1 : 0;
+    if (vk == 'S' || vk == shvi::ui::vk::Numpad3) g_back = isDown ? 1 : 0;
+    shvi::ui::InputQueue::OnKey(vk, isDown, user);
+}
+
+// The lines of a text file without their '\n' (like std::getline), or false if it cannot be opened. stdio, not
+// <fstream>: iostreams pull libc++'s whole locale machinery into the PS5 image, which must fit in the few MiB
+// GTA VI leaves free.
+bool ReadLines(const std::string& path, std::vector<std::string>& out) {
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    std::string line;
+    char buf[512];
+    bool any = false;
+    while (std::fgets(buf, sizeof(buf), f)) {
+        line += buf;
+        any = true;
+        if (!line.empty() && line.back() == '\n') {
+            line.pop_back();
+            out.push_back(std::move(line));
+            line.clear();
+            any = false;
+        }
+    }
+    if (any) out.push_back(std::move(line));
+    std::fclose(f);
+    return true;
+}
+// The first connected XInput controller's buttons (0 when there is none). The DLL is loaded at run time,
+// and missing pads are looked for only every two seconds (asking a missing pad is slow).
+#if defined(_WIN32)
+struct XPad {
+    struct State {
+        unsigned long packet;
+        std::uint16_t buttons;
+        std::uint8_t lt, rt;
+        std::int16_t lx, ly, rx, ry;
+    };
+    using GetStateFn = unsigned long(__stdcall*)(unsigned long, State*);
+    GetStateFn get = nullptr;
+    bool tried = false;
+    int index = -1;
+    std::uint32_t lastScan = 0;
+    std::uint16_t Buttons(std::uint32_t now) {
+        if (!tried) {
+            tried = true;
+            for (const char* dll : {"xinput1_4.dll", "xinput9_1_0.dll"})
+                if (HMODULE m = LoadLibraryA(dll))
+                    if ((get = reinterpret_cast<GetStateFn>(GetProcAddress(m, "XInputGetState"))) != nullptr) break;
+        }
+        if (!get) return 0;
+        State s{};
+        if (index >= 0 && get(static_cast<unsigned long>(index), &s) == 0) return s.buttons;
+        index = -1;
+        if (now - lastScan < 2000) return 0;
+        lastScan = now;
+        for (int i = 0; i < 4; ++i)
+            if (get(static_cast<unsigned long>(i), &s) == 0) {
+                index = i;
+                return s.buttons;
+            }
+        return 0;
+    }
+};
+#else
+struct XPad {
+    std::uint16_t Buttons(std::uint32_t) { return 0; }  // the PS5 runtime sends the pad as keys
+};
+#endif
+
+// Unattended test: shvi\trainer_autorun.txt, one step per line: "<seconds> <feature id> [on|off|number]".
+// Seconds count from the first frame in which the player ped exists. Each step and a status line every
+// ten seconds go to shvi.log, so a run can be judged from the log alone.
+struct AutoStep {
+    float at = 0;
+    std::string id, arg;
+    bool done = false;
+};
+std::vector<AutoStep> LoadAutorun(const std::string& shviDir) {
+    std::vector<AutoStep> steps;
+    std::vector<std::string> lines;
+    ReadLines(shviDir + "trainer_autorun.txt", lines);
+    for (const std::string& line : lines) {
+        if (line.empty() || line[0] == '#') continue;
+        AutoStep st;
+        char id[96] = {}, arg[64] = {};
+        if (std::sscanf(line.c_str(), "%f %95s %63s", &st.at, id, arg) >= 2) {
+            st.id = id;
+            st.arg = arg;
+            steps.push_back(st);
+        }
+    }
+    return steps;
+}
+
+// One autorun or command step: a feature id with an optional value, or a settings pseudo step. Logs what it did.
+void RunStep(trainer::Trainer& t, const std::string& id, const std::string& arg, const char* when) {
+    char b[320];
+    if (id == "settings.experimental") {
+        t.settings.allowExperimental = arg != "off";
+        t.Refresh();
+        std::snprintf(b, sizeof(b), "trainer: %s experimental features %s", when, t.settings.allowExperimental ? "allowed" : "locked");
+        shvi::api()->log(b);
+        return;
+    }
+    if (id == "settings.pintask") { t.settings.pinTask = arg != "off"; return; }
+    if (id == "settings.runblocked") {
+        t.settings.runBlocked = arg != "off";
+        t.Refresh();
+        std::snprintf(b, sizeof(b), "trainer: %s blocked features %s", when, t.settings.runBlocked ? "allowed" : "off");
+        shvi::api()->log(b);
+        return;
+    }
+    trainer::Feature* f = t.Find(id);
+    if (!f) {
+        std::snprintf(b, sizeof(b), "trainer: %s %s: no such feature", when, id.c_str());
+        shvi::api()->log(b);
+        return;
+    }
+    if (f->kind == trainer::Kind::Toggle) f->on = arg != "off";
+    else if ((f->kind == trainer::Kind::Int || f->kind == trainer::Kind::Choice) && !arg.empty()) f->i = std::atoi(arg.c_str());
+    else if (f->kind == trainer::Kind::Float && !arg.empty()) f->f = static_cast<float>(std::atof(arg.c_str()));
+    bool ok = t.Activate(*f);
+    std::snprintf(b, sizeof(b), "trainer: %s %s %s -> %s%s%s", when, id.c_str(), arg.c_str(), ok ? "called" : "refused",
+                  f->available ? "" : " missing ", f->available ? "" : f->missing.c_str());
+    shvi::api()->log(b);
+}
+
+// "call NAME arg..." in a command file: one native by name, for read-backs while testing a feature. Arguments:
+// ped / veh (the player's ped or vehicle, two cells), i:N, u:HEX, f:X, b:0|1. Logs the first two return cells.
+void CallNative(trainer::Trainer& t, const std::string& line) {
+    char name[96] = {};
+    int used = 0;
+    if (std::sscanf(line.c_str(), "call %95s%n", name, &used) < 1) return;
+    const shvi_api* a = shvi::api();
+    std::uint64_t hash = shvi_engine_hash(name);
+    char b[320];
+    if (!a->native_exists || !a->native_exists(hash)) {
+        std::snprintf(b, sizeof(b), "trainer: call %s: not bound", name);
+        a->log(b);
+        return;
+    }
+    a->native_init(hash);
+    const char* p = line.c_str() + used;
+    for (char tok[64]; std::sscanf(p, "%63s%n", tok, &used) == 1; p += used) {
+        std::string s = tok;
+        const auto& c = t.Context();
+        if (s == "ped" || s == "veh") {
+            const trainer::Ref& r = s == "ped" ? c.ped : c.veh;
+            a->native_push64(r.lo);
+            a->native_push64(r.hi);
+        } else if (s.rfind("i:", 0) == 0) a->native_push64(static_cast<std::uint64_t>(static_cast<std::int64_t>(std::atoll(s.c_str() + 2))));
+        else if (s.rfind("u:", 0) == 0) a->native_push64(std::strtoull(s.c_str() + 2, nullptr, 16));
+        else if (s.rfind("f:", 0) == 0) a->native_push64(shvi_f2u(static_cast<float>(std::atof(s.c_str() + 2))));
+        else if (s.rfind("b:", 0) == 0) a->native_push64(std::atoi(s.c_str() + 2) ? 1 : 0);
+    }
+    const std::uint64_t* r = a->native_call();
+    std::snprintf(b, sizeof(b), "trainer: call %s -> 0x%llX 0x%llX (as float %.3f, as int %d)", line.c_str() + 5, (unsigned long long)r[0],
+                  (unsigned long long)r[1], shvi_u2f(r[0]), static_cast<int>(static_cast<std::int32_t>(r[0])));
+    a->log(b);
+}
+
+// Commands for a test run: shvi\trainer_cmd.txt, one "<feature id> [on|off|number]" per line, read and deleted
+// when it appears. "wait <ms>" pauses between lines; "call ..." calls a native (CallNative). Nothing happens while
+// the file does not exist.
+struct CommandFile {
+    std::string path;
+    std::vector<std::pair<std::string, std::string>> queue;
+    std::uint32_t lastPoll = 0, resumeAt = 0;
+    void Step(trainer::Trainer& t, std::uint32_t now) {
+        if (queue.empty() && now - lastPoll > 500) {
+            lastPoll = now;
+            std::vector<std::string> lines;
+            if (!ReadLines(path, lines)) return;
+            for (std::string& line : lines) {
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+                if (line.empty() || line[0] == '#') continue;
+                char id[96] = {}, arg[64] = {};
+                if (line.rfind("call ", 0) == 0) queue.emplace_back("call", line);
+                else if (std::sscanf(line.c_str(), "%95s %63s", id, arg) >= 1) queue.emplace_back(id, arg);
+            }
+            std::remove(path.c_str());
+        }
+        while (!queue.empty() && now >= resumeAt) {
+            auto [id, arg] = queue.front();
+            queue.erase(queue.begin());
+            if (id == "wait") { resumeAt = now + static_cast<std::uint32_t>(std::atoi(arg.c_str())); return; }
+            if (id == "call") { CallNative(t, arg); continue; }
+            RunStep(t, id, arg, "cmd");
+        }
+    }
+};
+
+void ScriptMain(void*) {
+    using namespace shvi;
+    trainer::Trainer t;
+    // Vice Glass by default. SHVI_TRAINER_LOOK=vi gives GTA VI's own settings look, =zrox the Z-ROX banner
+    // menu in purple, =classic the first look of the trainer.
+    const char* lookEnv = std::getenv("SHVI_TRAINER_LOOK");
+    const std::string look = lookEnv ? lookEnv : "";
+    ui::Style style = ui::ViceGlassStyle("CHIEF VI");
+    style.maxVisible = 14;
+    if (look == "vi") style = ui::ViStyle();
+    if (look == "zrox") style = ui::BannerStyle("FRO TRAINER", {157, 92, 255, 255}, {96, 40, 176, 255});
+    if (look == "classic") {
+        style = ui::Style{};
+        style.maxVisible = 16;
+    }
+    ui::Style drawn = style;  // `style` at the menu size of the settings
+    float drawnSize = 1.0f;
+    vi::EngineBackend backend;
+    XPad xpad;
+    ui::PadInput padInput;
+    std::uint32_t lastPad = 0;
+
+    // The shvi folder, from this plugin's own path (<game>\shvi\plugins\trainer.asi, or /data/shvi/ on
+    // PS5). Not from the process exe: under a host such as VIctory that is the host's exe, not the game's.
+    std::string shviDir;
+    {
+        char dir[1024] = {};
+        shvi_mod_data_dir(dir, sizeof(dir));
+        shviDir = dir;
+    }
+    // Optional model list for the spawner: shvi\trainer_models.txt, one model name or 0xHASH per line.
+    {
+        std::vector<std::string> lines, models;
+        ReadLines(shviDir + "trainer_models.txt", lines);
+        for (std::string& line : lines) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+            if (!line.empty()) models.push_back(line);
+        }
+        t.SetModelList(models);
+        t.SetModelFile(shviDir + "trainer_models.txt");
+        std::vector<std::string> looks;
+        ReadLines(shviDir + "trainer_looks.txt", looks);
+        t.SetLooks(looks, shviDir + "trainer_looks.txt");
+        t.SetFavoritesFile(shviDir + "trainer_favorites.txt");
+        t.SetSettingsFile(shviDir + "trainer_settings.txt");
+        t.SetLangDir(shviDir + "lang\\");
+        t.SetLanguage(t.Language());
+    }
+
+#if defined(_WIN32)
+    // Updates from GitHub (fro-trainer's releases) would replace this trainer.asi and shvi_core.dll, which
+    // are built from source here with the Vice Glass look: no targets, so nothing is checked or installed
+    // and the "FRO Trainer update" row stays hidden.
+    std::vector<fro::Updater::Target> updateTargets;
+    if (constexpr bool kSelfUpdate = false; kSelfUpdate) {
+        auto pathOf = [](HMODULE m) {
+            char p[MAX_PATH] = {};
+            DWORD n = GetModuleFileNameA(m, p, MAX_PATH);
+            return (n > 0 && n < MAX_PATH) ? std::string(p, n) : std::string();
+        };
+        HMODULE self = nullptr;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCSTR>(&ScriptMain), &self))
+            if (std::string p = pathOf(self); !p.empty()) updateTargets.push_back({"trainer.asi", p});
+        if (HMODULE core = GetModuleHandleA("shvi_core.dll"))
+            if (std::string p = pathOf(core); !p.empty()) updateTargets.push_back({"shvi_core.dll", p});
+    }
+    fro::Updater updater(fro::kVersion, updateTargets, [](const std::string& m) { api()->log(m.c_str()); });
+    updater.CleanOld();
+    {
+        const char* off = std::getenv("FRO_NO_UPDATE_CHECK");
+        if (!updateTargets.empty() && !(off && !std::strcmp(off, "1"))) updater.Check();
+    }
+#endif
+
+    std::vector<AutoStep> autorun = LoadAutorun(shviDir);
+    CommandFile commands;
+    commands.path = shviDir + "trainer_cmd.txt";
+    std::uint32_t worldSince = 0, lastStatusLog = 0;
+    if (!autorun.empty()) {
+        char b[96];
+        std::snprintf(b, sizeof(b), "trainer: autorun with %zu step(s)", autorun.size());
+        api()->log(b);
+    }
+
+    auto menu = std::make_unique<ui::Menu>("CHIEF VI");
+    std::uint32_t lastRefresh = 0;
+    bool built = false, lastExperimental = t.settings.allowExperimental;
+    int lastCars = t.CarsVersion();
+    int lastUsable = -1, keyLog = 0;
+
+    api()->log("trainer: started, F4 opens the menu");
+#if defined(_WIN32)
+    {
+        char b[112];
+        std::snprintf(b, sizeof(b), "trainer: keyboard: %d import(s) of GetAsyncKeyState answer for the menu's keys", keyhide::Install());
+        api()->log(b);
+    }
+#endif
+    for (;;) {
+        // The host binds its native table once the game is ready; look again every two seconds and
+        // rebuild the menu when what is usable changed.
+        std::uint32_t now = NowMs();
+        if (!built || now - lastRefresh > 2000 || lastExperimental != t.settings.allowExperimental || lastCars != t.CarsVersion()) {
+            lastRefresh = now;
+            t.Refresh();
+            int usable = 0;
+            for (auto& f : t.Features()) usable += t.Usable(f) ? 1 : 0;
+            if (!built || usable != lastUsable || lastExperimental != t.settings.allowExperimental || lastCars != t.CarsVersion()) {
+                lastCars = t.CarsVersion();
+                bool wasOpen = built && menu->IsOpen();
+                std::vector<int> path = built ? menu->Path() : std::vector<int>{};
+                menu = std::make_unique<ui::Menu>("CHIEF VI");
+                t.BuildMenu(*menu);
+#if defined(_WIN32)
+                if (!updateTargets.empty())
+                    menu->Root()
+                        .Button("FRO Trainer update", [&updater] { updater.Select(); })
+                        .TagFn([&updater] { return updater.Badge(); })
+                        .Hint("Enter: looks for a new version on GitHub and installs it. It runs at the next game start.");
+#endif
+                menu->RestorePath(path);
+                menu->SetOpen(wasOpen);
+                if (usable != lastUsable) t.LogAvailability();
+                lastUsable = usable;
+                lastExperimental = t.settings.allowExperimental;
+                built = true;
+            }
+        }
+
+        t.SetNoclipInput(static_cast<float>(g_forward.load() - g_back.load()));
+        t.Tick();
+
+        if (!autorun.empty() && trainer::Valid(t.Context().ped)) {
+            if (!worldSince) {
+                worldSince = now;
+                api()->log("trainer: autorun clock started (player ped exists)");
+            }
+            float secs = (now - worldSince) / 1000.0f;
+            if (now - lastStatusLog > 10000) {
+                lastStatusLog = now;
+                api()->log(("trainer: status " + t.Status()).c_str());
+            }
+            for (auto& st : autorun) {
+                if (st.done || secs < st.at) continue;
+                st.done = true;
+                char when[32];
+                std::snprintf(when, sizeof(when), "autorun t=%.0fs", secs);
+                RunStep(t, st.id, st.arg, when);
+            }
+        }
+        if (trainer::Valid(t.Context().ped)) commands.Step(t, now);
+
+        for (ui::Action a; (a = g_input.Pop()) != ui::Action::None;) {
+            menu->Handle(a);
+            if (keyLog < 60) {  // the first key actions of a session, so a run shows the menu works from the keyboard
+                ++keyLog;
+                static const char* const kNames[] = {"none", "open", "up", "down", "left", "right", "select", "back"};
+                const auto& items = menu->Current().Items();
+                int cur = menu->Cursor();
+                char b[256];
+                std::snprintf(b, sizeof(b), "trainer: key %s -> menu %s, page '%s', item %d of %zu '%s'", kNames[static_cast<int>(a)],
+                              menu->IsOpen() ? "open" : "closed", menu->Current().Title().c_str(), cur, items.size(),
+                              cur >= 0 && cur < static_cast<int>(items.size()) ? items[static_cast<std::size_t>(cur)].label.c_str() : "");
+                api()->log(b);
+            }
+        }
+        for (char ch; (ch = g_input.PopChar()) != 0;)
+            if (menu->IsOpen() && t.settings.typeSearch) menu->Type(ch);
+        // controller: RB + D-pad left opens, D-pad moves, A selects, B goes back
+        std::vector<ui::Action> padActions;
+        padInput.Update(xpad.Buttons(now), NowMs(), menu->IsOpen(), padActions);
+        if (padInput.AnyHeld()) lastPad = NowMs();
+        for (ui::Action a : padActions) menu->Handle(a);
+        const bool typing = t.settings.typeSearch && menu->Searching();
+        g_input.SetTyping(typing);
+#if defined(_WIN32)
+        // Settings > Keyboard: 0 the game gets every key, 1 the menu's keys stay in the menu, 2 the whole keyboard does
+        keyhide::g_mode.store(t.settings.keyboard == 0 ? 0 : !menu->IsOpen() ? 1 : t.settings.keyboard == 1 ? 2 : 3,
+                              std::memory_order_relaxed);
+#endif
+        if (menu->IsOpen()) vi::DisableMenuControls();
+        // while the menu is driven by keys typed into a search, or by the controller, those buttons stay off the player
+        if (typing || (menu->IsOpen() && lastPad && NowMs() - lastPad < 3000)) vi::DisableTypingControls();
+
+        if ((t.settings.showStatus || t.HasNotice()) && !t.Status().empty()) {  // a small pill at the bottom left, under the minimap
+            ui::DrawCmd bg, d;
+            d.kind = ui::DrawCmd::Text;
+            d.text = t.Status();
+            d.scale = 0.25f;
+            d.font = ui::font::Bold;
+            d.color = {235, 235, 240, 255};
+            const float padX = 0.006f, h = 0.026f;
+            bg.kind = ui::DrawCmd::Rect;
+            bg.x = 0.008f;
+            bg.y = 1.0f - h - 0.008f;  // the top left has the layer's FPS line
+            bg.w = ui::TextWidth(d.text, d.scale, d.font, style) + 2 * padX;
+            bg.h = h;
+            bg.color = {0, 0, 0, 170};
+            d.x = bg.x + padX;
+            d.y = bg.y + (h - d.scale * style.textHeight) * 0.5f;
+            if (style.glass) {  // a smoked-glass pill with a sunset edge
+                bg.color = style.glassTop;
+                bg.color2 = style.glassBottom;
+                bg.gradient = bg.vertical = true;
+                bg.radius = h * 0.5f;
+                ui::DrawCmd edge = bg;
+                edge.color = style.sunset1;
+                edge.color2 = style.sunset3;
+                edge.vertical = false;
+                edge.thickness = 0.0011f;
+                backend.Draw(bg);
+                backend.Draw(edge);
+                backend.Draw(d);
+            } else {
+                ui::DrawCmd edge = bg;
+                edge.w = 0.0018f;
+                edge.color = style.accent;
+                backend.Draw(bg);
+                backend.Draw(edge);
+                backend.Draw(d);
+            }
+        }
+        if (t.settings.menuSize != drawnSize) {  // Settings > Menu size
+            drawnSize = t.settings.menuSize;
+            drawn = ui::Scaled(style, drawnSize);
+        }
+        ui::Submit(backend, menu->Layout(drawn));
+        wait(0);
+    }
+}
+
+}  // namespace
+
+extern "C" SHVI_PLUGIN_EXPORT int shvi_plugin_load(const shvi_api* a) {
+    if (!shvi_api_compatible(a)) return SHVI_E_ABI_MISMATCH;
+    shvi::api() = a;
+    int rc = a->keyboard_register(&OnKey, &g_input);
+    if (rc != SHVI_OK) return rc;
+    return a->script_register(SHVI_THIS_MODULE, ScriptMain, nullptr);
+}
