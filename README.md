@@ -55,21 +55,39 @@ result at the bottom left of the screen.
 ## What you need
 
 - **Windows 10 or 11, 64-bit.**
-- **Your own legally obtained copy of the title**, run on PC by the **Darner** or **VIctory** layer, with
-  ScriptHook VI loading enabled.
+- **Your own legally obtained copy of the title**, run on PC by the **Darner** or **VIctory** layer.
+- **Darner built from source with our loader patch.** The ready-made `darner.exe` from Darner's releases
+  can't load mods (see [Install](#install)).
 - **[ScriptHook VI](https://github.com/modpapi/scripthook-vi)** 1.7 or later.
 - **A keyboard with a numpad, or a controller.**
 
 ## Install
 
+> [!WARNING]
+> **The ready-made `darner.exe` from Darner's releases page can't load Chiev VI.** Darner has no setting of its
+> own for loading mods, so you need a Darner you build yourself with our small loader patch (one setting,
+> `SHVI_LOAD_DLLS`, about 60 lines). Step 1 below shows how. The patch is checked against **Darner
+> v2026.12.04.01** (commit `3b61e3f`). After a Darner update, pull, re-apply the patch and build again.
+
 `<game>` is the folder of your copy, the one with the title's executable in it.
 
-1. **Layer.** Get the game running on its own first, with your layer's own guide. Then add the
-   ScriptHook VI loader:
-   - **Darner:** apply [`hosts/darner/shvi-loader.patch`](hosts/darner/shvi-loader.patch), which adds the
-     `SHVI_LOAD_DLLS` setting.
-   - **VIctory:** apply [`hosts/victory/load_host_dlls.patch`](hosts/victory), which adds `VICTORY_LOAD_DLLS`.
-2. **ScriptHook VI and Chiev VI.** [Build](#build) this repository, then copy:
+1. **Darner with the loader.** Get the game running with Darner on its own first, using
+   [Darner's guide](https://github.com/tyr0nsur/Darner). Then build Darner from source with the patch
+   (you need [Rust](https://rustup.rs) and Git):
+
+   ```powershell
+   git clone https://github.com/tyr0nsur/Darner
+   cd Darner
+   git apply <path to chiev-vi>\hosts\darner\shvi-loader.patch
+   cargo build --release -p darner
+   ```
+
+   Your new `darner.exe` is in `target\release\`. Use it in place of the downloaded one.
+   If `git apply` fails after a Darner update, open an issue here and say which Darner version you have.
+
+   **VIctory:** apply [`hosts/victory/load_host_dlls.patch`](hosts/victory) instead, which adds `VICTORY_LOAD_DLLS`.
+2. **Chiev VI.** The easy way: download the zip from the [latest release](../../releases/latest) and copy
+   everything in it into `<game>`. Or [build](#build) this repository yourself, then copy:
 
    ```
    <game>\shvi\shvi_core.dll           from build\Release\
@@ -79,7 +97,8 @@ result at the bottom left of the screen.
    ```
 
    The language files come from `python samples/trainer/lang/make_lang.py <game>\shvi\lang`.
-3. **Start.** Make a `Play-Chiev-VI.cmd` next to `darner.exe` and double-click it:
+3. **Start.** Put `Play-Chiev-VI.cmd` (in the zip, or make it) next to your patched `darner.exe` and
+   double-click it:
 
    ```bat
    @echo off
@@ -88,7 +107,8 @@ result at the bottom left of the screen.
    "%~dp0darner.exe" %*
    ```
 
-   `SHVI_EXPERIMENTAL_ITEM=1` turns on weapon giving. For VIctory, set `VICTORY_LOAD_DLLS` the same way.
+   `SHVI_LOAD_DLLS` must point at `<game>\shvi\shvi_core.dll`; change the path if `darner.exe` is not in
+   `<game>`. `SHVI_EXPERIMENTAL_ITEM=1` turns on weapon giving. For VIctory, set `VICTORY_LOAD_DLLS` the same way.
 4. **Open the menu.** Load your story save and press **F4**.
 
 To check that it loaded, open `<game>\shvi\shvi.log`: it should have `trainer: started, F4 opens the menu`.
