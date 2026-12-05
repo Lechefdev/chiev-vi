@@ -55,15 +55,58 @@ inline std::optional<std::array<std::uint8_t, 35>> BuildItem(const std::uint8_t*
     return bytes;
 }
 
-// Both wrappers in one blob, so one placement serves both: vehicle at +0, item give at +kItemAt.
+// Change the player's model through SET_PLAYER_MODEL(player, model, flag) = 3 cells, no return value. The
+// donor pushes caller cells 0..2, then the counted run (case 7), then its constant (case 47), and the native
+// takes the top argc cells. With a run of one cell the top three are caller cell 2 (player index), caller
+// cell 3 (64-bit model key) and the donor's own constant, kept as it is (a known-valid operand), which the
+// flag reads as non-zero. retc 0: the native returns nothing; cells 0..1 stay below and the wrapper returns
+// one of them. The game ignored the same native called from the plugin's thread (2026-12-04).
+inline constexpr std::uint32_t kModelSentinel = 0xFFFFFF03u;
+inline constexpr std::uint32_t kModelNative = 0x44FCDC0u;
+inline constexpr std::uint8_t kModelArgc = 3, kModelRetc = 0;
+inline constexpr std::uint8_t kModelPushed = 1;  // caller cell 3
+inline constexpr std::size_t kModelPlayerCell = 2, kModelKeyCell = 3;
+inline std::optional<std::array<std::uint8_t, 35>> BuildModel(const std::uint8_t* donor, std::size_t n) {
+    if (!donor || n != kPedWrapper.size() || !std::equal(kPedWrapper.begin(), kPedWrapper.end(), donor))
+        return std::nullopt;
+    auto bytes = kPedWrapper;
+    auto put = [&](std::size_t at, unsigned index, std::uint8_t value) {
+        bytes[at + 2 + index] = static_cast<std::uint8_t>(value * 0x65u) ^ script::kXboxKeys.a[index];
+    };
+    put(15, 1, kModelPushed);
+    for (unsigned i = 0; i < 4; ++i) put(25, i, static_cast<std::uint8_t>(kModelNative >> (8 * i)));
+    put(25, 4, kModelArgc);
+    put(25, 5, kModelRetc);
+    return bytes;
+}
+
+// Become another person: the engine's own player switch, called directly (no script function). Build 1794606036:
+//   the player is one pointer, g_playerPed (rva 0xAB56E38): PLAYER_PED_ID (0x5172940) and GET_PLAYER_PED(0)
+//   (0x4B0330) both return it; one static initialiser clears it, and only 0x56FAD00 sets it at run time.
+//   0xCA4970(ped, on) sets or clears the ped's player flag (+0x31 bit 0x10) and rebuilds its control for it.
+//   0x56FAD00(ped) stores ped in g_playerPed and registers it with the player systems.
+//   The game's own switch (0x104BFC1, 0x56FACA0) is: CA4970(old, 0); [new ped already flagged]; 56FAD00(new).
+//   For a person who was never a player the flag is set first: CA4970(npc, 1).
+// args[0..1] the person's 16-byte reference; ret[0]: 1 switched, 2 already the player, 0 refused.
+inline constexpr std::uint32_t kBecomeSentinel = 0xFFFFFF04u;
+inline constexpr std::uintptr_t kPlayerPedGlobal = 0xAB56E38u, kSetPlayerFlag = 0xCA4970u, kSetPlayerPed = 0x56FAD00u;
+inline constexpr std::array<std::uint8_t, 8> kSetPlayerFlagHead{{0x8A, 0x41, 0x31, 0x41, 0x89, 0xD0, 0x84, 0xD2}};
+inline constexpr std::array<std::uint8_t, 11> kSetPlayerPedHead{{0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x48, 0x8D, 0x0D}};
+inline constexpr std::uint32_t kPedClassHash = 0x94821659u;  // atStringHash("CPed"), the IsA argument
+
+// The wrappers in one blob, so one placement serves all: vehicle at +0, item give at +kItemAt, player model
+// at +kModelAt.
 inline constexpr std::size_t kItemAt = 0x28;
-inline std::optional<std::array<std::uint8_t, kItemAt + 35>> BuildBlob(const std::uint8_t* donor, std::size_t n) {
+inline constexpr std::size_t kModelAt = 0x50;
+inline std::optional<std::array<std::uint8_t, kModelAt + 35>> BuildBlob(const std::uint8_t* donor, std::size_t n) {
     auto vehicle = Build(donor, n);
     auto item = BuildItem(donor, n);
-    if (!vehicle || !item) return std::nullopt;
-    std::array<std::uint8_t, kItemAt + 35> blob{};
+    auto model = BuildModel(donor, n);
+    if (!vehicle || !item || !model) return std::nullopt;
+    std::array<std::uint8_t, kModelAt + 35> blob{};
     std::copy(vehicle->begin(), vehicle->end(), blob.begin());
     std::copy(item->begin(), item->end(), blob.begin() + kItemAt);
+    std::copy(model->begin(), model->end(), blob.begin() + kModelAt);
     return blob;
 }
 }  // namespace shvi::gta6::vehicle_experiment

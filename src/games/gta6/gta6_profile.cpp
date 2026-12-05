@@ -483,6 +483,40 @@ bool ExperimentalItemEnabled() {
     const char* value = std::getenv("SHVI_EXPERIMENTAL_ITEM");
     return value && std::strcmp(value, "1") == 0;
 }
+bool ExperimentalModelEnabled() {
+    const char* value = std::getenv("SHVI_EXPERIMENTAL_MODEL");
+    return value && std::strcmp(value, "1") == 0;
+}
+bool ExperimentalBecomeEnabled() {
+    const char* value = std::getenv("SHVI_EXPERIMENTAL_BECOME");
+    return value && std::strcmp(value, "1") == 0;
+}
+// The engine's player switch on `npc` (see vi_vehicle_experiment.h). 1 switched, 2 already the player, 0 refused
+// (code bytes differ, not a person), -1 fault.
+int SehBecome(std::uintptr_t base, void* npc, std::uintptr_t* before, std::uintptr_t* after) {
+    namespace ve = gta6::vehicle_experiment;
+    __try {
+        if (std::memcmp(reinterpret_cast<const void*>(base + ve::kSetPlayerFlag), ve::kSetPlayerFlagHead.data(),
+                        ve::kSetPlayerFlagHead.size()) != 0 ||
+            std::memcmp(reinterpret_cast<const void*>(base + ve::kSetPlayerPed), ve::kSetPlayerPedHead.data(),
+                        ve::kSetPlayerPedHead.size()) != 0)
+            return 0;
+        auto* const vtable = *reinterpret_cast<std::uintptr_t* const*>(npc);
+        if (!reinterpret_cast<bool (*)(void*, std::uint32_t)>(vtable[1])(npc, ve::kPedClassHash)) return 0;
+        auto* const slot = reinterpret_cast<std::uintptr_t*>(base + ve::kPlayerPedGlobal);
+        *before = *slot;
+        if (*before == reinterpret_cast<std::uintptr_t>(npc)) { *after = *slot; return 2; }
+        auto setFlag = reinterpret_cast<void (*)(std::uintptr_t, bool)>(base + ve::kSetPlayerFlag);
+        auto setPlayer = reinterpret_cast<void (*)(std::uintptr_t)>(base + ve::kSetPlayerPed);
+        if (*before) setFlag(*before, false);
+        setFlag(reinterpret_cast<std::uintptr_t>(npc), true);
+        setPlayer(reinterpret_cast<std::uintptr_t>(npc));
+        *after = *slot;
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
 bool SehVehicleDonor(std::uintptr_t program, std::uint8_t* donor, std::uintptr_t* code) {
     __try {
         namespace ve = gta6::vehicle_experiment;
@@ -1568,6 +1602,28 @@ public:
     int CallScriptFunction(std::uint32_t program, std::uint32_t offset, const std::uint64_t* args, std::uint32_t argc,
                            std::uint64_t* ret, std::uint32_t retc) override {
         if (!g_call.original || !t_tickThread) return SHVI_E_NOT_READY;
+        if (offset == gta6::vehicle_experiment::kBecomeSentinel) {
+            // not a script function: the engine's own player switch, on this (the game's script) thread
+            SHVI_LOG("become experiment: gate enabled=%d build=%u argc=%u retc=%u", ExperimentalBecomeEnabled(), build_,
+                     argc, retc);
+            if (!ExperimentalBecomeEnabled() || build_ != 1794606036u || !args || argc < 2 || !ret || retc < 1 ||
+                !g_heaps.imageBase) {
+                SHVI_LOG("become experiment: refused before any call");
+                return SHVI_E_UNSUPPORTED;
+            }
+            void* npc = EntityPtr(args);
+            if (!npc) {
+                SHVI_LOG("become experiment: the reference resolves to nothing");
+                ret[0] = 0;
+                return SHVI_OK;
+            }
+            std::uintptr_t before = 0, after = 0;
+            const int r = SehBecome(g_heaps.imageBase, npc, &before, &after);
+            SHVI_LOG("become experiment: result %d, player %p -> %p (person %p)", r, reinterpret_cast<void*>(before),
+                     reinterpret_cast<void*>(after), npc);
+            ret[0] = r < 0 ? 0 : static_cast<std::uint64_t>(r);
+            return r < 0 ? SHVI_E_UNSUPPORTED : SHVI_OK;
+        }
         std::uintptr_t prog = 0;
         {
             std::lock_guard lock(g_programsMu);
@@ -1587,6 +1643,17 @@ public:
             }
             offset += static_cast<std::uint32_t>(gta6::vehicle_experiment::kItemAt);
             SHVI_LOG("item experiment: calling the give-item wrapper at offset 0x%X; engine acceptance unverified", offset);
+        } else if (offset == gta6::vehicle_experiment::kModelSentinel) {
+            SHVI_LOG("model experiment: gate enabled=%d build=%u program=%08X argc=%u retc=%u",
+                     ExperimentalModelEnabled(), build_, program, argc, retc);
+            if (!ExperimentalModelEnabled() || build_ != 1794606036u ||
+                program != gta6::vehicle_experiment::kProgram || argc != 13 || retc != 1 ||
+                !VehicleStubOffset(prog, &offset)) {
+                SHVI_LOG("model experiment: validation or allocation refused; no native was called");
+                return SHVI_E_UNSUPPORTED;
+            }
+            offset += static_cast<std::uint32_t>(gta6::vehicle_experiment::kModelAt);
+            SHVI_LOG("model experiment: calling the player-model wrapper at offset 0x%X; engine acceptance unverified", offset);
         } else if (offset == gta6::vehicle_experiment::kSentinel) {
             SHVI_LOG("vehicle experiment: gate enabled=%d build=%u program=%08X argc=%u retc=%u",
                      ExperimentalVehicleEnabled(), build_, program, argc, retc);

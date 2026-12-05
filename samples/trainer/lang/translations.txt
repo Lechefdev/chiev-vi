@@ -405,3 +405,38 @@ A spawned vehicle is yours: no wanted level for taking it, no tracker, alarm off
 No spawned vehicle to delete|Aucun véhicule apparu à supprimer|No hay vehículo aparecido que eliminar|Nenhum veículo gerado para excluir|没有可删除的生成载具|لا توجد مركبة مستدعاة لحذفها
 Get out of it first, or use Vehicle > Delete|Sors-en d'abord, ou utilise Véhicule > Supprimer|Bájate primero, o usa Vehículo > Eliminar|Saia dele primeiro, ou use Veículo > Excluir|请先下车，或使用“载具 > 删除”|انزل منها أولاً، أو استخدم المركبة > حذف
 Deleting your last spawned vehicle|Suppression de ton dernier véhicule apparu|Eliminando tu último vehículo aparecido|Excluindo seu último veículo gerado|正在删除你上一次生成的载具|جارٍ حذف آخر مركبة استدعيتها
+Your look changed|Ton apparence a changé|Tu aspecto cambió|Sua aparência mudou|你的外观已改变|تغيّر مظهرك
+The game did not change your look (see shvi.log)|Le jeu n'a pas changé ton apparence (voir shvi.log)|El juego no cambió tu aspecto (ver shvi.log)|O jogo não mudou sua aparência (veja shvi.log)|游戏没有改变你的外观（见 shvi.log）|لم تغيّر اللعبة مظهرك (راجع shvi.log)
+The game refused the new look (see shvi.log)|Le jeu a refusé la nouvelle apparence (voir shvi.log)|El juego rechazó el nuevo aspecto (ver shvi.log)|O jogo recusou a nova aparência (veja shvi.log)|游戏拒绝了新外观（见 shvi.log）|رفضت اللعبة المظهر الجديد (راجع shvi.log)
+Look like the nearest person|Ressembler à la personne la plus proche|Parecerse a la persona más cercana|Ficar igual à pessoa mais próxima|变成最近的人的样子|تقمّص مظهر أقرب شخص
+Look like the other character|Ressembler à l'autre personnage|Parecerse al otro personaje|Ficar igual ao outro personagem|变成另一个角色的样子|تقمّص مظهر الشخصية الأخرى
+Back to my own look|Revenir à mon apparence|Volver a mi aspecto|Voltar à minha aparência|恢复我自己的外观|العودة إلى مظهري
+Save looks of people around me|Enregistrer l'apparence des gens autour|Guardar el aspecto de la gente cercana|Salvar a aparência das pessoas por perto|保存周围人的外观|حفظ مظاهر الناس حولي
+Saved look (shvi\\trainer_looks.txt)|Apparence enregistrée (shvi\\trainer_looks.txt)|Aspecto guardado (shvi\\trainer_looks.txt)|Aparência salva (shvi\\trainer_looks.txt)|已保存的外观（shvi\\trainer_looks.txt）|مظهر محفوظ (shvi\\trainer_looks.txt)
+Wear the saved look|Porter l'apparence enregistrée|Usar el aspecto guardado|Usar a aparência salva|使用已保存的外观|ارتداء المظهر المحفوظ
+(walk near people, then save)|(approche-toi des gens, puis enregistre)|(acércate a la gente y guarda)|(chegue perto das pessoas e salve)|（走近人群，然后保存）|(اقترب من الناس ثم احفظ)
+Look like|Ressembler à|Parecerse a|Ficar igual a|变成|تقمّص مظهر
+Saved looks|Apparences enregistrées|Aspectos guardados|Aparências salvas|已保存的外观|المظاهر المحفوظة
+Become someone|Devenir quelqu'un|Convertirte en alguien|Virar outra pessoa|变成别人|كن شخصاً آخر
+Any person or animal of the game. Your look only: you stay yourself for the story.|N'importe quelle personne ou animal du jeu. Ton apparence seulement : tu restes toi-même pour l'histoire.|Cualquier persona o animal del juego. Solo tu aspecto: sigues siendo tú para la historia.|Qualquer pessoa ou animal do jogo. Só a aparência: você continua você na história.|游戏中的任何人或动物。仅改变外观：在剧情中你仍是你自己。|أي شخص أو حيوان في اللعبة. المظهر فقط: تبقى أنت في القصة.
+Enter: you take this look. Appearance > Back to my own look undoes it.|Entrée : tu prends cette apparence. Apparence > Revenir à mon apparence l'annule.|Intro: tomas este aspecto. Apariencia > Volver a mi aspecto lo deshace.|Enter: você assume esta aparência. Aparência > Voltar à minha aparência desfaz.|Enter：变成这个外观。外观 > 恢复我自己的外观 可撤销。|Enter: تأخذ هذا المظهر. المظهر > العودة إلى مظهري يلغيه.
+Type to search.|Tape pour chercher.|Escribe para buscar.|Digite para buscar.|输入以搜索。|اكتب للبحث.
+Story characters|Personnages principaux|Personajes principales|Personagens principais|主角|الشخصيات الرئيسية
+Characters|Personnages|Personajes|Personagens|角色|الشخصيات
+Men|Hommes|Hombres|Homens|男性|رجال
+Women|Femmes|Mujeres|Mulheres|女性|نساء
+Mammals|Mammifères|Mamíferos|Mamíferos|哺乳动物|ثدييات
+Birds|Oiseaux|Aves|Aves|鸟类|طيور
+Fish and sea life|Poissons et vie marine|Peces y vida marina|Peixes e vida marinha|鱼类和海洋生物|أسماك وكائنات بحرية
+Reptiles and frogs|Reptiles et grenouilles|Reptiles y ranas|Répteis e sapos|爬行动物和蛙类|زواحف وضفادع
+Insects|Insectes|Insectos|Insetos|昆虫|حشرات
+Story character A|Personnage principal A|Personaje principal A|Personagem principal A|主角 A|الشخصية الرئيسية A
+Story character B|Personnage principal B|Personaje principal B|Personagem principal B|主角 B|الشخصية الرئيسية B
+Become the nearest person|Devenir la personne la plus proche|Convertirse en la persona más cercana|Tornar-se a pessoa mais próxima|变成最近的人|تقمّص أقرب شخص
+Go back to my character|Revenir à mon personnage|Volver a mi personaje|Voltar ao meu personagem|回到我的角色|العودة إلى شخصيتي
+Nobody within 30 m|Personne à moins de 30 m|Nadie a menos de 30 m|Ninguém a menos de 30 m|30 米内没有人|لا أحد ضمن 30 م
+You are already your own character|Vous êtes déjà votre personnage|Ya eres tu personaje|Você já é o seu personagem|你已经是你自己的角色|أنت بالفعل شخصيتك
+You are someone else now|Vous êtes quelqu'un d'autre maintenant|Ahora eres otra persona|Agora você é outra pessoa|你现在是别人了|أنت شخص آخر الآن
+The game refused the switch (see shvi.log)|Le jeu a refusé le changement (voir shvi.log)|El juego rechazó el cambio (ver shvi.log)|O jogo recusou a troca (ver shvi.log)|游戏拒绝了切换（见 shvi.log）|رفضت اللعبة التبديل (انظر shvi.log)
+The switch did not happen (see shvi.log)|Le changement n'a pas eu lieu (voir shvi.log)|El cambio no ocurrió (ver shvi.log)|A troca não aconteceu (ver shvi.log)|切换没有发生（见 shvi.log）|لم يحدث التبديل (انظر shvi.log)
+Switching is off (SHVI_EXPERIMENTAL_BECOME)|Le changement est désactivé (SHVI_EXPERIMENTAL_BECOME)|El cambio está desactivado (SHVI_EXPERIMENTAL_BECOME)|A troca está desativada (SHVI_EXPERIMENTAL_BECOME)|切换已关闭（SHVI_EXPERIMENTAL_BECOME）|التبديل متوقف (SHVI_EXPERIMENTAL_BECOME)

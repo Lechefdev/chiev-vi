@@ -56,6 +56,7 @@ struct HashName {
 };
 #include "trainer_data.inc"
 #include "trainer_vehicle_names.inc"
+#include "trainer_ped_models.inc"
 
 // Reads and writes of script objects the trainer does not own (the experimental task features). On MSVC
 // they run under SEH; elsewhere there is no portable fault guard yet, so they are refused (return false)
@@ -846,10 +847,10 @@ public:
             {"weapon.givecount", "not wanted"},
             {"weapon.drop", "not wanted"},
             {"player.stoptasks", "not wanted (can crash scripted scenes)"},
-            {"player.looknear", "the game ignores SET_PLAYER_MODEL from the menu"},
-            {"player.lookother", "the game ignores SET_PLAYER_MODEL from the menu"},
-            {"player.lookown", "the game ignores SET_PLAYER_MODEL from the menu"},
-            {"player.lookwear", "the game ignores SET_PLAYER_MODEL from the menu"},
+            {"player.looknear", "the game never applies SET_PLAYER_MODEL: its request queue is never read"},
+            {"player.lookother", "the game never applies SET_PLAYER_MODEL: its request queue is never read"},
+            {"player.lookown", "the game never applies SET_PLAYER_MODEL: its request queue is never read"},
+            {"player.lookwear", "the game never applies SET_PLAYER_MODEL: its request queue is never read"},
             {"player.lookcollect", "only useful with the looks above"},
             {"player.looks", "only useful with the looks above"},
             {"spawn.model", "the Vehicles page spawns vehicles"},
@@ -883,8 +884,18 @@ public:
         };
         for (const char* id : kWorked)
             if (Feature* f = Find(id); f && !f->checked) f->checked = "worked in the 2026-12-04 play test";
-        for (const Gone& g : kGone)
+        if (!BecomeOn())
+            for (const char* id : {"player.become", "player.becomeback"})
+                if (Feature* f = Find(id); f && !f->hidden) f->hidden = "turned on by SHVI_EXPERIMENTAL_BECOME=1";
+        for (const Gone& g : kGone) {
+            const std::string id = g.id;
+            if (ModelWrapperOn() && id.rfind("player.look", 0) == 0) {
+                // the model experiment brings them back, on the Appearance page: each one reads the model back
+                if (Feature* f = Find(g.id); f && !f->checked) f->checked = "reads the player's model back and shows the result";
+                continue;
+            }
             if (Feature* f = Find(g.id); f && !f->hidden) f->hidden = g.why;
+        }
     }
 
     // The label a menu shows: availability and confidence are visible, never silent.
@@ -1170,6 +1181,32 @@ public:
             if (!f.available || f.hidden) continue;
             // Weapons by category: a list per group, Enter gives that weapon (2026-12-04: easier than one long list)
             if (f.id == "weapon.give") continue;  // each weapon row gives it
+            if (f.id == "player.looknear" && ModelWrapperOn()) {
+                // Become someone: every person and animal model, grouped, searchable (trainer_ped_models.inc)
+                Page& ap = *pages[c];
+                if (pending) { ap.Section(pending); pending = nullptr; }
+                Page& who = menu.AddPage("Become someone");
+                std::size_t total = 0;
+                for (std::size_t gi = 0; gi < std::size(kPedGroups); ++gi) {
+                    std::size_t n = 0;
+                    for (const auto& m : kPedModels) n += m.group == gi ? 1 : 0;
+                    if (!n) continue;
+                    total += n;
+                    Page& gp = menu.AddPage(kPedGroups[gi]);
+                    gp.Searchable();
+                    for (const auto& m : kPedModels) {
+                        if (m.group != gi) continue;
+                        const ModelKey key = m.key;
+                        gp.Button(m.name, [this, key] {
+                            if (!Valid(ctx_.ped)) { Show("No player character right now"); return; }
+                            WearModel(ctx_, key);
+                        }).Detail(m.model).Hint("Enter: you take this look. Appearance > Back to my own look undoes it.");
+                    }
+                    who.Submenu(kPedGroups[gi], gp).Tag(std::to_string(n), kTagCount).Hint("Type to search.");
+                }
+                ap.Submenu("Become someone", who).Tag(std::to_string(total), kTagCount)
+                    .Hint("Any person or animal of the game. Your look only: you stay yourself for the story.");
+            }
             if (f.id == "weapon.pick" && !f.experimental) {
                 Page& wp = *pages[c];
                 if (pending) { wp.Section(pending); pending = nullptr; }
@@ -1471,7 +1508,22 @@ private:
         // refuses ped creation (04/12: five calls logged, the player's look never changed).
         const Ref pedBefore = A::PLAYER_PED_ID();
         const ModelKey modelBefore = ModelOf(pedBefore);
-        invoke<void>(EngineHash("SET_PLAYER_MODEL"), A::GET_PLAYER_INDEX(), model, false);
+        if (ModelWrapperOn() && canScriptCall_ && canScriptCall_()) {
+            // through the game's own script function (the wrapper built in the core, like weapon giving)
+            std::uint64_t a[13] = {};
+            a[2] = static_cast<std::uint64_t>(static_cast<std::uint32_t>(A::GET_PLAYER_INDEX()));  // player index
+            a[3] = model;                                                                           // 64-bit model key
+            std::uint64_t r = 0;
+            const int rc = callScript_(kNativeModule, kModelWrapper, a, 13, &r, 1);
+            Log("trainer: model experiment: SET_PLAYER_MODEL through the script wrapper, rc " + std::to_string(rc));
+            if (rc != SHVI_OK) {
+                invoke<void>(EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), model);
+                Notify("The game refused the new look (see shvi.log)");
+                return false;
+            }
+        } else {
+            invoke<void>(EngineHash("SET_PLAYER_MODEL"), A::GET_PLAYER_INDEX(), model, false);
+        }
         Ref pedAfter{};
         ModelKey modelAfter = 0;
         for (int i = 0; i < 60; ++i) {  // about a second for a new ped to stand in
@@ -1491,9 +1543,42 @@ private:
                       static_cast<unsigned long long>(pedAfter.lo), static_cast<unsigned long long>(modelAfter));
         Log(b);
         if (changed && !ownModel_) ownModel_ = modelBefore;  // the first change keeps your own look to go back to
+        Notify(changed ? "Your look changed" : "The game did not change your look (see shvi.log)");
         return changed;
     }
+    Ref home_{};  // your own character while you are someone else (player.become)
+    static constexpr std::uint32_t kBecomeSwitch = 0xFFFFFF04u;
+    static bool BecomeOn() {
+        const char* e = std::getenv("SHVI_EXPERIMENTAL_BECOME");
+        return e && !std::strcmp(e, "1");
+    }
+    // The core runs the engine's player switch; true once PLAYER_PED_ID is that person.
+    bool Become(const Ref& who) {
+        if (!BecomeOn() || !canScriptCall_ || !canScriptCall_()) { Notify("Switching is off (SHVI_EXPERIMENTAL_BECOME)"); return false; }
+        std::uint64_t a[2] = {who.lo, who.hi};
+        std::uint64_t r = 0;
+        const int rc = callScript_(kNativeModule, kBecomeSwitch, a, 2, &r, 1);
+        const bool now = Same(A::PLAYER_PED_ID(), who);
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: become: rc %d, result %llu, player is that person: %s", rc,
+                      static_cast<unsigned long long>(r), now ? "yes" : "no");
+        Log(b);
+        Notify(now ? "You are someone else now" : rc == SHVI_OK && r == 0 ? "The game refused the switch (see shvi.log)"
+                                                                       : "The switch did not happen (see shvi.log)");
+        return now;
+    }
     ModelKey ownModel_ = 0;  // the player's model before the trainer first changed it, 0 when unchanged
+    // Experimental: SET_PLAYER_MODEL through a script wrapper (core sentinel 0xFFFFFF03), opted in with
+    // SHVI_EXPERIMENTAL_MODEL=1. Off, the look options stay hidden: the plain call did nothing (2026-12-04).
+    static constexpr std::uint32_t kModelWrapper = 0xFFFFFF03u;
+    // Off for build 1794606036: SET_PLAYER_MODEL only writes the request into a 16-entry queue (handler 0x44FCDC0
+    // -> 0x451BDA0) and no code in the exe ever reads that queue, so no caller can change the model (2026-12-04).
+    static constexpr bool kGameAppliesModelChange = false;
+    static bool ModelWrapperOn() {
+        if (!kGameAppliesModelChange) return false;
+        const char* e = std::getenv("SHVI_EXPERIMENTAL_MODEL");
+        return e && !std::strcmp(e, "1");
+    }
 
     // Outfits: the game dresses its story characters through their persistent-character record
     // (_GET_PERSCHAR_OUTFIT / _SET_PERSCHAR_OUTFIT, guide names, 2026-12-04: not tried from the menu yet).
@@ -3229,6 +3314,28 @@ private:
                    if (other == mine) { Log("trainer: you already look like the other character"); return; }
                    WearModel(c, other);
                }).guess = true;
+        // Become someone else: the engine's own player switch on a person standing near you (core sentinel
+        // 0xFFFFFF04, opted in with SHVI_EXPERIMENTAL_BECOME=1). You control that person; your character stays
+        // where it was, handed to the game's AI, and "Go back to my character" switches back while it exists.
+        Feature& become = Action(C::Appearance, "player.become", "Become the nearest person", {"GET_ENTITY_COORDS"},
+               [this](Ctx& c, Feature&) {
+                   for (Ref p : Nearby(c, SHVI_ENTITY_PED, 30.0f, true)) {
+                       if (Same(p, c.ped)) continue;
+                       if (!Valid(home_)) home_ = c.ped;
+                       Become(p);
+                       return;
+                   }
+                   Notify("Nobody within 30 m");
+               });
+        become.guess = true;
+        become.scriptCall = true;
+        Feature& back = Action(C::Appearance, "player.becomeback", "Go back to my character", {},
+               [this](Ctx& c, Feature&) {
+                   if (!Valid(home_) || Same(home_, c.ped)) { Notify("You are already your own character"); return; }
+                   if (Become(home_)) home_ = {};
+               });
+        back.guess = true;
+        back.scriptCall = true;
         // ---- outfits (see Outfit above)
         static const std::vector<const char*> kOutfitGet{"_GET_PERSCHAR_OUTFIT", "VI_GET_PLAYER_CHARACTER_HASH", "GET_PLAYER_INDEX"};
         Feature& oRead = Action(C::Appearance, "player.outfitread", "Show my current outfit", kOutfitGet, [this](Ctx&, Feature&) {

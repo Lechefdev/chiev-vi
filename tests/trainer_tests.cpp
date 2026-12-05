@@ -1429,6 +1429,54 @@ void TestLanguages() {
     }
 }
 
+// Another person's look: the game never applies SET_PLAYER_MODEL in this build, so the look options and
+// Become someone stay hidden even with SHVI_EXPERIMENTAL_MODEL=1, and nothing is called.
+void TestLookThroughModelWrapper() {
+    _putenv_s("SHVI_EXPERIMENTAL_MODEL", "1");
+    {
+        Fixture fx;
+        CHECK(fx.t.Find("player.lookwear")->hidden != nullptr && fx.t.Find("player.looknear")->hidden != nullptr &&
+              fx.t.Find("player.lookown")->hidden != nullptr && fx.t.Find("player.lookother")->hidden != nullptr);
+        shvi::ui::Menu menu("VI TRAINER");
+        fx.t.BuildMenu(menu);
+        bool who = false;
+        for (const auto& it : menu.Root().Items())
+            if (it.page)
+                for (const auto& sub : it.page->Items()) who = who || sub.label == "Become someone";
+        CHECK(!who);
+    }
+    _putenv_s("SHVI_EXPERIMENTAL_MODEL", "");
+}
+
+// Become the nearest person: hidden without SHVI_EXPERIMENTAL_BECOME=1; with it, the core's switch (sentinel
+// 0xFFFFFF04) gets the person's 16-byte reference and the result is read back from PLAYER_PED_ID.
+void TestBecomeSomeone() {
+    _putenv_s("SHVI_EXPERIMENTAL_BECOME", "");
+    {
+        Fixture off;
+        CHECK(off.t.Find("player.become")->hidden != nullptr && off.t.Find("player.becomeback")->hidden != nullptr);
+    }
+    _putenv_s("SHVI_EXPERIMENTAL_BECOME", "1");
+    {
+        Fixture fx;
+        CHECK(fx.t.Find("player.become")->hidden == nullptr);
+        static int calls = 0;
+        static std::vector<std::uint64_t> args;
+        calls = 0; args.clear();
+        fx.t.SetScriptCall([] { return true; }, [](std::uint32_t prog, std::uint32_t off, const std::uint64_t* a,
+                                                 std::uint32_t n, std::uint64_t* ret, std::uint32_t retc) {
+            CHECK(prog == 0x48391B87u && off == 0xFFFFFF04u && n == 2 && retc == 1);
+            args.assign(a, a + n); ++calls; *ret = 0; return SHVI_OK;
+        });
+        fx.t.Activate("player.become");  // nobody near in the fixture, or refused: never a crash
+        CHECK(calls <= 1);
+        CHECK(fx.t.Status() == "Nobody within 30 m" || fx.t.Status() == "The game refused the switch (see shvi.log)");
+        fx.t.Activate("player.becomeback");
+        CHECK(fx.t.Status() == "You are already your own character");
+    }
+    _putenv_s("SHVI_EXPERIMENTAL_BECOME", "");
+}
+
 int main() {
     TestUpdater();
     TestMetaTable();
@@ -1461,6 +1509,8 @@ int main() {
     TestExperimentalVehicleUsesScriptAndPinOnly();
     TestNoclipHoldsStillWithoutInput();
     TestLanguages();
+    TestLookThroughModelWrapper();
+    TestBecomeSomeone();
     std::printf("trainer tests: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

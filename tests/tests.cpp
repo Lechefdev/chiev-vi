@@ -2127,6 +2127,27 @@ TEST(experimental_item_wrapper_pushes_nine_cells_into_the_give_item_native) {
     CHECK(blob && std::equal(built->begin(), built->end(), blob->begin() + ve::kItemAt));
     CHECK(!ve::BuildItem(ve::kPedWrapper.data(), ve::kPedWrapper.size() - 1));
 }
+TEST(experimental_model_wrapper_calls_set_player_model_with_three_cells) {
+    namespace ve = shvi::gta6::vehicle_experiment;
+    namespace sc = shvi::gta6::script;
+    auto built = ve::BuildModel(ve::kPedWrapper.data(), ve::kPedWrapper.size());
+    CHECK(built.has_value());
+    if (!built) return;
+    auto push = sc::DecodeAt(built->data(), built->size(), 15, true, sc::kXboxKeys, 0x3315);
+    auto token = sc::DecodeAt(built->data(), built->size(), 19, true, sc::kXboxKeys, 0x3315);
+    auto call = sc::DecodeAt(built->data(), built->size(), 25, true, sc::kXboxKeys, 0x3315);
+    auto ret = sc::DecodeAt(built->data(), built->size(), 33, true, sc::kXboxKeys, 0x3315);
+    CHECK(push && push->caseId == 7 && push->a == 0x0103);           // caller cell 3 only
+    CHECK(token && token->caseId == 47 && token->a == 0x517);        // the donor's constant, unchanged
+    CHECK(call && call->caseId == 139 && (call->a & 0xFFFFFFFFu) == 0x44FCDC0u);
+    CHECK(call && ((call->a >> 32) & 0xFF) == 3 && ((call->a >> 40) & 0xFF) == 0);
+    CHECK(ret && ret->caseId == 145);
+    CHECK(std::equal(built->begin(), built->begin() + 15, ve::kPedWrapper.begin()));
+    auto blob = ve::BuildBlob(ve::kPedWrapper.data(), ve::kPedWrapper.size());
+    CHECK(blob && std::equal(built->begin(), built->end(), blob->begin() + ve::kModelAt));
+    CHECK(ve::kItemAt + ve::kPedWrapper.size() <= ve::kModelAt);     // no overlap with the item wrapper
+    CHECK(!ve::BuildModel(ve::kPedWrapper.data(), ve::kPedWrapper.size() - 1));
+}
 TEST(experimental_vehicle_wrapper_rejects_other_donors) {
     namespace ve = shvi::gta6::vehicle_experiment;
     CHECK(!ve::Build(nullptr, ve::kPedWrapper.size()));
