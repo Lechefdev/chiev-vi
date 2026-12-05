@@ -4,12 +4,12 @@
 
 <p align="center">
   <b>A free, open-source story-mode trainer (mod menu) for <a href="https://github.com/modpapi/scripthook-vi">ScriptHook VI</a>.</b><br>
-  For an Xbox Series title run on Windows by the Darner or VIctory layer. You supply your own legally obtained copy of the title.
+  For an Xbox Series title run on Windows by the Darner, larp or VIctory layer. You supply your own legally obtained copy of the title.
   Keyboard (numpad) and controller. Menu in English, French, Spanish, Portuguese, Chinese and Arabic.
 </p>
 
 <p align="center">
-  <img alt="status" src="https://img.shields.io/badge/status-v0.1%20early%20access-orange">
+  <img alt="status" src="https://img.shields.io/badge/status-v0.3%20early%20access-orange">
   <img alt="scope" src="https://img.shields.io/badge/scope-story%20mode%20only-green">
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
   <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen">
@@ -55,9 +55,9 @@ result at the bottom left of the screen.
 ## What you need
 
 - **Windows 10 or 11, 64-bit.**
-- **Your own legally obtained copy of the title**, run on PC by the **Darner** or **VIctory** layer.
-- **Darner built from source with our loader patch.** The ready-made `darner.exe` from Darner's releases
-  can't load mods (see [Install](#install)).
+- **Your own legally obtained copy of the title**, run on PC by the **Darner**, **larp** or **VIctory** layer.
+- **Darner or larp built from source with our loader patch.** The ready-made `darner.exe` and `larp.exe`
+  can't load mods (see [Install](#install) and [Chiev VI on larp](#chiev-vi-on-larp-the-cnf-build)).
 - **[ScriptHook VI](https://github.com/modpapi/scripthook-vi)** 1.7 or later.
 - **A keyboard with a numpad, or a controller.**
 
@@ -115,6 +115,34 @@ To check that it loaded, open `<game>\shvi\shvi.log`: it should have `trainer: s
 
 To uninstall, delete `<game>\shvi\`. Your game files are never changed.
 
+### Chiev VI on larp (the CNF build)
+
+[larp](https://github.com/gamingwithhomie/larp) is a modified VIctory with DLSS frame generation, ray tracing and
+its own settings menu (F10). Its ready-made `larp.exe` can't load Chiev VI either: build it with our loader patch.
+Checked against larp commit `c36328d` (v1.1.5).
+
+1. **Get larp running on its own first**, with its own guide (`configure.cmd`, then `series-s.cmd` or
+   `series-x.cmd`). Do the NVIDIA shader heap step in its guide too.
+2. **Build `larp.exe` with the loader** (you need [Rust](https://rustup.rs), Git and Visual Studio's C++ tools):
+
+   ```powershell
+   git clone https://github.com/gamingwithhomie/larp
+   cd larp
+   git apply <path to chiev-vi>\hosts\larp\shvi-loader.patch
+   cargo build --release -p larp
+   ```
+
+   Copy `target\release\larp.exe` over `Larp\bin\larp.exe`. Keep the old one if you want to go back.
+3. **Install Chiev VI** in your game folder, as in step 2 above (the `shvi` folder from the release zip).
+4. **Start with `Play-Chiev-VI-larp.cmd`** (in the zip): put it in your `Larp` folder, next to `series-s.cmd`.
+   It reads your game folder from `game-dir.txt`, sets `SHVI_LOAD_DLLS` and starts `series-s.cmd`.
+   For `series-x.cmd`, run `Play-Chiev-VI-larp.cmd series-x`.
+5. Load your story save. **F4** opens Chiev VI, **F10** opens larp's menu, **F9** larp's FPS overlay.
+   Use the numpad for Chiev VI, so the two menus don't share the arrow keys.
+
+To check that it loaded: `<game>\shvi\shvi.log` says `hosted start` and then `trainer: started, F4 opens the menu`.
+After a larp update, pull, re-apply the patch and build again.
+
 ## Controls
 
 | Key | Does |
@@ -165,7 +193,7 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
 
 - [ScriptHook VI](https://github.com/modpapi/scripthook-vi): the hook, the SDK and the trainer this menu is built on.
 - [FRO Trainer](https://github.com/fraustiz/fro-trainer): where ScriptHook VI's trainer started.
-- [Darner](https://github.com/tyr0nsur/Darner) and [VIctory](https://github.com/Marvisak/VIctory): the layers that run the game on PC.
+- [Darner](https://github.com/tyr0nsur/Darner), [larp](https://github.com/gamingwithhomie/larp) and [VIctory](https://github.com/Marvisak/VIctory): the layers that run the game on PC.
 
 Chiev VI is free software under the **GNU General Public License v3.0 or later**, like ScriptHook VI.
 See [LICENSE](LICENSE). What comes from which project: [NOTICE](NOTICE). Security issues: [SECURITY.md](SECURITY.md).
