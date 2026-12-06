@@ -46,7 +46,6 @@
 | **Gym** | Set your gym levels. |
 | **Vehicle** | Repair, auto repair, indestructible, wash; engine power, top speed, boost, burnout, set on wheels; tyres; lights; doors and locks; tuning (max upgrade), siren, neon and lights, gravity, stunts, autopilot. |
 | **Teleport** | Map waypoint, places, saved positions, coordinates, steps, no-clip. |
-| **Spawn** | Bodyguards and squads, zombie horde, survival waves. |
 | **Time and weather** | Hour and minute, presets, freeze clock, game speed up to x2, follow the PC clock; weather type, hold, random. |
 | **World** | Traffic and pedestrian density; no random police, trains or boats; clear area; nearby people and vehicles; explosions; sea level; night and thermal vision. |
 | **Settings** | Language, menu size, keyboard handling, status line. |
@@ -150,6 +149,7 @@ languages.
 - **A big vehicle** (truck, plane) spawned while you are on foot can land on you. It now appears further
   away, but stay clear.
 - **Reveal the whole map** is not confirmed to do anything yet.
+- **The Spawn page** (bodyguards, squads, zombie horde, survival waves) doesn't show up in the menu yet.
 - **Second character options** need that point of the story.
 - **Title updates** can move what the menu relies on. Wait for an update here after a title update.
 - The menu banner still reads "CHIEF VI".
