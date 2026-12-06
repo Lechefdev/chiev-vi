@@ -1,8 +1,8 @@
 diff --git a/apps/larp/src/run.rs b/apps/larp/src/run.rs
-index c0ffe0e..01ac12c 100644
+index 30bf3af..8cfa585 100644
 --- a/apps/larp/src/run.rs
 +++ b/apps/larp/src/run.rs
-@@ -258,6 +258,10 @@ pub fn run(
+@@ -263,6 +263,10 @@ pub fn run(
      larp_hle::runtime::set_title_dll_loader(Box::new(move |file| {
          late.load(file, show).map_err(|e| format!("{e:#}"))
      }));
@@ -13,7 +13,7 @@ index c0ffe0e..01ac12c 100644
      // SAFETY: imports are bound; from here on we run title code.
      let main = unsafe { Arc::new(image).spawn_main(dlls, larp_hle::modules::placement::title_thread)? };
      let code = main
-@@ -267,6 +271,60 @@ pub fn run(
+@@ -275,6 +279,60 @@ pub fn run(
      Ok(())
  }
  
@@ -71,6 +71,6 @@ index c0ffe0e..01ac12c 100644
 +    }
 +}
 +
- /// The title's calls into the console's ray-tracing structure builder
- /// (`XboxBvhBuilder.dll`) go to `larp_gpu::bvh`, which answers the prebuild with the host's
- /// sizes and the build, rehydrate and copy calls with host structures alone (the prebuild with
+ /// The folder compiled pipelines are kept in: `LARP_PIPELINE_CACHE_DIR`,
+ /// else `pipeline_cache_dir` of the title's settings file (read here, before
+ /// the title starts), else the cache's `pipelines`. A folder asked for that

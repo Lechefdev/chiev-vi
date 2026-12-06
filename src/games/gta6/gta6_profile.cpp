@@ -46,6 +46,11 @@
 #include "games/gta6/vi_script.h"
 #include "games/gta6/vi_vehicle_experiment.h"
 #include "games/gta6/vi_cheat_vehicle.h"
+#include "games/gta6/vi_ped_guard.h"
+#include "games/gta6/vi_vehicle_items.h"
+#include "games/gta6/vi_map_fog.h"
+#include "games/gta6/vi_menyoo.h"
+#include "games/gta6/vi_combat_hooks.h"
 #include "games/gta6/vi_thread_context.h"
 #include "games/gta6/vi_ui_adapters.h"
 #include "core/native_table.h"
@@ -506,7 +511,26 @@ int SehBecome(std::uintptr_t base, void* npc, std::uintptr_t* before, std::uintp
         auto* const slot = reinterpret_cast<std::uintptr_t*>(base + ve::kPlayerPedGlobal);
         *before = *slot;
         if (*before == reinterpret_cast<std::uintptr_t>(npc)) { *after = *slot; return 2; }
+        // Only someone the game can play: the code that runs after a switch needs the person's component 0x33.
+        if (std::memcmp(reinterpret_cast<const void*>(base + ve::kPlayerComponentLookup), ve::kPlayerComponentLookupHead.data(),
+                        ve::kPlayerComponentLookupHead.size()) != 0)
+            return 0;
+        {
+            auto lookup = reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(base + ve::kPlayerComponentLookup);
+            const std::uint32_t id = *reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uintptr_t>(npc) + ve::kEntityIdOffset);
+            const std::uintptr_t component = lookup(id);
+            if (!component || !*reinterpret_cast<const std::uintptr_t*>(component + ve::kPlayerComponentField)) { *after = *slot; return 3; }
+        }
         auto setFlag = reinterpret_cast<void (*)(std::uintptr_t, bool)>(base + ve::kSetPlayerFlag);
+        if (std::memcmp(reinterpret_cast<const void*>(base + ve::kFullPlayerSwitch), ve::kFullPlayerSwitchHead.data(),
+                        ve::kFullPlayerSwitchHead.size()) == 0) {
+            // The game's own switch: old flag off, new player set up, global, follow-up (flags 2 = do it).
+            auto fullSwitch = reinterpret_cast<void (*)(std::uintptr_t, std::uint32_t)>(base + ve::kFullPlayerSwitch);
+            fullSwitch(reinterpret_cast<std::uintptr_t>(npc), 2);
+            setFlag(reinterpret_cast<std::uintptr_t>(npc), true);
+            *after = *slot;
+            return 1;
+        }
         auto setPlayer = reinterpret_cast<void (*)(std::uintptr_t)>(base + ve::kSetPlayerPed);
         if (*before) setFlag(*before, false);
         setFlag(reinterpret_cast<std::uintptr_t>(npc), true);
@@ -1456,6 +1480,91 @@ void* SehResolve(EntityResolveFn fn, const std::uint64_t* ref) {
     }
 }
 
+// A vehicle's items and paint (vi_vehicle_items.h). The removal reads the title's TLS, so these run only from a
+// plugin tick, on the game's script thread.
+namespace vitems = gta6::vehicle_items;
+std::int32_t VehicleItemsLog(std::uint64_t lo, std::uint64_t hi) {
+    return t_tickThread ? vitems::LogItems(lo, hi) : vitems::kNotGameThread;
+}
+std::int32_t VehicleTrackerCount(std::uint64_t lo, std::uint64_t hi) {
+    return t_tickThread ? vitems::TrackerCount(lo, hi) : vitems::kNotGameThread;
+}
+std::int32_t VehicleRemoveTrackers(std::uint64_t lo, std::uint64_t hi) {
+    return t_tickThread ? vitems::RemoveTrackers(lo, hi) : vitems::kNotGameThread;
+}
+std::int64_t VehicleGetPaint(std::uint64_t lo, std::uint64_t hi, std::int32_t which) {
+    return t_tickThread ? vitems::GetPaint(lo, hi, which) : vitems::kNotGameThread;
+}
+std::int32_t VehicleSetPaint(std::uint64_t lo, std::uint64_t hi, std::int32_t which, std::uint32_t rgb) {
+    return t_tickThread ? vitems::SetPaint(lo, hi, which, rgb) : vitems::kNotGameThread;
+}
+
+// The map's fog of war (vi_map_fog.h): byte writes the game's render reads, made from a plugin tick.
+namespace mapfog = gta6::map_fog;
+std::int32_t MapFogReveal(bool on) { return t_tickThread ? mapfog::Reveal(on) : mapfog::kNotGameThread; }
+std::int32_t MapFogState() { return t_tickThread ? mapfog::StateBits() : mapfog::kNotGameThread; }
+
+// Menyoo DX12 ports (vi_menyoo.h): mission controls read the title's TLS, so all of them run from a plugin tick.
+namespace mport = gta6::menyoo;
+std::int32_t MissionUiAction(std::int32_t action) {
+    return t_tickThread ? mport::MissionUiAction(action) : mport::kNotGameThread;
+}
+std::int64_t ClockMsPerMinute(std::uint32_t ms) { return t_tickThread ? mport::ClockMsPerMinute(ms) : mport::kNotGameThread; }
+std::int32_t EntitySetScale(std::uint64_t lo, std::uint64_t hi, float scale) {
+    return t_tickThread ? mport::EntitySetScale(lo, hi, scale) : mport::kNotGameThread;
+}
+std::int32_t LodScale(float scale) { return t_tickThread ? mport::LodScale(scale) : mport::kNotGameThread; }
+std::int32_t VehicleModList(std::uint64_t lo, std::uint64_t hi, std::uint32_t category, std::uint32_t* out, std::int32_t max) {
+    return t_tickThread ? mport::VehicleModList(lo, hi, category, out, max) : mport::kNotGameThread;
+}
+std::int32_t VehicleApplyVariation(std::uint64_t lo, std::uint64_t hi) {
+    return t_tickThread ? mport::VehicleApplyVariation(lo, hi) : mport::kNotGameThread;
+}
+std::int32_t VehicleEngineSet(std::uint64_t lo, std::uint64_t hi, std::int32_t what, float value) {
+    return t_tickThread ? mport::VehicleEngineSet(lo, hi, what, value) : mport::kNotGameThread;
+}
+std::int32_t VehicleHasExtras(std::uint64_t lo, std::uint64_t hi) {
+    return t_tickThread ? mport::VehicleHasExtras(lo, hi) : mport::kNotGameThread;
+}
+std::int32_t TimeScaleMaxMode(bool on) { return t_tickThread ? mport::TimeScaleMaxMode(on) : mport::kNotGameThread; }
+std::int64_t StatGetInt(std::uint32_t base, std::uint32_t perm, std::uint32_t prefix) {
+    return t_tickThread ? mport::StatGetInt(base, perm, prefix) : mport::kStatError + mport::kNotGameThread;
+}
+std::int32_t StatSetInt(std::uint32_t base, std::uint32_t perm, std::uint32_t prefix, std::int32_t value) {
+    return t_tickThread ? mport::StatSetInt(base, perm, prefix, value) : mport::kNotGameThread;
+}
+std::int32_t SetWaypoint(float x, float y, float z) { return t_tickThread ? mport::SetWaypoint(x, y, z) : mport::kNotGameThread; }
+float GroundHeight(float x, float y) { return t_tickThread ? mport::GroundHeight(x, y) : std::nanf(""); }
+std::int32_t WaterSetLevel(float offset) { return t_tickThread ? mport::WaterSetLevel(offset) : mport::kNotGameThread; }
+std::int32_t PedRemoveCategories(std::uint64_t lo, std::uint64_t hi, const std::uint32_t* cats, std::int32_t count, std::int32_t reason) {
+    return t_tickThread ? mport::PedRemoveCategories(lo, hi, cats, count, reason) : mport::kNotGameThread;
+}
+std::int32_t PedStripClothes(std::uint64_t lo, std::uint64_t hi) {
+    return t_tickThread ? mport::PedStripClothes(lo, hi) : mport::kNotGameThread;
+}
+std::int64_t PedBaseBodyItem(std::uint64_t lo, std::uint64_t hi, std::int32_t part) {
+    return t_tickThread ? mport::PedBaseBodyItem(lo, hi, part) : mport::kNotGameThread;
+}
+std::int32_t PedEquipMetapedItem(std::uint64_t lo, std::uint64_t hi, std::uint32_t item, std::uint32_t variation, bool player, bool stack) {
+    return t_tickThread ? mport::PedEquipMetapedItem(lo, hi, item, variation, player, stack) : mport::kNotGameThread;
+}
+std::int32_t PedApplyOutfit(std::uint64_t lo, std::uint64_t hi, std::uint32_t outfit, bool player) {
+    return t_tickThread ? mport::PedApplyOutfit(lo, hi, outfit, player) : mport::kNotGameThread;
+}
+std::int32_t PedSetBodyMorph(std::uint64_t lo, std::uint64_t hi, std::uint32_t expression, float value, std::int32_t mode) {
+    return t_tickThread ? mport::PedSetBodyMorph(lo, hi, expression, value, mode) : mport::kNotGameThread;
+}
+
+// Whether SET_ENTITY_HEALTH / SET_PED_MONEY / GET_PED_MONEY would fault on a ped (vi_ped_guard.h): the game's own
+// component lookups, read on the game's script thread.
+namespace pguard = gta6::ped_guard;
+std::int32_t PedHasHealthComponent(std::uint64_t lo, std::uint64_t hi) {
+    return t_tickThread ? pguard::Has(pguard::kHealth, lo, hi) : pguard::kNotGameThread;
+}
+std::int32_t PedHasMoneyComponent(std::uint64_t lo, std::uint64_t hi) {
+    return t_tickThread ? pguard::Has(pguard::kMoney, lo, hi) : pguard::kNotGameThread;
+}
+
 // T2.4: the first live script instance running program `prog`, then the VM's
 // static formula on its thread. Read-only; no C++ objects with destructors here.
 std::uintptr_t SehStaticPtr(std::uintptr_t instances, std::uint32_t prog, std::uint32_t module, std::uint32_t field) {
@@ -1556,6 +1665,7 @@ public:
     void RemoveTick() override {
         if (g_link.target) MH_DisableHook(g_link.target);
         if (g_call.target) MH_DisableHook(g_call.target);
+        gta6::combat::DisableCombatHooks();
         g_vi.tick = nullptr;
     }
     // Peds, vehicles and objects: the three pools named by the pool config (T1.8).
@@ -1619,6 +1729,7 @@ public:
             }
             std::uintptr_t before = 0, after = 0;
             const int r = SehBecome(g_heaps.imageBase, npc, &before, &after);
+            if (r == 3) SHVI_LOG("become experiment: refused, the person has no player component (0x33); nothing switched");
             SHVI_LOG("become experiment: result %d, player %p -> %p (person %p)", r, reinterpret_cast<void*>(before),
                      reinterpret_cast<void*>(after), npc);
             ret[0] = r < 0 ? 0 : static_cast<std::uint64_t>(r);
@@ -1822,6 +1933,76 @@ private:
             engine_.Bind<std::uint64_t()>(EngineHash("VI_GET_JASON_VEHICLE_SERVICE"), &JasonVehicleService);
             engine_.Bind<std::uint32_t(std::uintptr_t)>(EngineHash("VI_GET_JASON_VEHICLE_ITEM_SERIAL"), &JasonVehicleItemSerial);
         }
+        // Each part is bound only when the game code it calls has this build's bytes (vi_vehicle_items.h).
+        if (build_ == 1794606036u && g_call.original && entityResolve_) {
+            const int can = vitems::Install(exe.image.begin, exe.image.size, entityResolve_);
+            if (can & vitems::kCanRead) {
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_VEHICLE_ITEMS_LOG"), &VehicleItemsLog);
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_VEHICLE_TRACKER_COUNT"), &VehicleTrackerCount);
+            }
+            if (can & vitems::kCanRemove)
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_VEHICLE_REMOVE_TRACKERS"), &VehicleRemoveTrackers);
+            if (can & vitems::kCanPaint) {
+                engine_.Bind<std::int64_t(std::uint64_t, std::uint64_t, std::int32_t)>(EngineHash("VI_VEHICLE_GET_PAINT"), &VehicleGetPaint);
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::int32_t, std::uint32_t)>(EngineHash("VI_VEHICLE_SET_PAINT"),
+                                                                                                    &VehicleSetPaint);
+            }
+        }
+        if (build_ == 1794606036u) {
+            const int can = mport::Install(exe.image.begin, exe.image.size, entityResolve_);
+            if (can & mport::kCanMission)
+                engine_.Bind<std::int32_t(std::int32_t)>(EngineHash("VI_MISSION_UI_ACTION"), &MissionUiAction);
+            if (can & mport::kCanClock)
+                engine_.Bind<std::int64_t(std::uint32_t)>(EngineHash("VI_CLOCK_MS_PER_MINUTE"), &ClockMsPerMinute);
+            if (can & mport::kCanScale)
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, float)>(EngineHash("VI_ENTITY_SET_SCALE"), &EntitySetScale);
+            if (can & mport::kCanLod) engine_.Bind<std::int32_t(float)>(EngineHash("VI_LOD_SCALE"), &LodScale);
+            if (can & mport::kCanTuning) {
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t*, std::int32_t)>(
+                    EngineHash("VI_VEHICLE_MOD_LIST"), &VehicleModList);
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_VEHICLE_APPLY_VARIATION"), &VehicleApplyVariation);
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_VEHICLE_HAS_EXTRAS"), &VehicleHasExtras);
+            }
+            if (can & mport::kCanTime) {
+                engine_.Bind<std::int32_t(bool)>(EngineHash("VI_TIME_SCALE_MAX_MODE"), &TimeScaleMaxMode);
+            }
+            if (can & mport::kCanStats) {
+                engine_.Bind<std::int64_t(std::uint32_t, std::uint32_t, std::uint32_t)>(EngineHash("VI_STAT_GET_INT"), &StatGetInt);
+                engine_.Bind<std::int32_t(std::uint32_t, std::uint32_t, std::uint32_t, std::int32_t)>(EngineHash("VI_STAT_SET_INT"), &StatSetInt);
+            }
+            if (can & mport::kCanWaypoint) {
+                engine_.Bind<std::int32_t(float, float, float)>(EngineHash("VI_SET_WAYPOINT"), &SetWaypoint);
+                engine_.Bind<float(float, float)>(EngineHash("VI_GROUND_HEIGHT"), &GroundHeight);
+            }
+            if (can & mport::kCanWater) engine_.Bind<std::int32_t(float)>(EngineHash("VI_WATER_SET_LEVEL"), &WaterSetLevel);
+            if (can & mport::kCanEngine)
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::int32_t, float)>(EngineHash("VI_VEHICLE_ENGINE_SET"), &VehicleEngineSet);
+            if (can & mport::kCanStrip) {
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_PED_STRIP_CLOTHES"), &PedStripClothes);
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, const std::uint32_t*, std::int32_t, std::int32_t)>(
+                    EngineHash("VI_PED_REMOVE_CATEGORIES"), &PedRemoveCategories);
+                engine_.Bind<std::int64_t(std::uint64_t, std::uint64_t, std::int32_t)>(EngineHash("VI_PED_BASE_BODY_ITEM"), &PedBaseBodyItem);
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t, bool, bool)>(
+                    EngineHash("VI_PED_EQUIP_METAPED_ITEM"), &PedEquipMetapedItem);
+            }
+            if (can & mport::kCanOutfit)
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint32_t, bool)>(EngineHash("VI_PED_APPLY_OUTFIT"),
+                                                                                             &PedApplyOutfit);
+            if (can & mport::kCanBody)
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint32_t, float, std::int32_t)>(EngineHash("VI_PED_SET_BODY_MORPH"),
+                                                                                              &PedSetBodyMorph);
+        }
+        if (build_ == 1794606036u && mapfog::Install(exe.image.begin, exe.image.size)) {
+            engine_.Bind<std::int32_t(bool)>(EngineHash("VI_MAP_FOG_REVEAL"), &MapFogReveal);
+            engine_.Bind<std::int32_t()>(EngineHash("VI_MAP_FOG_STATE"), &MapFogState);
+        }
+        if (build_ == 1794606036u && entityResolve_) {
+            const int can = pguard::Install(exe.image.begin, exe.image.size, entityResolve_);
+            if (can & pguard::kCanHealth)
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_PED_HAS_HEALTH_COMPONENT"), &PedHasHealthComponent);
+            if (can & pguard::kCanMoney)
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_PED_HAS_MONEY_COMPONENT"), &PedHasMoneyComponent);
+        }
         SHVI_LOG("gta6: %s", rep.log.c_str());
         InstallNativeTrace(t, exe.image.begin, exe.image.size);
         InstallWriteWatch(host.exeDir, exe.image.begin, exe.image.size);
@@ -1833,6 +2014,18 @@ private:
             engine_.Bind<const char*(std::int32_t)>(EngineHash("VI_VEHICLE_CATALOG_NAME"), &gta6::VehicleCatalogName);
             engine_.Bind<const char*(std::int32_t)>(EngineHash("VI_VEHICLE_CATALOG_MAKE"), &gta6::VehicleCatalogMake);
             engine_.Bind<std::int32_t(std::int32_t)>(EngineHash("VI_VEHICLE_CATALOG_TYPE"), &gta6::VehicleCatalogType);
+        }
+        // Ammo and damage hooks (KillianG's gta6-mod-sdk, see NOTICE): bound only when the code matches this build.
+        gta6::combat::InstallCombatHooks(exe.image.begin, exe.image.size, playerPed_);
+        if (gta6::combat::g_combat.ammoReady) {
+            engine_.Bind<int(bool)>(EngineHash("VI_SET_JAM_OTHER_GUNS"), &gta6::combat::SetJamOtherGuns);
+            engine_.Bind<std::uint64_t()>(EngineHash("VI_GET_JAM_OTHER_GUNS_COUNTS"), &gta6::combat::JamOtherGunsCounts);
+            engine_.Bind<int(bool)>(EngineHash("VI_SET_PLAYER_AMMO_LOCK"), &gta6::combat::SetPlayerAmmoLock);
+            engine_.Bind<std::uint64_t()>(EngineHash("VI_GET_PLAYER_AMMO_LOCK_COUNTS"), &gta6::combat::PlayerAmmoLockCounts);
+        }
+        if (gta6::combat::g_combat.damageReady) {
+            engine_.Bind<int(bool)>(EngineHash("VI_SET_PLAYER_DAMAGE_BLOCK"), &gta6::combat::SetPlayerDamageBlock);
+            engine_.Bind<std::uint64_t()>(EngineHash("VI_GET_PLAYER_DAMAGE_BLOCK_COUNTS"), &gta6::combat::PlayerDamageBlockCounts);
         }
         NativeTarget dca = engine_.Find(EngineHash("DISABLE_CONTROL_ACTION"));
         if (dca.thunk == &detail::ViNativeThunk && dca.fn) {

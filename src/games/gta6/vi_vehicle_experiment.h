@@ -93,6 +93,20 @@ inline constexpr std::uintptr_t kPlayerPedGlobal = 0xAB56E38u, kSetPlayerFlag = 
 inline constexpr std::array<std::uint8_t, 8> kSetPlayerFlagHead{{0x8A, 0x41, 0x31, 0x41, 0x89, 0xD0, 0x84, 0xD2}};
 inline constexpr std::array<std::uint8_t, 11> kSetPlayerPedHead{{0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x48, 0x8D, 0x0D}};
 inline constexpr std::uint32_t kPedClassHash = 0x94821659u;  // atStringHash("CPed"), the IsA argument
+// The engine's full player switch (caller 0x1EBAB20): with flags bit 1 set and bit 0 clear it clears the old
+// player's flag (0xCA4970), sets the new player up (0x10D5B60), sets the global (0x56FAD00) and runs 0x56FAFB0 on
+// the new player's entity id. Setting only the global (run 2026-12-06) crashed at image+0x27F256B: a lookup of
+// component 0x33 by the person's entity id (+0x9C) came back null.
+inline constexpr std::uintptr_t kFullPlayerSwitch = 0x56FACA0u;
+inline constexpr std::array<std::uint8_t, 10> kFullPlayerSwitchHead{{0x56, 0x48, 0x83, 0xEC, 0x20, 0xF6, 0xC2, 0x02, 0x74, 0x40}};
+// The full switch still crashed (run 2026-12-06 02:47, same image+0x27F256B): it does not give the person component
+// 0x33. 0x4DA6540(u32 entityId) is the game's read-only lookup of that component (world 3, slot 0x33 of the dense
+// index table, 0 when the entity has none); the code that crashed reads [component + 0x10C8] and then +0xFC0 from it.
+// Ordinary people have no such component (only the game's own playable characters get one), so Become refuses them
+// (result 3) instead of switching.
+inline constexpr std::uintptr_t kPlayerComponentLookup = 0x4DA6540u;
+inline constexpr std::array<std::uint8_t, 12> kPlayerComponentLookupHead{{0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00}};
+inline constexpr std::size_t kPlayerComponentField = 0x10C8, kEntityIdOffset = 0x9C;
 
 // The wrappers in one blob, so one placement serves all: vehicle at +0, item give at +kItemAt, player model
 // at +kModelAt.

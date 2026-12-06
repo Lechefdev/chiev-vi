@@ -4,12 +4,12 @@
 
 <p align="center">
   <b>A free, open-source story-mode trainer (mod menu) for <a href="https://github.com/modpapi/scripthook-vi">ScriptHook VI</a>.</b><br>
-  For an Xbox Series title run on Windows by the Darner, larp or VIctory layer. You supply your own legally obtained copy of the title.
+  For an Xbox Series title run on Windows by larp 1.1.8 or newer (also Darner and VIctory). You supply your own legally obtained copy of the title.
   Keyboard (numpad) and controller. Menu in English, French, Spanish, Portuguese, Chinese and Arabic.
 </p>
 
 <p align="center">
-  <img alt="status" src="https://img.shields.io/badge/status-v0.3%20early%20access-orange">
+  <img alt="status" src="https://img.shields.io/badge/status-v0.4%20early%20access-orange">
   <img alt="scope" src="https://img.shields.io/badge/scope-story%20mode%20only-green">
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
   <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen">
@@ -39,14 +39,16 @@
 
 | Page | What's on it |
 | --- | --- |
-| **Vehicles** | Every vehicle in the game: all vehicles, cars by class (super, sports, muscle, classics, SUVs, vans, emergency, military…), by type, with search and favourites. A spawned vehicle lands on its wheels and is yours: not stolen, no tracker. |
+| **Spawn vehicle** | Every vehicle in the game: all vehicles, cars by class (super, sports, muscle, classics, SUVs, vans, emergency, military…), by type, with search and favourites. A spawned vehicle lands on its wheels and is yours: not stolen, no tracker. |
 | **Weapons** | Weapons sorted by type (pistols, SMGs, rifles, shotguns, snipers, heavy, launchers, thrown, melee…), given straight to your hands and loaded. Give every weapon, empty your weapon slots, refill or keep all ammo full, raise one ammo type. |
-| **Player** | Invincible, heal, keep vitals full, no ragdoll; wanted level (clear, never, set, max, off); special ability charge and keep charged; infinite stamina and breath; move rate, jump, freeze, no collision, invisible; cash and bank. |
-| **Appearance** | Read, save and wear outfits; collect outfits of the story characters. |
-| **Vehicle** | Repair, auto repair, indestructible, wash; engine power, top speed, boost, burnout, set on wheels; tyres; lights; doors and locks. |
-| **Teleport** | Map waypoint, saved positions, coordinates, steps, no-clip. |
-| **Time and weather** | Hour and minute, presets, freeze clock, game speed, follow the PC clock; weather type, hold, random. |
-| **World** | Traffic and pedestrian density; no random police, trains or boats; clear area; nearby people and vehicles; explosions. |
+| **Player** | Invincible, heal, keep vitals full, no ragdoll; wanted level (clear, never, set, max, off); special ability charge and keep charged; infinite stamina and breath; move rate, jump, freeze, no collision, invisible; cash and bank; emotes, handcuffs, criminal record lock; fun guns (gravity gun and more), bullet time. |
+| **Appearance** | Read, save and wear outfits; collect outfits of the story characters; wardrobe (about 10,000 clothing items), tattoos, bags, undress. |
+| **Gym** | Set your gym levels. |
+| **Vehicle** | Repair, auto repair, indestructible, wash; engine power, top speed, boost, burnout, set on wheels; tyres; lights; doors and locks; tuning (max upgrade), siren, neon and lights, gravity, stunts, autopilot. |
+| **Teleport** | Map waypoint, places, saved positions, coordinates, steps, no-clip. |
+| **Spawn** | Bodyguards and squads, zombie horde, survival waves. |
+| **Time and weather** | Hour and minute, presets, freeze clock, game speed up to x2, follow the PC clock; weather type, hold, random. |
+| **World** | Traffic and pedestrian density; no random police, trains or boats; clear area; nearby people and vehicles; explosions; sea level; night and thermal vision. |
 | **Settings** | Language, menu size, keyboard handling, status line. |
 
 Options not yet confirmed in the game are marked **EXP** and may do nothing. Every option shows its
@@ -55,93 +57,62 @@ result at the bottom left of the screen.
 ## What you need
 
 - **Windows 10 or 11, 64-bit.**
-- **Your own legally obtained copy of the title**, run on PC by the **Darner**, **larp** or **VIctory** layer.
-- **Darner or larp built from source with our loader patch.** The ready-made `darner.exe` and `larp.exe`
-  can't load mods (see [Install](#install) and [Chiev VI on larp](#chiev-vi-on-larp-the-cnf-build)).
-- **[ScriptHook VI](https://github.com/modpapi/scripthook-vi)** 1.7 or later.
+- **Your own legally obtained copy of the title**, the Xbox Series build 1.0.2.1, run on PC by
+  **[larp](https://github.com/gamingwithhomie/larp) 1.1.8 or newer** (tested on 1.1.8 and 1.1.11).
+  The ready-made `larp.exe` works: no patch, no building.
 - **A keyboard with a numpad, or a controller.**
+
+Darner and VIctory: see [Other layers](#other-layers-darner-victory-older-larp).
 
 ## Install
 
-> [!WARNING]
-> **The ready-made `darner.exe` from Darner's releases page can't load Chiev VI.** Darner has no setting of its
-> own for loading mods, so you need a Darner you build yourself with our small loader patch (one setting,
-> `SHVI_LOAD_DLLS`, about 60 lines). Step 1 below shows how. The patch is checked against **Darner
-> v2026.12.04.01** (commit `3b61e3f`). After a Darner update, pull, re-apply the patch and build again.
+> [!TIP]
+> **Two clicks.** Download **`Chiev-VI-Setup.exe`** from the [latest release](../../releases/latest), close the
+> game, run it, pick your game folder and your larp folder, press **Install**. Then start larp the way you always
+> do, load your story save and press **F4**.
 
-`<game>` is the folder of your copy, the one with the title's executable in it.
+The installer has the Chiev VI files built in. It downloads nothing and sends nothing anywhere. It checks your
+Windows, DirectX and game version first, and its **Check** button tells you what is wrong if the menu doesn't open.
+Windows may show "Windows protected your PC" because the file isn't signed: click **More info**, then **Run anyway**
+(or build it yourself, below).
 
-1. **Darner with the loader.** Get the game running with Darner on its own first, using
-   [Darner's guide](https://github.com/tyr0nsur/Darner). Then build Darner from source with the patch
-   (you need [Rust](https://rustup.rs) and Git):
+**Rather use the zip?** Unzip `Chiev-VI-v0.4.zip` and double-click `Install-Chiev-VI.cmd`. It finds your game
+folder on its own and does the same thing. `Install-Chiev-VI.cmd check` says what is installed, and
+`Uninstall-Chiev-VI.cmd` takes it out again.
 
-   ```powershell
-   git clone https://github.com/tyr0nsur/Darner
-   cd Darner
-   git apply <path to chiev-vi>\hosts\darner\shvi-loader.patch
-   cargo build --release -p darner
-   ```
+**By hand**, if you prefer. `<game>` is the folder with `game_scarlett_master.exe` in it:
 
-   Your new `darner.exe` is in `target\release\`. Use it in place of the downloaded one.
-   If `git apply` fails after a Darner update, open an issue here and say which Darner version you have.
+```
+<Larp>\mods\shvi_core.dll           (or <Larp>\bin\mods, or %LOCALAPPDATA%\larp\mods)
+<game>\shvi\shvi_core.dll
+<game>\shvi\plugins\trainer.asi
+<game>\shvi\natives\1794606036.json
+<game>\shvi\lang\                   fr.txt, es.txt, pt.txt, zh.txt, ar.txt
+```
 
-   **VIctory:** apply [`hosts/victory/load_host_dlls.patch`](hosts/victory) instead, which adds `VICTORY_LOAD_DLLS`.
-2. **Chiev VI.** The easy way: download the zip from the [latest release](../../releases/latest) and copy
-   everything in it into `<game>`. Or [build](#build) this repository yourself, then copy:
+Never put `trainer.asi` in larp's `mods` folder: only `shvi_core.dll` goes there.
 
-   ```
-   <game>\shvi\shvi_core.dll           from build\Release\
-   <game>\shvi\plugins\trainer.asi     from build\shvi\plugins\
-   <game>\shvi\natives\1794606036.json nativedb\db\1794606036\native_table_full.json, renamed
-   <game>\shvi\lang\                   fr.txt, es.txt, pt.txt, zh.txt, ar.txt (see below)
-   ```
+**How it works:** larp loads every DLL in its `mods` folder before the game starts. Chiev VI's core waits there
+for larp to load the game, then starts the menu from `<game>\shvi`. Your game files are never changed.
 
-   The language files come from `python samples/trainer/lang/make_lang.py <game>\shvi\lang`.
-3. **Start.** Put `Play-Chiev-VI.cmd` (in the zip, or make it) next to your patched `darner.exe` and
-   double-click it:
+**Check it loaded:** `<game>\shvi\shvi.log` says `hosted start` and then `trainer: started, F4 opens the menu`.
+On larp, **F10** is larp's own menu and **F9** its FPS overlay: use the numpad for Chiev VI.
 
-   ```bat
-   @echo off
-   set "SHVI_LOAD_DLLS=%~dp0shvi\shvi_core.dll"
-   set "SHVI_EXPERIMENTAL_ITEM=1"
-   "%~dp0darner.exe" %*
-   ```
+**Uninstall:** run `Chiev-VI-Setup.exe` and press **Uninstall** (or `Uninstall-Chiev-VI.cmd`). Your settings and
+logs stay in `<game>\shvi`.
 
-   `SHVI_LOAD_DLLS` must point at `<game>\shvi\shvi_core.dll`; change the path if `darner.exe` is not in
-   `<game>`. `SHVI_EXPERIMENTAL_ITEM=1` turns on weapon giving. For VIctory, set `VICTORY_LOAD_DLLS` the same way.
-4. **Open the menu.** Load your story save and press **F4**.
+### Other layers (Darner, VIctory, older larp)
 
-To check that it loaded, open `<game>\shvi\shvi.log`: it should have `trainer: started, F4 opens the menu`.
+- **Darner:** Chiev VI's core also starts from Darner's mods folder (`%LOCALAPPDATA%\darner\mods`);
+  `Install-Chiev-VI.cmd` puts it there when it finds Darner. This way is new and not confirmed in the game on
+  Darner yet. The patched way still works: build Darner with [`hosts/darner/shvi-loader.patch`](hosts/darner)
+  and start it with `SHVI_LOAD_DLLS=<game>\shvi\shvi_core.dll`.
+- **larp older than 1.1.8:** build it with [`hosts/larp/shvi-loader.patch`](hosts/larp) and set
+  `SHVI_LOAD_DLLS` the same way. Better: update larp.
+- **VIctory:** apply [`hosts/victory/load_host_dlls.patch`](hosts/victory), which adds `VICTORY_LOAD_DLLS`.
 
-To uninstall, delete `<game>\shvi\`. Your game files are never changed.
-
-### Chiev VI on larp (the CNF build)
-
-[larp](https://github.com/gamingwithhomie/larp) is a modified VIctory with DLSS frame generation, ray tracing and
-its own settings menu (F10). Its ready-made `larp.exe` can't load Chiev VI either: build it with our loader patch.
-Checked against larp commit `c36328d` (v1.1.5).
-
-1. **Get larp running on its own first**, with its own guide (`configure.cmd`, then `series-s.cmd` or
-   `series-x.cmd`). Do the NVIDIA shader heap step in its guide too.
-2. **Build `larp.exe` with the loader** (you need [Rust](https://rustup.rs), Git and Visual Studio's C++ tools):
-
-   ```powershell
-   git clone https://github.com/gamingwithhomie/larp
-   cd larp
-   git apply <path to chiev-vi>\hosts\larp\shvi-loader.patch
-   cargo build --release -p larp
-   ```
-
-   Copy `target\release\larp.exe` over `Larp\bin\larp.exe`. Keep the old one if you want to go back.
-3. **Install Chiev VI** in your game folder, as in step 2 above (the `shvi` folder from the release zip).
-4. **Start with `Play-Chiev-VI-larp.cmd`** (in the zip): put it in your `Larp` folder, next to `series-s.cmd`.
-   It reads your game folder from `game-dir.txt`, sets `SHVI_LOAD_DLLS` and starts `series-s.cmd`.
-   For `series-x.cmd`, run `Play-Chiev-VI-larp.cmd series-x`.
-5. Load your story save. **F4** opens Chiev VI, **F10** opens larp's menu, **F9** larp's FPS overlay.
-   Use the numpad for Chiev VI, so the two menus don't share the arrow keys.
-
-To check that it loaded: `<game>\shvi\shvi.log` says `hosted start` and then `trainer: started, F4 opens the menu`.
-After a larp update, pull, re-apply the patch and build again.
+With `SHVI_LOAD_DLLS` (or `LARP_LOAD_DLLS` / `DARNER_LOAD_DLLS`) set, the mods-folder copy stays off, so the two
+ways never start twice. Use one or the other.
 
 ## Controls
 
@@ -165,6 +136,9 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
+The installer is built too: `build\tools\installer\setup\Release\Chiev-VI-Setup.exe`, with the core, the menu,
+the native table and the languages of that build inside it.
+
 The menu's code is in [`samples/trainer/`](samples/trainer). Translations are one table,
 [`samples/trainer/lang/translations.txt`](samples/trainer/lang/translations.txt): one line per text, in all six
 languages.
@@ -175,7 +149,6 @@ languages.
   **Empty my weapon slots** first.
 - **A big vehicle** (truck, plane) spawned while you are on foot can land on you. It now appears further
   away, but stay clear.
-- **Changing your character model** doesn't work: the game ignores it from a plugin. Outfits work.
 - **Reveal the whole map** is not confirmed to do anything yet.
 - **Second character options** need that point of the story.
 - **Title updates** can move what the menu relies on. Wait for an update here after a title update.
@@ -192,7 +165,9 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
 ## Credits and license
 
 - [ScriptHook VI](https://github.com/modpapi/scripthook-vi): the hook, the SDK and the trainer this menu is built on.
-- [FRO Trainer](https://github.com/fraustiz/fro-trainer): where ScriptHook VI's trainer started.
+- [FRO Trainer](https://github.com/fraustiz/fro-trainer): where ScriptHook VI's trainer started, and most of v0.4's new options.
+- [Menyoo DX12](https://github.com/joeplenty) (via FRO Trainer): the wardrobe, tattoo, bag and place catalogues.
+- gta6-mod-sdk, ViceX / Draco7z and gta6master: engine findings, credited in [NOTICE](NOTICE).
 - [Darner](https://github.com/tyr0nsur/Darner), [larp](https://github.com/gamingwithhomie/larp) and [VIctory](https://github.com/Marvisak/VIctory): the layers that run the game on PC.
 
 Chiev VI is free software under the **GNU General Public License v3.0 or later**, like ScriptHook VI.

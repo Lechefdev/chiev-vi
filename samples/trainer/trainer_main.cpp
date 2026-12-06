@@ -9,7 +9,6 @@
 // A feature is offered only when the installed native table binds every native it calls; install
 // nativedb/db/<build>/native_table_full.json as <game>\shvi\natives\<build>.json to get the full set.
 #include "trainer.hpp"
-#include "fro_update.hpp"
 
 #include <shvi/platform.h>
 #include <shvi/vi_ui.hpp>
@@ -196,7 +195,7 @@ std::vector<AutoStep> LoadAutorun(const std::string& shviDir) {
 void RunStep(trainer::Trainer& t, const std::string& id, const std::string& arg, const char* when) {
     char b[320];
     if (id == "settings.experimental") {
-        t.settings.allowExperimental = arg != "off";
+        t.SetExperimental(arg != "off");
         t.Refresh();
         std::snprintf(b, sizeof(b), "trainer: %s experimental features %s", when, t.settings.allowExperimental ? "allowed" : "locked");
         shvi::api()->log(b);
@@ -339,31 +338,7 @@ void ScriptMain(void*) {
         t.SetLanguage(t.Language());
     }
 
-#if defined(_WIN32)
-    // Updates from GitHub (fro-trainer's releases) would replace this trainer.asi and shvi_core.dll, which
-    // are built from source here with the Vice Glass look: no targets, so nothing is checked or installed
-    // and the "FRO Trainer update" row stays hidden.
-    std::vector<fro::Updater::Target> updateTargets;
-    if (constexpr bool kSelfUpdate = false; kSelfUpdate) {
-        auto pathOf = [](HMODULE m) {
-            char p[MAX_PATH] = {};
-            DWORD n = GetModuleFileNameA(m, p, MAX_PATH);
-            return (n > 0 && n < MAX_PATH) ? std::string(p, n) : std::string();
-        };
-        HMODULE self = nullptr;
-        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               reinterpret_cast<LPCSTR>(&ScriptMain), &self))
-            if (std::string p = pathOf(self); !p.empty()) updateTargets.push_back({"trainer.asi", p});
-        if (HMODULE core = GetModuleHandleA("shvi_core.dll"))
-            if (std::string p = pathOf(core); !p.empty()) updateTargets.push_back({"shvi_core.dll", p});
-    }
-    fro::Updater updater(fro::kVersion, updateTargets, [](const std::string& m) { api()->log(m.c_str()); });
-    updater.CleanOld();
-    {
-        const char* off = std::getenv("FRO_NO_UPDATE_CHECK");
-        if (!updateTargets.empty() && !(off && !std::strcmp(off, "1"))) updater.Check();
-    }
-#endif
+    // Chiev VI never goes online: no web code is built in; new versions come from the releases page.
 
     std::vector<AutoStep> autorun = LoadAutorun(shviDir);
     CommandFile commands;
@@ -404,13 +379,6 @@ void ScriptMain(void*) {
                 std::vector<int> path = built ? menu->Path() : std::vector<int>{};
                 menu = std::make_unique<ui::Menu>("CHIEF VI");
                 t.BuildMenu(*menu);
-#if defined(_WIN32)
-                if (!updateTargets.empty())
-                    menu->Root()
-                        .Button("FRO Trainer update", [&updater] { updater.Select(); })
-                        .TagFn([&updater] { return updater.Badge(); })
-                        .Hint("Enter: looks for a new version on GitHub and installs it. It runs at the next game start.");
-#endif
                 menu->RestorePath(path);
                 menu->SetOpen(wasOpen);
                 if (usable != lastUsable) t.LogAvailability();

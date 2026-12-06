@@ -47,4 +47,45 @@ inline HostInfo HostInfoFromTitle(HMODULE base, std::wstring_view exePath) {
     return h;
 }
 
+// Mods-folder start: larp and Darner map the title as a prepared copy named
+// larp-image-<hash>.dll / darner-image-<hash>[-p<hash>].dll.
+inline bool StartsWithNoCase(std::wstring_view s, std::wstring_view prefix) {
+    if (s.size() < prefix.size()) return false;
+    for (std::size_t i = 0; i < prefix.size(); ++i) {
+        wchar_t c = s[i];
+        if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        if (c != prefix[i]) return false;
+    }
+    return true;
+}
+inline bool IsLarpImageName(std::wstring_view baseName) {
+    return StartsWithNoCase(baseName, L"larp-image-") || StartsWithNoCase(baseName, L"darner-image-");
+}
+
+// The title exe from the host's command line (`larp.exe run "<game_exe>" --execute ...`,
+// `darner.exe play "<game_exe>"`): the argument after the first `run` / `play`. Empty when there is none.
+template <class Args>
+std::wstring PickLarpTitleExe(const Args& args) {
+    for (std::size_t i = 1; i + 1 < args.size(); ++i) {
+        std::wstring_view a = args[i];
+        if ((a.size() == 3 && StartsWithNoCase(a, L"run")) || (a.size() == 4 && StartsWithNoCase(a, L"play")))
+            return std::wstring(args[i + 1]);
+    }
+    return {};
+}
+
+// A game folder written in a text file (shvi-game-dir.txt beside the core): first line, with any
+// UTF-8 BOM, quotes, spaces and trailing slashes taken off.
+inline std::wstring CleanGameDirLine(std::wstring_view s) {
+    if (!s.empty() && s.front() == 0xFEFF) s.remove_prefix(1);
+    if (auto nl = s.find_first_of(L"\r\n"); nl != std::wstring_view::npos) s = s.substr(0, nl);
+    auto trim = [&] {
+        while (!s.empty() && (s.front() == L' ' || s.front() == L'\t' || s.front() == L'"')) s.remove_prefix(1);
+        while (!s.empty() && (s.back() == L' ' || s.back() == L'\t' || s.back() == L'"')) s.remove_suffix(1);
+    };
+    trim();
+    while (s.size() > 3 && (s.back() == L'\\' || s.back() == L'/')) s.remove_suffix(1);
+    return std::wstring(s);
+}
+
 }  // namespace shvi

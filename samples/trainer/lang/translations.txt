@@ -25,6 +25,7 @@ Appearance|Apparence|Apariencia|Aparência|外观|المظهر
 Weapons|Armes|Armas|Armas|武器|الأسلحة
 Vehicle|Véhicule|Vehículo|Veículo|载具|المركبة
 Vehicles|Véhicules|Vehículos|Veículos|载具|المركبات
+Spawn vehicle|Faire apparaître un véhicule|Generar un vehículo|Gerar um veículo|生成载具|استدعاء مركبة
 Teleport|Téléportation|Teletransporte|Teletransporte|传送|الانتقال
 Time|Heure|Hora|Hora|时间|الوقت
 Weather|Météo|Clima|Clima|天气|الطقس
@@ -46,7 +47,7 @@ Experimental|Expérimental|Experimental|Experimental|实验性|تجريبي
 Health, wanted level, abilities, movement|Santé, recherche, capacités, déplacement|Salud, búsqueda, habilidades, movimiento|Vida, procurado, habilidades, movimento|生命、通缉等级、能力、移动|الصحة، مستوى المطاردة، القدرات، الحركة
 Change your look: people around you, the other character, saved looks|Change ton look : les gens autour, l'autre personnage, looks enregistrés|Cambia tu aspecto: gente cercana, el otro personaje, aspectos guardados|Mude seu visual: pessoas por perto, o outro personagem, visuais salvos|改变外观：周围的人、另一个角色、已保存的外观|غيّر مظهرك: الناس حولك، الشخصية الأخرى، المظاهر المحفوظة
 Ammo, weapon collections, equip|Munitions, collections d'armes, équiper|Munición, colecciones de armas, equipar|Munição, coleções de armas, equipar|弹药、武器组合、装备|الذخيرة، مجموعات الأسلحة، التجهيز
-The vehicle you are in: repair, handling, lights, doors|Le véhicule où tu es : réparation, conduite, phares, portes|El vehículo en el que estás: reparar, manejo, luces, puertas|O veículo em que você está: reparar, dirigibilidade, luzes, portas|你所在的载具：修理、操控、灯光、车门|المركبة التي أنت فيها: إصلاح، قيادة، أضواء، أبواب
+The vehicle you are in: repair, driving, lights, doors|Le véhicule où tu es : réparation, conduite, phares, portes|El vehículo en el que estás: reparar, conducción, luces, puertas|O veículo em que você está: reparar, direção, luzes, portas|你所在的载具：修理、驾驶、灯光、车门|المركبة التي أنت فيها: إصلاح، قيادة، أضواء، أبواب
 Story characters, models, nearby entities|Personnages de l'histoire, modèles, entités proches|Personajes de la historia, modelos, entidades cercanas|Personagens da história, modelos, entidades próximas|剧情角色、模型、附近实体|شخصيات القصة، النماذج، الكيانات القريبة
 Waypoint, slots, coordinates, no-clip|Point de passage, emplacements, coordonnées, no-clip|Punto de ruta, ranuras, coordenadas, no-clip|Waypoint, espaços, coordenadas, no-clip|路径点、位置槽、坐标、穿墙|نقطة الطريق، الخانات، الإحداثيات، اختراق الجدران
 Clock, presets, game speed|Horloge, préréglages, vitesse du jeu|Reloj, ajustes rápidos, velocidad del juego|Relógio, predefinições, velocidade do jogo|时钟、预设、游戏速度|الساعة، الإعدادات المسبقة، سرعة اللعبة
@@ -440,3 +441,247 @@ You are someone else now|Vous êtes quelqu'un d'autre maintenant|Ahora eres otra
 The game refused the switch (see shvi.log)|Le jeu a refusé le changement (voir shvi.log)|El juego rechazó el cambio (ver shvi.log)|O jogo recusou a troca (ver shvi.log)|游戏拒绝了切换（见 shvi.log）|رفضت اللعبة التبديل (انظر shvi.log)
 The switch did not happen (see shvi.log)|Le changement n'a pas eu lieu (voir shvi.log)|El cambio no ocurrió (ver shvi.log)|A troca não aconteceu (ver shvi.log)|切换没有发生（见 shvi.log）|لم يحدث التبديل (انظر shvi.log)
 Switching is off (SHVI_EXPERIMENTAL_BECOME)|Le changement est désactivé (SHVI_EXPERIMENTAL_BECOME)|El cambio está desactivado (SHVI_EXPERIMENTAL_BECOME)|A troca está desativada (SHVI_EXPERIMENTAL_BECOME)|切换已关闭（SHVI_EXPERIMENTAL_BECOME）|التبديل متوقف (SHVI_EXPERIMENTAL_BECOME)
+Wet clothes|Vêtements mouillés|Ropa mojada|Roupa molhada|湿衣服|ملابس مبللة
+Drunk|Ivre|Borracho|Bêbado|醉酒|سكران
+Dirt level|Niveau de saleté|Nivel de suciedad|Nível de sujeira|脏污程度|مستوى الاتساخ
+Bulletproof tyres|Pneus pare-balles|Neumáticos antibalas|Pneus à prova de balas|防弹轮胎|إطارات مضادة للرصاص
+Revive dead pedestrians nearby|Ranimer les passants morts autour|Revivir a los peatones muertos cerca|Reviver os pedestres mortos por perto|复活附近死亡的行人|إحياء المارة الموتى القريبين
+Revived nearby people|Personnes autour ranimées|Personas cercanas revividas|Pessoas por perto revividas|已复活附近的人|تم إحياء الأشخاص القريبين
+Nobody dead nearby|Personne de mort autour|Nadie muerto cerca|Ninguém morto por perto|附近没有死者|لا يوجد موتى بالقرب
+Paint and neon|Peinture et néons|Pintura y neón|Pintura e neon|喷漆与霓虹灯|الطلاء والنيون
+Gun modes|Modes de tir|Modos de disparo|Modos de tiro|枪械模式|أوضاع السلاح
+Mission|Mission|Misión|Missão|任务|المهمة
+One-shot kills (what you shoot at)|Tuer en un tir (ce que tu vises)|Muerte de un disparo (a lo que disparas)|Morte com um tiro (no que você atira)|一枪毙命（射击目标）|قتل بطلقة واحدة (ما تطلق عليه)
+Explosive bullets (what you shoot at)|Balles explosives (ce que tu vises)|Balas explosivas (a lo que disparas)|Balas explosivas (no que você atira)|爆炸子弹（射击目标）|رصاص متفجر (ما تطلق عليه)
+Remove tracker|Retirer le traceur|Quitar el rastreador|Remover o rastreador|移除追踪器|إزالة جهاز التتبع
+Primary colour|Couleur principale|Color principal|Cor principal|主颜色|اللون الأساسي
+Secondary colour|Couleur secondaire|Color secundario|Cor secundária|副颜色|اللون الثانوي
+Apply paint|Appliquer la peinture|Aplicar pintura|Aplicar pintura|应用喷漆|تطبيق الطلاء
+Neon lights|Néons|Luces de neón|Luzes neon|霓虹灯|أضواء النيون
+Neon colour|Couleur des néons|Color del neón|Cor do neon|霓虹灯颜色|لون النيون
+Skip this mission stage|Passer cette étape de mission|Saltar esta fase de la misión|Pular esta etapa da missão|跳过此任务阶段|تخطي مرحلة المهمة هذه
+Restart this mission stage|Recommencer cette étape|Reiniciar esta fase|Reiniciar esta etapa|重新开始此阶段|إعادة هذه المرحلة
+Restart the mission|Recommencer la mission|Reiniciar la misión|Reiniciar a missão|重新开始任务|إعادة المهمة
+Quit the mission|Quitter la mission|Abandonar la misión|Sair da missão|退出任务|الخروج من المهمة
+Unchanged|Inchangée|Sin cambio|Sem mudança|不变|بدون تغيير
+Black|Noir|Negro|Preto|黑色|أسود
+Graphite|Graphite|Grafito|Grafite|石墨灰|رمادي غامق
+Silver|Argent|Plata|Prata|银色|فضي
+White|Blanc|Blanco|Branco|白色|أبيض
+Red|Rouge|Rojo|Vermelho|红色|أحمر
+Orange|Orange|Naranja|Laranja|橙色|برتقالي
+Yellow|Jaune|Amarillo|Amarelo|黄色|أصفر
+Green|Vert|Verde|Verde|绿色|أخضر
+Blue|Bleu|Azul|Azul|蓝色|أزرق
+Navy|Bleu marine|Azul marino|Azul-marinho|海军蓝|كحلي
+Purple|Violet|Morado|Roxo|紫色|بنفسجي
+Pink|Rose|Rosa|Rosa|粉色|وردي
+Get in the car first.|Monte d'abord dans la voiture.|Sube primero al coche.|Entre no carro primeiro.|请先上车。|اركب السيارة أولاً.
+No tracker on this car.|Aucun traceur sur cette voiture.|Este coche no tiene rastreador.|Este carro não tem rastreador.|这辆车没有追踪器。|لا يوجد جهاز تتبع في هذه السيارة.
+Pick a primary or a secondary colour first.|Choisis d'abord une couleur principale ou secondaire.|Elige primero un color principal o secundario.|Escolha primeiro uma cor principal ou secundária.|请先选择主颜色或副颜色。|اختر لوناً أساسياً أو ثانوياً أولاً.
+Paint written (read back). If the car keeps its old look, it changes once the game loads the car again.|Peinture écrite (relue). Si la voiture garde son ancien aspect, il change quand le jeu recharge la voiture.|Pintura escrita (comprobada). Si el coche mantiene su aspecto, cambiará cuando el juego lo vuelva a cargar.|Pintura gravada (conferida). Se o carro mantiver a aparência antiga, ela muda quando o jogo recarregar o carro.|喷漆已写入（已读回）。如果车辆外观未变，游戏重新加载车辆后会改变。|تمت كتابة الطلاء (تم التحقق). إذا بقي شكل السيارة القديم فسيتغير عندما تعيد اللعبة تحميلها.
+Tracker removed (read back: none left). Back up your save before you save the game.|Traceur retiré (relu : il n'en reste aucun). Sauvegarde ta partie ailleurs avant d'enregistrer.|Rastreador quitado (comprobado: no queda ninguno). Haz copia de tu partida antes de guardar.|Rastreador removido (conferido: nenhum restante). Faça backup do save antes de salvar.|追踪器已移除（读回：已无）。保存游戏前请先备份存档。|تمت إزالة جهاز التتبع (تم التحقق: لا شيء متبقٍ). انسخ حفظك احتياطياً قبل الحفظ.
+Changes the car for good: a car you keep is saved without its tracker. Back up your save first.|Modifie la voiture pour de bon : elle sera sauvegardée sans traceur. Sauvegarde ta partie d'abord.|Cambia el coche para siempre: se guarda sin rastreador. Haz copia de tu partida primero.|Muda o carro para sempre: ele é salvo sem rastreador. Faça backup do save primeiro.|永久改变车辆：保留的车辆将不带追踪器保存。请先备份存档。|يغيّر السيارة نهائياً: تُحفظ بدون جهاز تتبع. انسخ حفظك احتياطياً أولاً.
+Writes the car's colours directly; the next save may keep them. Back up your save first.|Écrit directement les couleurs de la voiture ; la prochaine sauvegarde peut les garder. Sauvegarde ta partie d'abord.|Escribe los colores del coche directamente; la próxima partida guardada puede conservarlos. Haz copia primero.|Grava as cores do carro diretamente; o próximo save pode mantê-las. Faça backup primeiro.|直接写入车辆颜色；下次存档可能会保留。请先备份存档。|يكتب ألوان السيارة مباشرة؛ قد يحتفظ بها الحفظ القادم. انسخ حفظك احتياطياً أولاً.
+Sends the pause menu's own mission command; the mission may checkpoint or autosave.|Envoie la commande de mission du menu pause ; la mission peut faire un point de contrôle ou une sauvegarde auto.|Envía el comando de misión del menú de pausa; la misión puede crear un punto de control o autoguardar.|Envia o comando de missão do menu de pausa; a missão pode criar checkpoint ou salvar automaticamente.|发送暂停菜单自身的任务指令；任务可能会设检查点或自动存档。|يرسل أمر المهمة من قائمة الإيقاف؛ قد تحفظ المهمة نقطة تفتيش أو تحفظ تلقائياً.
+Writes the car's paint (third colour); the next save may keep it.|Écrit la peinture de la voiture (troisième couleur) ; la prochaine sauvegarde peut la garder.|Escribe la pintura del coche (tercer color); la próxima partida guardada puede conservarla.|Grava a pintura do carro (terceira cor); o próximo save pode mantê-la.|写入车辆喷漆（第三颜色）；下次存档可能会保留。|يكتب طلاء السيارة (اللون الثالث)؛ قد يحتفظ به الحفظ القادم.
+This person can't be played: the game only lets you play its own characters|Impossible de jouer cette personne : le jeu ne laisse jouer que ses propres personnages|No se puede jugar con esta persona: el juego solo deja jugar con sus propios personajes|Não dá para jogar com esta pessoa: o jogo só deixa jogar com os próprios personagens|无法扮演此人：游戏只允许扮演自己的角色|لا يمكن اللعب بهذا الشخص: اللعبة تسمح فقط بشخصياتها
+Outfits by name|Tenues par nom|Atuendos por nombre|Roupas por nome|按名称选择服装|الملابس بالاسم
+Body|Corps|Cuerpo|Corpo|身体|الجسم
+Size|Taille|Tamaño|Tamanho|大小|الحجم
+Scenery|Décor|Escenario|Cenário|场景|المشهد
+Random outfit|Tenue au hasard|Atuendo aleatorio|Roupa aleatória|随机服装|ملابس عشوائية
+Wear this outfit|Porter cette tenue|Ponerse este atuendo|Vestir esta roupa|穿上这套服装|ارتدِ هذه الملابس
+Body part|Partie du corps|Parte del cuerpo|Parte do corpo|身体部位|جزء من الجسم
+Value|Valeur|Valor|Valor|数值|القيمة
+Apply to that part|Appliquer à cette partie|Aplicar a esa parte|Aplicar a essa parte|应用到该部位|طبّق على هذا الجزء
+Reset the body (the model's own shape)|Réinitialiser le corps (forme d'origine)|Restablecer el cuerpo (forma original)|Redefinir o corpo (forma original)|重置身体（模型原本形状）|إعادة الجسم (الشكل الأصلي)
+Height (cm)|Taille (cm)|Altura (cm)|Altura (cm)|身高（厘米）|الطول (سم)
+Size (scale, visual only)|Taille (échelle, visuel seulement)|Tamaño (escala, solo visual)|Tamanho (escala, só visual)|大小（比例，仅外观）|الحجم (المقياس، شكلي فقط)
+Apply size|Appliquer la taille|Aplicar tamaño|Aplicar tamanho|应用大小|طبّق الحجم
+Unlimited ammo (never goes down)|Munitions illimitées (ne baissent jamais)|Munición ilimitada (nunca baja)|Munição ilimitada (nunca diminui)|无限弹药（永不减少）|ذخيرة لا نهائية (لا تنقص أبداً)
+Jam everyone else's guns|Enrayer les armes des autres|Encasquillar las armas de los demás|Travar as armas dos outros|让其他人的枪卡壳|تعطيل أسلحة الآخرين
+Day cycle speed|Vitesse du cycle jour/nuit|Velocidad del ciclo día/noche|Velocidade do ciclo dia/noite|昼夜循环速度|سرعة دورة النهار والليل
+Game's own|Celle du jeu|La del juego|A do jogo|游戏默认|الافتراضي للعبة
+Slow (15 s a minute)|Lent (15 s par minute)|Lento (15 s por minuto)|Lento (15 s por minuto)|慢（每分钟 15 秒）|بطيء (15 ث للدقيقة)
+Real time (60 s a minute)|Temps réel (60 s par minute)|Tiempo real (60 s por minuto)|Tempo real (60 s por minuto)|实时（每分钟 60 秒）|الوقت الحقيقي (60 ث للدقيقة)
+Fast (1 s a minute)|Rapide (1 s par minute)|Rápido (1 s por minuto)|Rápido (1 s por minuto)|快（每分钟 1 秒）|سريع (1 ث للدقيقة)
+Timelapse (0.15 s a minute)|Accéléré (0,15 s par minute)|Cámara rápida (0,15 s por minuto)|Timelapse (0,15 s por minuto)|延时（每分钟 0.15 秒）|تسريع (0.15 ث للدقيقة)
+Draw distance (detail scale)|Distance d'affichage (niveau de détail)|Distancia de dibujado (escala de detalle)|Distância de visão (escala de detalhe)|绘制距离（细节比例）|مسافة العرض (مقياس التفاصيل)
+Apply draw distance|Appliquer la distance d'affichage|Aplicar distancia de dibujado|Aplicar distância de visão|应用绘制距离|طبّق مسافة العرض
+Reveal the whole map (no fog)|Révéler toute la carte (sans brouillard)|Revelar todo el mapa (sin niebla)|Revelar o mapa todo (sem névoa)|显示整张地图（无迷雾）|كشف الخريطة كاملة (بدون ضباب)
+Outfit on.|Tenue mise.|Atuendo puesto.|Roupa vestida.|已换上服装。|تم ارتداء الملابس.
+Random outfit on.|Tenue au hasard mise.|Atuendo aleatorio puesto.|Roupa aleatória vestida.|已换上随机服装。|تم ارتداء ملابس عشوائية.
+Wait a second between two outfits.|Attends une seconde entre deux tenues.|Espera un segundo entre dos atuendos.|Espere um segundo entre duas roupas.|两次换装之间请等待一秒。|انتظر ثانية بين تغييرين للملابس.
+That outfit is not one of this character's.|Cette tenue n'appartient pas à ce personnage.|Ese atuendo no es de este personaje.|Essa roupa não é deste personagem.|这套服装不属于该角色。|هذه الملابس ليست لهذه الشخصية.
+No outfit found for this character.|Aucune tenue trouvée pour ce personnage.|No se encontró atuendo para este personaje.|Nenhuma roupa encontrada para este personagem.|未找到该角色的服装。|لم يتم العثور على ملابس لهذه الشخصية.
+Body reset.|Corps réinitialisé.|Cuerpo restablecido.|Corpo redefinido.|身体已重置。|تمت إعادة الجسم.
+Changes clothes; the next save may keep them.|Change les vêtements ; la prochaine sauvegarde peut les garder.|Cambia la ropa; la próxima partida guardada puede conservarla.|Muda as roupas; o próximo save pode mantê-las.|更换衣服；下次存档可能会保留。|يغيّر الملابس؛ قد يحتفظ بها الحفظ القادم.
+Unlimited ammo: the clip and reserve of your own weapons no longer go down|Munitions illimitées : le chargeur et la réserve de tes armes ne baissent plus|Munición ilimitada: el cargador y la reserva de tus armas ya no bajan|Munição ilimitada: o pente e a reserva das suas armas não diminuem mais|无限弹药：你武器的弹匣和备弹不再减少|ذخيرة لا نهائية: مخزن واحتياط أسلحتك لا ينقصان بعد الآن
+Jam their guns: every other gun runs dry at its next shot, mission allies' too|Armes enrayées : toutes les autres armes se vident au prochain tir, même celles des alliés de mission|Armas encasquilladas: las demás armas se vacían en su próximo disparo, también las de aliados de misión|Armas travadas: todas as outras armas esvaziam no próximo tiro, até as dos aliados de missão|枪械卡壳：其他所有枪在下一发时打空，包括任务盟友的|تعطيل الأسلحة: كل الأسلحة الأخرى تفرغ عند الطلقة التالية، حتى أسلحة الحلفاء
+Map fog revealed.|Brouillard de la carte révélé.|Niebla del mapa revelada.|Névoa do mapa revelada.|地图迷雾已清除。|تم كشف ضباب الخريطة.
+Map fog put back.|Brouillard de la carte remis.|Niebla del mapa restaurada.|Névoa do mapa restaurada.|地图迷雾已恢复。|تمت إعادة ضباب الخريطة.
+Jason's outfits|Tenues de Jason|Atuendos de Jason|Roupas do Jason|Jason 的服装|ملابس جيسون
+Lucia's outfits|Tenues de Lucia|Atuendos de Lucia|Roupas da Lucia|Lucia 的服装|ملابس لوسيا
+Jason's outfit|Tenue de Jason|Atuendo de Jason|Roupa do Jason|Jason 的服装|ملابس جيسون
+Lucia's outfit|Tenue de Lucia|Atuendo de Lucia|Roupa da Lucia|Lucia 的服装|ملابس لوسيا
+Wear it (as Jason)|La porter (avec Jason)|Ponérselo (como Jason)|Vestir (como Jason)|穿上（Jason）|ارتدها (بشخصية جيسون)
+Wear it (as Lucia)|La porter (avec Lucia)|Ponérselo (como Lucia)|Vestir (como Lucia)|穿上（Lucia）|ارتدها (بشخصية لوسيا)
+Random outfit (the character you play)|Tenue au hasard (le personnage joué)|Atuendo aleatorio (el personaje que juegas)|Roupa aleatória (o personagem que você joga)|随机服装（当前角色）|ملابس عشوائية (الشخصية التي تلعبها)
+Switch to Jason to wear Jason's outfits.|Passe sur Jason pour porter ses tenues.|Cambia a Jason para ponerte sus atuendos.|Troque para o Jason para vestir as roupas dele.|切换到 Jason 才能穿他的服装。|انتقل إلى جيسون لارتداء ملابسه.
+Switch to Lucia to wear Lucia's outfits.|Passe sur Lucia pour porter ses tenues.|Cambia a Lucia para ponerte sus atuendos.|Troque para a Lucia para vestir as roupas dela.|切换到 Lucia 才能穿她的服装。|انتقل إلى لوسيا لارتداء ملابسها.
+Chest|Poitrine|Pecho|Peito|胸部|الصدر
+Belly|Ventre|Vientre|Barriga|腹部|البطن
+Hips and waist|Hanches et taille|Caderas y cintura|Quadris e cintura|臀围与腰部|الوركان والخصر
+Buttocks|Fessiers|Glúteos|Glúteos|臀部|الأرداف
+Back and shoulders|Dos et épaules|Espalda y hombros|Costas e ombros|背部与肩膀|الظهر والكتفان
+Neck|Cou|Cuello|Pescoço|颈部|الرقبة
+Arms|Bras|Brazos|Braços|手臂|الذراعان
+Legs|Jambes|Piernas|Pernas|腿部|الساقان
+Clear area works up to 80 m: cleared 80 m around you.|Nettoyer la zone marche jusqu'à 80 m : 80 m nettoyés autour de toi.|Limpiar zona funciona hasta 80 m: se limpiaron 80 m a tu alrededor.|Limpar área funciona até 80 m: 80 m limpos ao seu redor.|清理区域最多 80 米：已清理你周围 80 米。|تنظيف المنطقة يعمل حتى 80 م: تم تنظيف 80 م حولك.
+Gym|Salle de sport|Gimnasio|Academia|健身房|النادي الرياضي
+Body shape: muscle and weight, part by part|Forme du corps : muscle et poids, partie par partie|Forma del cuerpo: músculo y peso, parte por parte|Forma do corpo: músculo e peso, parte por parte|体型：肌肉与体重，逐部位调整|شكل الجسم: العضلات والوزن، جزءاً جزءاً
+Skill ranks|Niveaux de compétence|Niveles de habilidad|Níveis de habilidade|技能等级|مستويات المهارة
+Max health rank|Niveau de santé max|Nivel de salud máx.|Nível de vida máx.|最大生命等级|مستوى الصحة القصوى
+Max stamina rank|Niveau d'endurance max|Nivel de resistencia máx.|Nível de vigor máx.|最大耐力等级|مستوى التحمل الأقصى
+Max melee stamina rank|Niveau d'endurance au corps à corps max|Nivel de resistencia cuerpo a cuerpo máx.|Nível de vigor corpo a corpo máx.|最大近战耐力等级|مستوى تحمل القتال القريب الأقصى
+Max focus rank|Niveau de concentration max|Nivel de concentración máx.|Nível de foco máx.|最大专注等级|مستوى التركيز الأقصى
+Apply skill ranks (changes the save)|Appliquer les niveaux (modifie la sauvegarde)|Aplicar niveles (cambia la partida)|Aplicar níveis (altera o save)|应用技能等级（会修改存档）|طبّق المستويات (يغيّر الحفظ)
+Skill ranks: play as Jason or Lucia.|Niveaux : joue Jason ou Lucia.|Niveles: juega con Jason o Lucia.|Níveis: jogue com Jason ou Lucia.|技能等级：请使用 Jason 或 Lucia。|المستويات: العب بجيسون أو لوسيا.
+Skill ranks: the game refused a stat; see the log.|Niveaux : le jeu a refusé une statistique ; voir le journal.|Niveles: el juego rechazó una estadística; mira el registro.|Níveis: o jogo recusou uma estatística; veja o log.|技能等级：游戏拒绝了一项数据；请查看日志。|المستويات: رفضت اللعبة إحصائية؛ راجع السجل.
+Changes the save: the skill ranks of the character you play. Back up your save first.|Modifie la sauvegarde : les niveaux du personnage joué. Sauvegarde ta partie d'abord.|Cambia la partida: los niveles del personaje que juegas. Haz copia primero.|Altera o save: os níveis do personagem que você joga. Faça backup primeiro.|会修改存档：当前角色的技能等级。请先备份存档。|يغيّر الحفظ: مستويات الشخصية التي تلعبها. انسخ حفظك احتياطياً أولاً.
+Hands up (15 s)|Mains en l'air (15 s)|Manos arriba (15 s)|Mãos para o alto (15 s)|举起双手（15 秒）|ارفع يديك (15 ث)
+Stop the emote|Arrêter l'animation|Detener la animación|Parar a animação|停止动作|إيقاف الحركة
+Cower (10 s)|Se recroqueviller (10 s)|Agacharse con miedo (10 s)|Encolher-se (10 s)|蜷缩（10 秒）|الانكماش خوفاً (10 ث)
+Use the nearest scenario (sit, lean...)|Utiliser le scénario le plus proche (s'asseoir, s'adosser...)|Usar el escenario más cercano (sentarse, apoyarse...)|Usar o cenário mais próximo (sentar, encostar...)|使用最近的场景（坐下、倚靠……）|استخدام أقرب مشهد (جلوس، اتكاء...)
+Skydive (180 m up)|Saut en chute libre (180 m)|Caída libre (180 m)|Queda livre (180 m)|高空跳伞（180 米）|سقوط حر (180 م)
+Shockwave (push everything away)|Onde de choc (repousse tout)|Onda expansiva (empuja todo)|Onda de choque (empurra tudo)|冲击波（推开周围一切）|موجة صدمية (تدفع كل شيء)
+Force field|Champ de force|Campo de fuerza|Campo de força|力场|حقل قوة
+No key needed (immobilizers off)|Pas besoin de clé (antidémarrages coupés)|Sin llave (inmovilizadores desactivados)|Sem chave (imobilizadores desligados)|无需钥匙（关闭防盗锁）|لا حاجة لمفتاح (إيقاف مانع التشغيل)
+Uses no fuel|Ne consomme pas d'essence|No gasta combustible|Não gasta combustível|不耗油|لا يستهلك وقوداً
+Hop|Saut|Salto|Pulo|小跳|قفزة
+Dash forward|Élan en avant|Impulso hacia delante|Arrancada para a frente|向前冲刺|اندفاع للأمام
+Big jump|Grand saut|Gran salto|Grande salto|大跳跃|قفزة كبيرة
+Side jump|Saut latéral|Salto lateral|Salto lateral|侧跳|قفزة جانبية
+Autopilot speed (m/s)|Vitesse du pilote auto (m/s)|Velocidad del piloto automático (m/s)|Velocidade do piloto automático (m/s)|自动驾驶速度（米/秒）|سرعة القيادة الآلية (م/ث)
+Autopilot: drive to the map waypoint|Pilote auto : aller au point de la carte|Piloto automático: ir al punto del mapa|Piloto automático: ir ao ponto do mapa|自动驾驶：开往地图标记点|القيادة الآلية: إلى نقطة الخريطة
+Autopilot: drive around|Pilote auto : rouler au hasard|Piloto automático: dar vueltas|Piloto automático: passear|自动驾驶：随意行驶|القيادة الآلية: تجوّل
+Autopilot: stop|Pilote auto : arrêter|Piloto automático: detener|Piloto automático: parar|自动驾驶：停止|القيادة الآلية: توقف
+Handcuff the nearest pedestrian|Menotter le passant le plus proche|Esposar al peatón más cercano|Algemar o pedestre mais próximo|给最近的行人戴手铐|تكبيل أقرب مارّ
+Release the handcuffed pedestrian|Libérer le passant menotté|Soltar al peatón esposado|Soltar o pedestre algemado|释放被铐的行人|إطلاق المارّ المكبّل
+Nearby pedestrians surrender|Les passants proches se rendent|Los peatones cercanos se rinden|Os pedestres próximos se rendem|附近行人投降|المارّة القريبون يستسلمون
+Launch nearby pedestrians|Projeter les passants proches|Lanzar a los peatones cercanos|Lançar os pedestres próximos|把附近行人抛向空中|قذف المارّة القريبين
+Orbital strike ahead (explosion type above)|Frappe orbitale devant (type d'explosion ci-dessus)|Ataque orbital delante (tipo de explosión de arriba)|Ataque orbital à frente (tipo de explosão acima)|前方轨道打击（使用上方的爆炸类型）|ضربة مدارية أمامك (نوع الانفجار أعلاه)
+Sea state|État de la mer|Estado del mar|Estado do mar|海况|حالة البحر
+Night vision|Vision nocturne|Visión nocturna|Visão noturna|夜视|رؤية ليلية
+Thermal vision|Vision thermique|Visión térmica|Visão térmica|热成像|رؤية حرارية
+Squad model|Modèle de l'escouade|Modelo del escuadrón|Modelo do esquadrão|小队模型|نموذج الفرقة
+Bodyguards cannot be killed|Gardes du corps invincibles|Guardaespaldas invencibles|Guarda-costas invencíveis|保镖无法被杀死|الحراس لا يُقتلون
+Spawn a bodyguard|Faire apparaître un garde du corps|Generar un guardaespaldas|Gerar um guarda-costas|生成一名保镖|استدعاء حارس شخصي
+Spawn an attacker|Faire apparaître un assaillant|Generar un atacante|Gerar um atacante|生成一名袭击者|استدعاء مهاجم
+Gang war (3 bodyguards against 3 attackers)|Guerre de gangs (3 gardes contre 3 assaillants)|Guerra de bandas (3 guardaespaldas contra 3 atacantes)|Guerra de gangues (3 guarda-costas contra 3 atacantes)|帮派战争（3 名保镖对 3 名袭击者）|حرب عصابات (3 حراس ضد 3 مهاجمين)
+Zombie horde (5)|Horde de zombies (5)|Horda de zombis (5)|Horda de zumbis (5)|僵尸群（5 个）|حشد زومبي (5)
+Survival waves|Vagues de survie|Oleadas de supervivencia|Ondas de sobrevivência|生存波次|موجات البقاء
+Bodyguards attack the attackers|Les gardes attaquent les assaillants|Los guardaespaldas atacan a los atacantes|Os guarda-costas atacam os atacantes|保镖攻击袭击者|الحراس يهاجمون المهاجمين
+Delete the squad (bodyguards, attackers, zombies)|Supprimer l'escouade (gardes, assaillants, zombies)|Borrar el escuadrón (guardaespaldas, atacantes, zombis)|Apagar o esquadrão (guarda-costas, atacantes, zumbis)|删除小队（保镖、袭击者、僵尸）|حذف الفرقة (حراس، مهاجمون، زومبي)
+Gym: body weight level (1 to 5)|Salle : niveau de poids (1 à 5)|Gimnasio: nivel de peso (1 a 5)|Academia: nível de peso (1 a 5)|健身：体重等级（1 到 5）|النادي: مستوى الوزن (1 إلى 5)
+Gym: muscle level (1 to 5)|Salle : niveau de muscle (1 à 5)|Gimnasio: nivel de músculo (1 a 5)|Academia: nível de músculo (1 a 5)|健身：肌肉等级（1 到 5）|النادي: مستوى العضلات (1 إلى 5)
+Gym: cardio level (1 to 5)|Salle : niveau de cardio (1 à 5)|Gimnasio: nivel de cardio (1 a 5)|Academia: nível de cardio (1 a 5)|健身：有氧等级（1 到 5）|النادي: مستوى اللياقة القلبية (1 إلى 5)
+Gym: focus level (1 to 5)|Salle : niveau de concentration (1 à 5)|Gimnasio: nivel de concentración (1 a 5)|Academia: nível de foco (1 a 5)|健身：专注等级（1 到 5）|النادي: مستوى التركيز (1 إلى 5)
+Read the gym levels|Lire les niveaux de salle|Leer los niveles del gimnasio|Ler os níveis da academia|读取健身等级|قراءة مستويات النادي
+Apply gym levels (changes the save)|Appliquer les niveaux de salle (modifie la sauvegarde)|Aplicar niveles del gimnasio (cambia la partida guardada)|Aplicar níveis da academia (altera o save)|应用健身等级（会改变存档）|تطبيق مستويات النادي (يغيّر الحفظ)
+Wardrobe slot|Emplacement de garde-robe|Hueco del vestuario|Espaço do guarda-roupa|衣柜部位|خانة الخزانة
+Item|Article|Prenda|Item|物品|القطعة
+List this slot's items for the character played|Lister les articles de cet emplacement pour le personnage joué|Listar las prendas de este hueco para el personaje actual|Listar os itens deste espaço para o personagem atual|列出当前角色在此部位的物品|عرض قطع هذه الخانة للشخصية الحالية
+Wear this item|Porter cet article|Ponerse esta prenda|Vestir este item|穿上此物品|ارتداء هذه القطعة
+Tattoo zone|Zone de tatouage|Zona del tatuaje|Zona da tatuagem|纹身部位|منطقة الوشم
+Tattoo|Tatouage|Tatuaje|Tatuagem|纹身|الوشم
+List this zone's tattoos|Lister les tatouages de cette zone|Listar los tatuajes de esta zona|Listar as tatuagens desta zona|列出此部位的纹身|عرض أوشام هذه المنطقة
+Add this tattoo|Ajouter ce tatouage|Añadir este tatuaje|Adicionar esta tatuagem|添加此纹身|إضافة هذا الوشم
+Remove all tattoos|Retirer tous les tatouages|Quitar todos los tatuajes|Remover todas as tatuagens|移除所有纹身|إزالة كل الأوشام
+Bag|Sac|Bolsa|Bolsa|包|الحقيبة
+Wear this bag|Porter ce sac|Llevar esta bolsa|Usar esta bolsa|背上此包|حمل هذه الحقيبة
+Take the bags off|Retirer les sacs|Quitarse las bolsas|Tirar as bolsas|取下包|خلع الحقائب
+Lock criminal record (keeps its level)|Bloquer le casier judiciaire (garde son niveau)|Bloquear los antecedentes (mantiene su nivel)|Travar a ficha criminal (mantém o nível)|锁定犯罪记录（保持等级）|قفل السجل الجنائي (يبقي مستواه)
+Fun gun|Arme amusante|Arma divertida|Arma divertida|趣味枪|سلاح المرح
+Off|Désactivé|Desactivado|Desligado|关闭|إيقاف
+Delete what you shoot|Supprimer ce que tu touches|Borrar lo que disparas|Apagar o que você atira|删除你射中的东西|حذف ما تطلق عليه
+Freeze what you shoot|Figer ce que tu touches|Congelar lo que disparas|Congelar o que você atira|冻结你射中的东西|تجميد ما تطلق عليه
+Slingshot what you shoot|Catapulter ce que tu touches|Lanzar lo que disparas|Lançar o que você atira|弹射你射中的东西|قذف ما تطلق عليه
+Teleport to what you shoot|Se téléporter sur ce que tu touches|Teletransportarte a lo que disparas|Teletransportar até o que você atira|传送到你射中的东西|الانتقال إلى ما تطلق عليه
+Gravity gun (aim to grab, shoot to throw)|Pistolet à gravité (vise pour saisir, tire pour lancer)|Pistola de gravedad (apunta para agarrar, dispara para lanzar)|Arma de gravidade (mire para pegar, atire para lançar)|重力枪（瞄准抓取，射击投掷）|مسدس الجاذبية (صوّب للإمساك، أطلق للرمي)
+Sea level (m, 0 normal)|Niveau de la mer (m, 0 normal)|Nivel del mar (m, 0 normal)|Nível do mar (m, 0 normal)|海平面（米，0 为正常）|مستوى البحر (م، 0 طبيعي)
+Apply sea level|Appliquer le niveau de la mer|Aplicar nivel del mar|Aplicar nível do mar|应用海平面|تطبيق مستوى البحر
+Siren (any vehicle)|Sirène (tout véhicule)|Sirena (cualquier vehículo)|Sirene (qualquer veículo)|警笛（任何载具）|صفارة (أي مركبة)
+Lights brightness|Luminosité des phares|Brillo de las luces|Brilho dos faróis|车灯亮度|سطوع الأضواء
+Apply lights brightness|Appliquer la luminosité des phares|Aplicar brillo de las luces|Aplicar brilho dos faróis|应用车灯亮度|تطبيق سطوع الأضواء
+Vehicle gravity (m/s2, 9.8 normal)|Gravité du véhicule (m/s², 9,8 normal)|Gravedad del vehículo (m/s², 9,8 normal)|Gravidade do veículo (m/s², 9,8 normal)|载具重力（米/秒²，9.8 为正常）|جاذبية المركبة (م/ث²، 9.8 طبيعي)
+Apply vehicle gravity|Appliquer la gravité du véhicule|Aplicar gravedad del vehículo|Aplicar gravidade do veículo|应用载具重力|تطبيق جاذبية المركبة
+Max upgrade (engine, brakes, gearbox, suspension, body)|Amélioration max (moteur, freins, boîte, suspension, carrosserie)|Mejora máxima (motor, frenos, caja, suspensión, carrocería)|Melhoria máxima (motor, freios, câmbio, suspensão, carroceria)|满级改装（引擎、刹车、变速箱、悬挂、车身）|ترقية قصوى (محرك، فرامل، ناقل حركة، تعليق، هيكل)
+Part category|Catégorie de pièce|Categoría de pieza|Categoria de peça|部件类别|فئة القطعة
+List this car's parts in that category|Lister les pièces de cette voiture dans cette catégorie|Listar las piezas de este coche en esa categoría|Listar as peças deste carro nessa categoria|列出这辆车在该类别的部件|عرض قطع هذه السيارة في تلك الفئة
+Part|Pièce|Pieza|Peça|部件|القطعة
+Fit that part|Monter cette pièce|Montar esa pieza|Instalar essa peça|安装该部件|تركيب تلك القطعة
+Remove that part|Retirer cette pièce|Quitar esa pieza|Remover essa peça|移除该部件|إزالة تلك القطعة
+Extra (1 to 13)|Extra (1 à 13)|Extra (1 a 13)|Extra (1 a 13)|附加件（1 到 13）|إضافة (1 إلى 13)
+Extra on|Extra activé|Extra activado|Extra ligado|开启附加件|تشغيل الإضافة
+Extra off|Extra désactivé|Extra desactivado|Extra desligado|关闭附加件|إيقاف الإضافة
+Tyre smoke colour|Couleur de la fumée des pneus|Color del humo de neumáticos|Cor da fumaça dos pneus|轮胎烟雾颜色|لون دخان الإطارات
+Underwear|Sous-vêtements|Ropa interior|Roupa íntima|内衣|ملابس داخلية
+Default outfit|Tenue par défaut|Atuendo por defecto|Roupa padrão|默认服装|الزي الافتراضي
+Undress|Déshabiller|Desvestir|Despir|脱衣|خلع الملابس
+Undress nearby pedestrians|Déshabiller les passants proches|Desvestir a los peatones cercanos|Despir os pedestres próximos|让附近行人脱衣|خلع ملابس المارّة القريبين
+Kind of place|Type de lieu|Tipo de lugar|Tipo de lugar|地点类型|نوع المكان
+Place|Lieu|Lugar|Lugar|地点|المكان
+Go there|Y aller|Ir allí|Ir para lá|前往|اذهب إلى هناك
+Weapon in hand never wears out|L'arme en main ne s'use jamais|El arma en mano nunca se desgasta|A arma na mão nunca se desgasta|手中武器永不磨损|السلاح في اليد لا يبلى
+Clean the weapon in hand (soot, dirt, rust)|Nettoyer l'arme en main (suie, saleté, rouille)|Limpiar el arma en mano (hollín, suciedad, óxido)|Limpar a arma na mão (fuligem, sujeira, ferrugem)|清洁手中武器（烟灰、污垢、锈迹）|تنظيف السلاح في اليد (سخام، أوساخ، صدأ)
+Set the map waypoint there|Placer le point de la carte là-bas|Poner el punto del mapa allí|Marcar o ponto do mapa lá|在那里设置地图标记点|وضع نقطة الخريطة هناك
+Set the map waypoint 500 m ahead|Placer le point de la carte 500 m devant|Poner el punto del mapa 500 m delante|Marcar o ponto do mapa 500 m à frente|在前方 500 米设置地图标记点|وضع نقطة الخريطة على بعد 500 م أمامك
+Set the map waypoint at X Y Z above|Placer le point de la carte aux X Y Z ci-dessus|Poner el punto del mapa en X Y Z de arriba|Marcar o ponto do mapa no X Y Z acima|在上方的 X Y Z 设置地图标记点|وضع نقطة الخريطة عند X Y Z أعلاه
+Freeze the world around you|Figer le monde autour de toi|Congelar el mundo a tu alrededor|Congelar o mundo ao seu redor|冻结你周围的世界|تجميد العالم من حولك
+Calm|Calme|Tranquilo|Calmo|平静|هادئ
+Light|Légère|Ligero|Leve|轻浪|خفيف
+Choppy|Agitée|Picado|Agitado|波浪起伏|متلاطم
+Storm|Tempête|Tormenta|Tempestade|风暴|عاصفة
+Hurricane|Ouragan|Huracán|Furacão|飓风|إعصار
+A copy of you|Une copie de toi|Una copia de ti|Uma cópia de você|你的复制体|نسخة منك
+The model listed above|Le modèle listé ci-dessus|El modelo de arriba|O modelo listado acima|上方列出的模型|النموذج المذكور أعلاه
+(none)|(aucun)|(ninguno)|(nenhum)|（无）|(لا شيء)
+(list the parts first)|(liste d'abord les pièces)|(primero lista las piezas)|(liste as peças primeiro)|（请先列出部件）|(اعرض القطع أولاً)
+Basics and undress|Basiques et déshabillage|Básicos y desvestir|Básicos e despir|基础服装与脱衣|الأساسيات وخلع الملابس
+Wardrobe|Garde-robe|Vestuario|Guarda-roupa|衣柜|الخزانة
+Tattoos|Tatouages|Tatuajes|Tatuagens|纹身|الأوشام
+Bags|Sacs|Bolsas|Bolsas|包|الحقائب
+Gym levels|Niveaux de salle|Niveles del gimnasio|Níveis da academia|健身等级|مستويات النادي
+Emotes|Animations|Animaciones|Animações|动作|الحركات
+Fun|Amusant|Diversión|Diversão|娱乐|مرح
+Criminal record|Casier judiciaire|Antecedentes penales|Ficha criminal|犯罪记录|السجل الجنائي
+Wear|Usure|Desgaste|Desgaste|磨损|البِلى
+Customs|Personnalisation|Personalización|Personalização|改装|التخصيص
+Stunts|Cascades|Acrobacias|Acrobacias|特技|الحركات البهلوانية
+Lights and gravity|Phares et gravité|Luces y gravedad|Faróis e gravidade|车灯与重力|الأضواء والجاذبية
+Tuning|Tuning|Tuning|Tuning|改装件|التعديل
+Autopilot|Pilote automatique|Piloto automático|Piloto automático|自动驾驶|القيادة الآلية
+Squad|Escouade|Escuadrón|Esquadrão|小队|الفرقة
+Places|Lieux|Lugares|Lugares|地点|الأماكن
+Waypoint|Point de passage|Punto de ruta|Ponto de rota|标记点|نقطة المسار
+Water|Eau|Agua|Água|水|الماء
+Vision|Vision|Visión|Visão|视觉|الرؤية
+Apply size (on foot)|Appliquer la taille (à pied)|Aplicar tamaño (a pie)|Aplicar tamanho (a pé)|应用体型（步行时）|تطبيق الحجم (سيراً)
+Bullet time while aiming|Bullet time en visant|Tiempo bala al apuntar|Bullet time ao mirar|瞄准时子弹时间|إبطاء الوقت أثناء التصويب
+TUNING|TUNING|TUNING|TUNING|改装|التعديل
+Parts, upgrades, extras and tyre smoke for the car you are in|Pièces, améliorations, extras et fumée des pneus pour la voiture où tu es|Piezas, mejoras, extras y humo de neumáticos del coche en el que estás|Peças, melhorias, extras e fumaça dos pneus do carro em que você está|你所在车辆的部件、升级、附加件和轮胎烟雾|القطع والترقيات والإضافات ودخان الإطارات للسيارة التي أنت فيها
+Upgrades|Améliorations|Mejoras|Melhorias|升级|الترقيات
+Parts|Pièces|Piezas|Peças|部件|القطع
+Extras|Extras|Extras|Extras|附加件|الإضافات
+(spoilers are blocked for now)|(les ailerons sont bloqués pour l'instant)|(los alerones están bloqueados por ahora)|(os aerofólios estão bloqueados por enquanto)|（尾翼暂时被禁用）|(الجناح الخلفي محظور حالياً)
+Spoilers are blocked for now: fitting one crashed the game.|Les ailerons sont bloqués pour l'instant : en poser un a fait planter le jeu.|Los alerones están bloqueados por ahora: poner uno cerró el juego.|Os aerofólios estão bloqueados por enquanto: instalar um travou o jogo.|尾翼暂时被禁用：安装尾翼导致游戏崩溃。|الجناح الخلفي محظور حالياً: تركيبه أدى إلى تعطل اللعبة.
+(blocked: it made the character disappear)|(bloqué : ça faisait disparaître le personnage)|(bloqueado: hacía desaparecer al personaje)|(bloqueado: fazia o personagem sumir)|（已禁用：会让角色消失）|(محظور: كان يجعل الشخصية تختفي)
+Performance parts, paint, extras and tyre smoke for the car you are in|Pièces de performance, peinture, extras et fumée des pneus pour la voiture où tu es|Piezas de rendimiento, pintura, extras y humo de neumáticos del coche en el que estás|Peças de desempenho, pintura, extras e fumaça dos pneus do carro em que você está|你所在车辆的性能部件、喷漆、附加件和轮胎烟雾|قطع الأداء والطلاء والإضافات ودخان الإطارات للسيارة التي أنت فيها
+Performance|Performances|Rendimiento|Desempenho|性能|الأداء
+Max engine|Moteur au max|Motor al máximo|Motor no máximo|引擎升满|المحرك بأقصى ترقية
+Max brakes|Freins au max|Frenos al máximo|Freios no máximo|刹车升满|المكابح بأقصى ترقية
+Max gearbox|Boîte de vitesses au max|Caja de cambios al máximo|Câmbio no máximo|变速箱升满|علبة التروس بأقصى ترقية
+Max suspension|Suspension au max|Suspensión al máximo|Suspensão no máximo|悬挂升满|التعليق بأقصى ترقية
+Tyre smoke and lights|Fumée des pneus et phares|Humo de neumáticos y luces|Fumaça dos pneus e luzes|轮胎烟雾与车灯|دخان الإطارات والأضواء

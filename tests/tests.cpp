@@ -57,6 +57,27 @@ static std::vector<TestCase>& Tests() { static std::vector<TestCase> t; return t
 using namespace shvi;
 
 // ------------------------------------------------------------------ joaat
+TEST(larp_mods_start_helpers) {
+    CHECK(IsLarpImageName(L"larp-image-0123456789abcdef.dll"));
+    CHECK(IsLarpImageName(L"LARP-IMAGE-0123.dll"));
+    CHECK(!IsLarpImageName(L"larp-imag.dll"));
+    CHECK(!IsLarpImageName(L"shvi_core.dll"));
+    CHECK(IsLarpImageName(L"darner-image-0123456789abcdef-p01234567.dll"));
+    std::vector<std::wstring> e{L"darner.exe", L"play", L"D:\\G\\game_scarlett_master.exe"};
+    CHECK(PickLarpTitleExe(e) == L"D:\\G\\game_scarlett_master.exe");
+    CHECK(CleanGameDirLine(L"\xFEFF" L"D:\\Games\\GTA VI\\\r\n") == L"D:\\Games\\GTA VI");
+    CHECK(CleanGameDirLine(L"  \"D:\\GTA6\"  ") == L"D:\\GTA6");
+    CHECK(CleanGameDirLine(L"D:\\") == L"D:\\");
+    std::vector<std::wstring> a{L"larp.exe", L"run", L"D:\\GTA6\\game_scarlett_master.exe", L"--execute"};
+    CHECK(PickLarpTitleExe(a) == L"D:\\GTA6\\game_scarlett_master.exe");
+    std::vector<std::wstring> b{L"larp.exe", L"--console", L"series-s", L"RUN", L"x.exe"};
+    CHECK(PickLarpTitleExe(b) == L"x.exe");
+    std::vector<std::wstring> c{L"larp.exe", L"run"};
+    CHECK(PickLarpTitleExe(c).empty());
+    std::vector<std::wstring> d{L"run", L"x.exe"};  // argv[0] is never the verb
+    CHECK(PickLarpTitleExe(d).empty());
+}
+
 TEST(joaat_matches_known_hashes) {
     CHECK(Joaat("adder") == 0xB779A091u);
     CHECK(Joaat("ADDER") == Joaat("adder"));

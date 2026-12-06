@@ -24,8 +24,13 @@
 
 #include <windows.h>
 
+#include <shellapi.h>
+
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -557,9 +562,244 @@ int Start() {  // proxy path: the host exe is the process image
 int StartOnce(int (*start)(const void*), const void* arg) {
     static std::once_flag once;
     static int rc = SHVI_E_NOT_READY;
-    std::call_once(once, [&] { rc = start(arg); });
+    std::call_once(once, [&] {
+        // One start per process across copies too (larp's mods folder and SHVI_LOAD_DLLS may
+        // each load a different shvi_core.dll). The handle stays open for the run.
+        wchar_t name[64];
+        std::swprintf(name, std::size(name), L"Local\\shvi-core-started-%lu", GetCurrentProcessId());
+        HANDLE m = CreateMutexW(nullptr, FALSE, name);
+        if (m && GetLastError() == ERROR_ALREADY_EXISTS) {
+            CloseHandle(m);
+            OutputDebugStringW(L"shvi_core: another copy already started in this process; this one stays inert\n");
+            rc = SHVI_E_BLOCKED;
+            return;
+        }
+        rc = start(arg);
+    });
     return rc;
 }
+
+// ---------------------------------------------------------------- mods-folder start (larp, Darner)
+// larp and Darner load every DLL in their mods folders before they map the title, and call nothing
+// in them afterwards. So with no host patch we ask Windows to tell us about DLL loads, spot the
+// prepared title copy (larp-image-* / darner-image-*.dll) matching the game exe (from the command
+// line, LARP_GAME_DIR / DARNER_GAME_DIR, or shvi-game-dir.txt beside this DLL), wait for the host
+// to bind its imports, then start hosted exactly as victory_on_title_mapped would.
+// Off when SHVI_LOAD_DLLS / LARP_LOAD_DLLS / DARNER_LOAD_DLLS is set (a patched host calls us
+// itself) or SHVI_NO_MODS_START=1.
+namespace modsstart {
+
+struct UnicodeStr { USHORT Length, MaximumLength; PWSTR Buffer; };
+struct LoadedData { ULONG Flags; const UnicodeStr* FullDllName; const UnicodeStr* BaseDllName; PVOID DllBase; ULONG SizeOfImage; };
+using NotifyFn = VOID(CALLBACK*)(ULONG reason, const LoadedData* data, PVOID ctx);
+using RegisterFn = LONG(NTAPI*)(ULONG flags, NotifyFn fn, PVOID ctx, PVOID* cookie);
+using UnregisterFn = LONG(NTAPI*)(PVOID cookie);
+
+constexpr int kMaxImages = 32;
+SRWLOCK g_lock = SRWLOCK_INIT;
+void* g_bases[kMaxImages];
+int g_count = 0;
+HANDLE g_event = nullptr;
+PVOID g_cookie = nullptr;
+
+// Runs under the loader lock: record and signal only.
+VOID CALLBACK OnDllNotify(ULONG reason, const LoadedData* d, PVOID) {
+    if (reason != 1 /* loaded */ || !d || !d->BaseDllName || !d->BaseDllName->Buffer) return;
+    if (!IsLarpImageName({d->BaseDllName->Buffer, d->BaseDllName->Length / sizeof(wchar_t)})) return;
+    AcquireSRWLockExclusive(&g_lock);
+    if (g_count < kMaxImages) g_bases[g_count++] = d->DllBase;
+    ReleaseSRWLockExclusive(&g_lock);
+    SetEvent(g_event);
+}
+
+void Unregister() {
+    if (!g_cookie) return;
+    if (auto fn = reinterpret_cast<UnregisterFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrUnregisterDllNotification")))
+        fn(g_cookie);
+    g_cookie = nullptr;
+}
+
+bool ReadAt(HANDLE f, std::uint64_t off, void* buf, DWORD len) {
+    LARGE_INTEGER li;
+    li.QuadPart = static_cast<LONGLONG>(off);
+    DWORD got = 0;
+    return SetFilePointerEx(f, li, nullptr, FILE_BEGIN) && ReadFile(f, buf, len, &got, nullptr) && got == len;
+}
+
+// What we know of the original exe: to tell the title image from title DLLs, and when its imports are bound.
+struct TitleFile {
+    DWORD timeDateStamp = 0;
+    DWORD sizeOfImage = 0;
+    DWORD slotRva = 0;          // first IAT slot of the last import descriptor; 0 = none
+    std::uint64_t slotFile = 0;  // its value in the file (unbound)
+};
+
+bool ReadTitleFile(const std::wstring& path, TitleFile* out) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    bool ok = false;
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS64 nt{};
+    if (ReadAt(f, 0, &dos, sizeof(dos)) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
+        ReadAt(f, static_cast<DWORD>(dos.e_lfanew), &nt, sizeof(nt)) && nt.Signature == IMAGE_NT_SIGNATURE &&
+        nt.OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+        out->timeDateStamp = nt.FileHeader.TimeDateStamp;
+        out->sizeOfImage = nt.OptionalHeader.SizeOfImage;
+        ok = true;
+        // RVA -> file offset through the section table.
+        std::vector<IMAGE_SECTION_HEADER> secs(nt.FileHeader.NumberOfSections);
+        std::uint64_t secOff = static_cast<std::uint64_t>(dos.e_lfanew) + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) +
+                               nt.FileHeader.SizeOfOptionalHeader;
+        auto toFile = [&](DWORD rva) -> std::uint64_t {
+            for (auto& s : secs)
+                if (rva >= s.VirtualAddress && rva < s.VirtualAddress + s.SizeOfRawData)
+                    return std::uint64_t(s.PointerToRawData) + (rva - s.VirtualAddress);
+            return 0;
+        };
+        const auto& dir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (!secs.empty() && ReadAt(f, secOff, secs.data(), DWORD(secs.size() * sizeof(IMAGE_SECTION_HEADER))) &&
+            dir.VirtualAddress && dir.Size >= sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+            if (std::uint64_t at = toFile(dir.VirtualAddress)) {
+                IMAGE_IMPORT_DESCRIPTOR last{}, d{};
+                for (int i = 0; i < 4096 && ReadAt(f, at + i * sizeof(d), &d, sizeof(d)) && d.Name; ++i) last = d;
+                std::uint64_t v = 0;
+                if (last.FirstThunk) {
+                    if (std::uint64_t slot = toFile(last.FirstThunk); slot && ReadAt(f, slot, &v, sizeof(v)) && v) {
+                        out->slotRva = last.FirstThunk;
+                        out->slotFile = v;
+                    }
+                }
+            }
+        }
+    }
+    CloseHandle(f);
+    return ok;
+}
+
+bool Matches(void* base, const TitleFile& t) {
+    auto* dos = static_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(static_cast<const char*>(base) + dos->e_lfanew);
+    return nt->Signature == IMAGE_NT_SIGNATURE && nt->FileHeader.TimeDateStamp == t.timeDateStamp &&
+           nt->OptionalHeader.SizeOfImage == t.sizeOfImage;
+}
+
+HMODULE g_self = nullptr;
+
+bool IsFile(const std::wstring& p) {
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+std::wstring ExeInDir(std::wstring dir) {
+    dir = CleanGameDirLine(dir);
+    if (dir.empty()) return {};
+    if (dir.back() != L'\\' && dir.back() != L'/') dir += L'\\';
+    return dir + L"game_scarlett_master.exe";
+}
+
+// shvi-game-dir.txt beside this DLL (the installer writes it): for hosts started with no game on
+// their command line (Darner's double-click). UTF-8, BOM or not.
+std::wstring GameDirFromFileBesideCore() {
+    wchar_t self[MAX_PATH * 2];
+    DWORD n = GetModuleFileNameW(g_self, self, static_cast<DWORD>(std::size(self)));
+    if (n == 0 || n >= std::size(self)) return {};
+    std::wstring path(self, n);
+    path = path.substr(0, path.find_last_of(L"\\/") + 1) + L"shvi-game-dir.txt";
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return {};
+    char buf[2048];
+    DWORD got = 0;
+    BOOL ok = ReadFile(f, buf, sizeof(buf) - 1, &got, nullptr);
+    CloseHandle(f);
+    if (!ok || got == 0) return {};
+    wchar_t wide[2048];
+    int w = MultiByteToWideChar(CP_UTF8, 0, buf, static_cast<int>(got), wide, static_cast<int>(std::size(wide)));
+    return w > 0 ? std::wstring(wide, w) : std::wstring();
+}
+
+std::wstring TitleExePath() {
+    std::wstring exe;
+    int argc = 0;
+    if (wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+        std::vector<std::wstring_view> args(argv, argv + argc);
+        exe = PickLarpTitleExe(args);
+        for (int i = 1; exe.empty() && i < argc; ++i) {  // any existing .exe argument
+            std::wstring a(argv[i]);
+            if (a.size() > 4 && _wcsicmp(a.c_str() + a.size() - 4, L".exe") == 0 && IsFile(a)) exe = a;
+        }
+        LocalFree(argv);
+    }
+    for (const wchar_t* var : {L"LARP_GAME_DIR", L"DARNER_GAME_DIR"}) {  // the host's game folder
+        if (!exe.empty()) break;
+        wchar_t dir[MAX_PATH * 2];
+        DWORD n = GetEnvironmentVariableW(var, dir, static_cast<DWORD>(std::size(dir)));
+        if (n > 0 && n < std::size(dir)) exe = ExeInDir(std::wstring(dir, n));
+        if (!exe.empty() && !IsFile(exe)) exe.clear();
+    }
+    if (exe.empty()) exe = ExeInDir(GameDirFromFileBesideCore());
+    if (exe.empty()) return {};
+    wchar_t full[MAX_PATH * 2];
+    DWORD n = GetFullPathNameW(exe.c_str(), static_cast<DWORD>(std::size(full)), full, nullptr);
+    if (n > 0 && n < std::size(full)) exe.assign(full, n);
+    return exe;
+}
+
+// The exe path must outlive the start: hosted Start keeps a copy, but keep ours too.
+std::wstring g_exePath;
+
+DWORD WINAPI Waiter(void*) {
+    g_exePath = TitleExePath();
+    TitleFile title;
+    if (g_exePath.empty() || !ReadTitleFile(g_exePath, &title)) {
+        OutputDebugStringW(L"shvi_core: not under larp `run <exe>` (or the exe is unreadable); mods-folder start off\n");
+        Unregister();
+        return 0;
+    }
+    int seen = 0;
+    for (;;) {
+        WaitForSingleObject(g_event, INFINITE);
+        void* found = nullptr;
+        AcquireSRWLockShared(&g_lock);
+        for (; seen < g_count && !found; ++seen)
+            if (Matches(g_bases[seen], title)) found = g_bases[seen];
+        ReleaseSRWLockShared(&g_lock);
+        if (!found) continue;
+        Unregister();
+        // larp binds the title's import slots right after mapping it; start once they are bound
+        // (the patch's moment), or after 60 s regardless.
+        if (title.slotRva) {
+            auto* slot = reinterpret_cast<volatile std::uint64_t*>(static_cast<char*>(found) + title.slotRva);
+            for (int ms = 0; ms < 60000 && *slot == title.slotFile; ms += 2) Sleep(2);
+        }
+        return static_cast<DWORD>(StartOnce(
+            [](const void* p) {
+                return Start(HostInfoFromTitle(static_cast<HMODULE>(const_cast<void*>(p)), g_exePath), true);
+            },
+            found));
+    }
+}
+
+void Arm() {
+    wchar_t v[8];
+    if (GetEnvironmentVariableW(L"SHVI_LOAD_DLLS", v, 8) || GetEnvironmentVariableW(L"LARP_LOAD_DLLS", v, 8) ||
+        GetEnvironmentVariableW(L"DARNER_LOAD_DLLS", v, 8))
+        return;
+    if (GetEnvironmentVariableW(L"SHVI_NO_MODS_START", v, 8) && v[0] == L'1') return;
+    // A proxy start (the game exe is the process image) needs none of this.
+    if (GetModuleHandleW(L"game_scarlett_master.exe") == GetModuleHandleW(nullptr)) return;
+    auto reg = reinterpret_cast<RegisterFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification"));
+    if (!reg) return;
+    g_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g_event) return;
+    if (reg(0, OnDllNotify, nullptr, &g_cookie) != 0) { g_cookie = nullptr; return; }
+    // Runs once the loader lock is released (after this DLL's load returns).
+    if (HANDLE t = CreateThread(nullptr, 0, Waiter, nullptr, 0, nullptr)) CloseHandle(t);
+    else Unregister();
+}
+
+}  // namespace modsstart
 
 }  // namespace
 }  // namespace shvi
@@ -582,4 +822,14 @@ extern "C" __declspec(dllexport) int __cdecl victory_on_title_mapped(const shvi:
 
 extern "C" __declspec(dllexport) const shvi_api* shvi_get_api(std::uint32_t abiMajor) {
     return abiMajor == SHVI_ABI_MAJOR ? &shvi::g_api : nullptr;
+}
+
+// Only arms the larp mods-folder start (see modsstart): no other work under the loader lock.
+BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(self);
+        shvi::modsstart::g_self = self;
+        shvi::modsstart::Arm();
+    }
+    return TRUE;
 }

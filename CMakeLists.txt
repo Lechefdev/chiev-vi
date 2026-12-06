@@ -84,7 +84,7 @@ target_link_libraries(shvi_profiles PUBLIC shvi_core_lib minhook)
 
 # ---------------------------------------------------------------- core DLL
 add_library(shvi_core SHARED src/core/core_main.cpp)
-target_link_libraries(shvi_core PRIVATE shvi_profiles shvi_overlay)
+target_link_libraries(shvi_core PRIVATE shvi_profiles shvi_overlay shell32)
 
 # ---------------------------------------------------------------- proxy loaders
 set(SHVI_PROXIES dinput8 version CACHE STRING "Proxy DLLs to build (see tools/pick_proxy)")
@@ -249,3 +249,8 @@ add_test(NAME overlay_warp_early COMMAND shvi_overlay_warp early)
 foreach(mode late fp16 fault drawfault closefault disable stale recreate)
   add_test(NAME overlay_warp_${mode} COMMAND shvi_overlay_warp ${mode})
 endforeach()
+
+# Chiev-VI-Setup.exe (Windows, MSVC): the installer with the files built in.
+if(MSVC)
+  add_subdirectory(tools/installer/setup)
+endif()

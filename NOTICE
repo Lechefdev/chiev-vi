@@ -22,18 +22,39 @@ Chiev VI's own work on top of it:
   src/core/core_main.cpp, src/engine/draw.*, src/games/gta6/
                               script-call and spawn changes
   tests/                      tests for the above
-  hosts/darner/shvi-loader.patch
-                              loads ScriptHook VI from the Darner layer
+  src/core/core_main.cpp, src/core/host_info.h
+                              starting from larp's and Darner's mods folder
+  tools/installer/            Chiev-VI-Setup.exe and Install-Chiev-VI.cmd
+  hosts/darner/shvi-loader.patch, hosts/larp/shvi-loader.patch
+                              load ScriptHook VI from Darner / older larp
   README.md, CONTRIBUTING.md, docs/asset-policy.md, NOTICE, SECURITY.md
 
 =====================================================================
 Other credits
 =====================================================================
 
-  FRO Trainer (https://github.com/fraustiz/fro-trainer): where ScriptHook
-  VI's trainer started (samples/trainer/fro_update.hpp).
-  Darner and VIctory: the layers that run the title on PC. Chiev VI ships
-  none of their code except the loader patch above.
+  FRO Trainer (https://github.com/fraustiz/fro-trainer, MIT for Fraustiz's
+  work): where ScriptHook VI's trainer started. Ported from it: the vehicle
+  items, mission, outfit, body, map fog and combat hooks, and from v0.6.0
+  the wardrobe, tattoos, bags, undress, gym levels, squads / zombie horde /
+  survival waves, bullet time, game speed up to x2, fun guns, vehicle
+  tuning, siren / lights / gravity, sea level, waypoint, criminal record
+  lock, emotes, stunts, autopilot, handcuffs, orbital strike, night and
+  thermal vision, places (samples/trainer/, src/games/gta6/vi_*.h).
+  FRO Trainer's self-updater was not taken: Chiev VI has no network code.
+  Menyoo DX12 (joeplenty, MIT), via FRO Trainer: the places, outfits, body
+  parts, wardrobe (9,987 items), tattoo (1,458) and bag catalogues and the
+  vehicle part categories (samples/trainer/menyoo_data.inc,
+  src/games/gta6/vi_menyoo.h), with feature ideas and engine addresses.
+  gta6-mod-sdk (KillianG, MIT), via FRO Trainer: the damage block, ammo
+  lock and jam-guns hooks.
+  Z-ROX (GPL-3.0-or-later), via FRO Trainer: some game addresses, byte
+  patterns and menu layout values.
+  ViceX / Draco7z: paint and tracker addresses.
+  gta6master (MIT): skill ranks (attributes).
+  VIctoryTrainer: credited in FRO Trainer.
+  larp, Darner and VIctory: the layers that run the title on PC. Chiev VI
+  ships none of their code except the loader patches above.
 
 Trademarks belong to their owners. Chiev VI is not affiliated with or
 endorsed by the title's publisher or any platform holder.
