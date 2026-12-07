@@ -1,6 +1,6 @@
 # Chiev-VI-Setup.exe: the installer for people who have never installed a mod. The core, the menu, the native table
 # and the languages are built into it as resources; see setup.cpp.
-set(CHIEV_VERSION "0.5" CACHE STRING "Chiev VI version shown by the installer")
+set(CHIEV_VERSION "0.5.1" CACHE STRING "Chiev VI version shown by the installer")
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 set(setup_bin ${CMAKE_CURRENT_BINARY_DIR})
@@ -11,7 +11,14 @@ add_custom_command(OUTPUT ${lang_out}
                    DEPENDS ${lang_src}/translations.txt ${lang_src}/make_lang.py
                    COMMENT "Chiev VI setup: language files")
 
-string(REPLACE "." "," CHIEV_VERSION_RC "${CHIEV_VERSION},0,0")
+# Windows wants four numbers: 0.5 -> 0,5,0,0 and 0.5.1 -> 0,5,1,0.
+string(REPLACE "." ";" chiev_version_parts "${CHIEV_VERSION}")
+list(LENGTH chiev_version_parts chiev_version_count)
+while(chiev_version_count LESS 4)
+  list(APPEND chiev_version_parts 0)
+  math(EXPR chiev_version_count "${chiev_version_count} + 1")
+endwhile()
+string(REPLACE ";" "," CHIEV_VERSION_RC "${chiev_version_parts}")
 configure_file(payload_ids.h.in ${setup_bin}/payload_ids.h @ONLY)
 set(natives ${PROJECT_SOURCE_DIR}/nativedb/db/1794606036/native_table_full.json)
 # One file per configuration (Visual Studio builds Debug and Release from one tree); rc.exe is file-tracked by

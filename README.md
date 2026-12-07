@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="status" src="https://img.shields.io/badge/status-v0.5%20early%20access-orange">
+  <img alt="status" src="https://img.shields.io/badge/status-v0.5.1%20early%20access-orange">
   <img alt="scope" src="https://img.shields.io/badge/scope-story%20mode%20only-green">
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
   <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen">
@@ -76,7 +76,7 @@ Windows, DirectX and game version first, and its **Check** button tells you what
 Windows may show "Windows protected your PC" because the file isn't signed: click **More info**, then **Run anyway**
 (or build it yourself, below).
 
-**Rather use the zip?** Unzip `Chiev-VI-v0.5.zip` and double-click `Install-Chiev-VI.cmd`. It finds your game
+**Rather use the zip?** Unzip `Chiev-VI-v0.5.1.zip` and double-click `Install-Chiev-VI.cmd`. It finds your game
 folder on its own and does the same thing. `Install-Chiev-VI.cmd check` says what is installed, and
 `Uninstall-Chiev-VI.cmd` takes it out again.
 
@@ -118,13 +118,20 @@ ways never start twice. Use one or the other.
 
 | Key | Does |
 | --- | --- |
-| **F4** | Open and close the menu |
+| **F4** | Open and close the menu (on a laptop, often **Fn + F4**) |
 | **Numpad 8 / 2** | Up and down |
 | **Numpad 4 / 6** | Change a value |
 | **Numpad 5** | Select |
 | **Numpad 0** | Back |
 | **Right** on a vehicle | Add it to favourites, or remove it |
 | **Controller** | RB + D-pad left opens it; D-pad moves, A selects, B goes back |
+
+When the game has loaded, a line at the bottom left says **"Chiev VI is running"** for 12 seconds. If you never see
+it, Chiev VI did not load: run the installer's **Check**.
+
+**Another key to open the menu:** add a line `menu_key Insert` to `<game>\shvi\trainer_settings.txt` (F4 keeps
+working). Allowed: F1, F2, F3, F6, F7, F11, F12, Insert, Home, End, PageUp, PageDown, Pause. Not F5, F8, F9 or F10:
+larp uses them.
 
 ## Build
 
@@ -155,9 +162,9 @@ languages.
 - **Title updates** can move what the menu relies on. Wait for an update here after a title update.
 - The menu banner still reads "CHIEF VI".
 - **Beta test** options are new and not confirmed yet: tell us what happens.
-- **Become someone:** story characters and animals are off for now. Becoming a copy of a story character froze
-  the game, and going back from an animal closed it. Go back to your story character before picking someone else.
-  The person you were can't be deleted: it is hidden under the ground.
+- **Become someone:** story characters and animals are open for testing, but in our tests becoming a copy of a
+  story character froze the game, and going back from an animal closed it. Save first. Go back to your story
+  character before picking someone else. The person you were can't be deleted: it is hidden under the ground.
 - **Cash and bank:** the money is added, but the amount on screen only updates after your next purchase.
 - **Spawning a person** can take a few seconds: the game only allows it at certain moments.
 

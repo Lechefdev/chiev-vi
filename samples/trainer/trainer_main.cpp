@@ -48,12 +48,14 @@ shvi::ui::InputQueue g_input{NumpadOnly()};
 // turn signals. The host exe's import of GetAsyncKeyState is pointed here, and answers "up" for the keys the
 // menu holds. The menu itself reads keys from window messages, which this does not touch.
 namespace keyhide {
+std::atomic<std::uint32_t> g_extraKey{0};  // trainer_settings.txt menu_key, hidden like F4
 std::atomic<int> g_mode{0};  // 0 nothing hidden, 1 F4 only (menu closed), 2 F4 and the numpad, 3 the whole keyboard
 using Fn = SHORT(WINAPI*)(int);
 Fn g_real = nullptr;
 bool Hidden(int vk, int mode) {
     if (mode <= 0) return false;
     if (vk == VK_F4) return true;
+    if (vk && static_cast<std::uint32_t>(vk) == g_extraKey.load(std::memory_order_relaxed)) return true;
     if (mode == 1) return false;
     if (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) return true;
     if (mode == 2) return false;
@@ -396,6 +398,10 @@ void ScriptMain(void*) {
         t.SetLooks(looks, shviDir + "trainer_looks.txt");
         t.SetFavoritesFile(shviDir + "trainer_favorites.txt");
         t.SetSettingsFile(shviDir + "trainer_settings.txt");
+        g_input.SetExtraOpenKey(t.settings.menuKey);
+#if defined(_WIN32)
+        keyhide::g_extraKey.store(t.settings.menuKey, std::memory_order_relaxed);
+#endif
         t.SetLangDir(shviDir + "lang\\");
         t.SetImageDir(shviDir + "images\\");
         t.SetLanguage(t.Language());
@@ -506,6 +512,26 @@ void ScriptMain(void*) {
         // while the menu is driven by keys typed into a search, or by the controller, those buttons stay off the player
         if (typing || (menu->IsOpen() && lastPad && NowMs() - lastPad < 3000)) vi::DisableTypingControls();
 
+        if (const std::string hello = t.StartupText(); !hello.empty()) {  // "Chiev VI is running: press F4", above the status pill
+            ui::DrawCmd bg, d;
+            d.kind = ui::DrawCmd::Text;
+            d.text = hello;
+            d.scale = 0.30f;
+            d.font = ui::font::Bold;
+            d.color = {255, 255, 255, 255};
+            const float padX = 0.008f, h = 0.032f;
+            bg.kind = ui::DrawCmd::Rect;
+            bg.x = 0.008f;
+            bg.y = 1.0f - 0.026f - 0.008f - h - 0.006f;
+            bg.w = ui::TextWidth(d.text, d.scale, d.font, style) + 2 * padX;
+            bg.h = h;
+            bg.color = {196, 80, 128, 235};
+            bg.radius = h * 0.5f;
+            d.x = bg.x + padX;
+            d.y = bg.y + (h - d.scale * style.textHeight) * 0.5f;
+            backend.Draw(bg);
+            backend.Draw(d);
+        }
         if ((t.settings.showStatus || t.HasNotice()) && !t.Status().empty()) {  // a small pill at the bottom left, under the minimap
             ui::DrawCmd bg, d;
             d.kind = ui::DrawCmd::Text;

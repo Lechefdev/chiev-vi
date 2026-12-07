@@ -797,6 +797,8 @@ struct Settings {
     bool typeSearch = false;         // letters and digits typed on a vehicle list search it (off: the numpad only moves)
     float menuSize = 1.0f;           // Settings > Menu size: the menu drawn this many times as large (0.6 to 1.6),
                                      // kept in shvi\trainer_settings.txt
+    std::uint32_t menuKey = 0;       // a second key that opens the menu besides F4 (trainer_settings.txt menu_key);
+                                     // 0 none. For laptops where F4 is a media key.
     std::string language = "en";     // Settings > Language: en, fr, es, pt, zh, ar (shvi\lang\<code>.txt)
 };
 
@@ -856,12 +858,44 @@ public:
         return nullptr;
     }
     const Ctx& Context() const { return ctx_; }
-    bool HasNotice() const { return !notice_.empty() && ctx_.nowMs - noticeTime_ < 5000; }
+    bool HasNotice() const { return !notice_.empty() && ctx_.nowMs - noticeTime_ < noticeMs_; }
+    // menu_key names: keys larp and the game leave alone (larp: F5 on-foot mode, F8 auto-centre, F9 overlay, F10 menu).
+    struct MenuKeyEntry { const char* name; std::uint32_t vk; };
+    static constexpr MenuKeyEntry kMenuKeys[] = {{"F1", 0x70}, {"F2", 0x71}, {"F3", 0x72}, {"F6", 0x75}, {"F7", 0x76},
+                                                 {"F11", 0x7A}, {"F12", 0x7B}, {"Insert", 0x2D}, {"Home", 0x24}, {"End", 0x23},
+                                                 {"PageUp", 0x21}, {"PageDown", 0x22}, {"Pause", 0x13}};
+    static std::uint32_t MenuKeyCode(const char* name) {
+        for (const auto& k : kMenuKeys) {
+            std::size_t i = 0;
+            while (k.name[i] && name[i] && std::tolower(static_cast<unsigned char>(k.name[i])) == std::tolower(static_cast<unsigned char>(name[i]))) ++i;
+            if (!k.name[i] && !name[i]) return k.vk;
+        }
+        return 0;
+    }
+    static const char* MenuKeyName(std::uint32_t vk) {
+        for (const auto& k : kMenuKeys)
+            if (k.vk == vk) return k.name;
+        return "none";
+    }
+    // Once the player is in the game: say the menu is there and how to open it, for 12 s. If this never shows,
+    // Chiev VI did not load or cannot draw (not a key problem).
+    void StartupNotice() {
+        if (startupShown_ || !Valid(ctx_.ped)) return;
+        startupShown_ = true;
+        std::string keys = "F4 (laptop: Fn+F4)";
+        if (settings.menuKey) keys += std::string(" or ") + MenuKeyName(settings.menuKey);
+        startupText_ = shvi::ui::Tr("Chiev VI is running: press " + keys + ", or RB + D-pad left on a controller.");
+        startupAt_ = ctx_.nowMs;
+        Log("trainer: startup notice shown (" + keys + ")");
+    }
+    // The startup line, for 12 s (drawn above the status line by trainer_main); empty after.
+    std::string StartupText() const { return !startupText_.empty() && ctx_.nowMs - startupAt_ < 12000 ? startupText_ : std::string(); }
     const std::string& Status() const { return HasNotice() ? notice_ : status_; }
     const std::string& Speedo() const { return speedo_; }  // Vehicle > Speedometer, empty when off or on foot
     void Notify(const std::string& message) {
         notice_ = shvi::ui::Tr(message);
         noticeTime_ = ctx_.nowMs;
+        noticeMs_ = 5000;
         Log("trainer: " + message);
         shownLog_ = logCount_;  // already on screen
     }
@@ -869,6 +903,7 @@ public:
     void Show(const std::string& message) {
         notice_ = shvi::ui::Tr(message);
         noticeTime_ = ctx_.nowMs;
+        noticeMs_ = 5000;
     }
 
     // Which features can run in this build. Call once the host has bound its native table, and again
@@ -2578,6 +2613,7 @@ public:
         StepGive();
         StepSwap();
         RefreshBecomeMenu();
+        StartupNotice();
         StepReveal();
         StepCollectionScan();
         StepRadioLog(now);
@@ -2939,8 +2975,6 @@ public:
                 becomeWho_ = &who;
                 std::size_t total = 0;
                 for (std::size_t gi = 0; gi < std::size(kPedGroups); ++gi) {
-                    if (gi == 0) continue;  // story characters: becoming a copy of one froze the game (BecomeModel)
-                    if (gi >= kFirstAnimalGroup) continue;  // animals: going back from one closed the game (BecomeModel)
                     std::size_t n = 0;
                     for (const auto& m : kPedModels) n += m.group == gi ? 1 : 0;
                     if (!n) continue;
@@ -4178,6 +4212,7 @@ public:
             else if (std::sscanf(line, "spawn_on_road %d", &v) == 1) settings.spawnOnRoad = v != 0;
             else if (std::sscanf(line, "own_spawned %d", &v) == 1) settings.ownSpawned = v != 0;
             else if (std::sscanf(line, "get_in %d", &v) == 1) settings.getIn = v != 0;
+            else if (char key[16] = {}; std::sscanf(line, "menu_key %15s", key) == 1) settings.menuKey = MenuKeyCode(key);
             else {
                 char code[16] = {};
                 if (std::sscanf(line, "language %15s", code) == 1) settings.language = code;
@@ -4212,6 +4247,9 @@ public:
         std::fprintf(f, "# Chiev VI settings\nmenu_size_percent %d\nkeyboard %d\ntype_search %d\nspawn_on_road %d\nown_spawned %d\nget_in %d\nlanguage %s\n",
                      static_cast<int>(settings.menuSize * 100.0f + 0.5f), settings.keyboard, settings.typeSearch ? 1 : 0,
                      settings.spawnOnRoad ? 1 : 0, settings.ownSpawned ? 1 : 0, settings.getIn ? 1 : 0, settings.language.c_str());
+        std::fprintf(f, "# menu_key: a second key that opens the menu besides F4: F1 F2 F3 F6 F7 F11 F12 Insert Home End\n"
+                        "# PageUp PageDown Pause (larp uses F5, F8, F9 and F10). none: F4 only.\nmenu_key %s\n",
+                     settings.menuKey ? MenuKeyName(settings.menuKey) : "none");
         std::fclose(f);
     }
     // Languages: the folder with the <code>.txt files (shvi\lang\). SetLanguage switches, keeps the choice and
@@ -4858,7 +4896,11 @@ private:
         for (const auto& [gp, gi] : becomeGroups_) {
             std::size_t n = 0;
             for (const auto& m : kPedModels) n += m.group == gi ? 1 : 0;
-            who.Submenu(kPedGroups[gi], *gp).Tag(std::to_string(n), kTagCount).Hint("Type to search.");
+            const bool risky = gi == 0 || gi >= kFirstAnimalGroup;
+            who.Submenu(kPedGroups[gi], *gp).Tag(std::to_string(n), kTagCount)
+                .Hint(gi == 0 ? "Testing: a story character froze the game in our tests. Save first."
+                      : risky ? "Testing: going back from an animal closed the game in our tests. Save first."
+                              : "Type to search.");
         }
     }
     std::string BecomeLoadingText() const {
@@ -4902,20 +4944,11 @@ private:
     void BecomeModel(ModelKey key) {
         if (!SwapReady()) return;
         if (Valid(swap_.story) && ModelOf(swap_.story) == key) { BackToStory(); return; }
+        // Open for testing (v0.5.1): a copy of a story character froze the game and going back from a mammal closed
+        // it (2026-12-07). The pages say so; the log says which model was picked.
         for (const auto& m : kPedModels)
-            if (m.key == key && m.group >= kFirstAnimalGroup) {
-                // Going back to the story character from a mammal closed the game (2026-12-07).
-                Notify("Animals are off for now: going back from one closed the game.");
-                Log("trainer: become: refused animal model " + Hex(key));
-                return;
-            }
-        for (const auto& m : kPedModels)
-            if (m.key == key && m.group == 0) {
-                // Taking control of a copy of a story character froze the game for 20 s, then it closed.
-                Notify("You can't become a copy of a story character. Pick another person or animal.");
-                Log("trainer: become: refused story character model " + Hex(key));
-                return;
-            }
+            if (m.key == key && (m.group == 0 || m.group >= kFirstAnimalGroup))
+                Log("trainer: become: risky model " + Hex(key) + (m.group == 0 ? " (story character)" : " (animal)"));
         swap_.pos = A::GET_ENTITY_COORDS(ctx_.ped, true);
         swap_.heading = A::GET_ENTITY_HEADING(ctx_.ped);
         swap_.model = key;
@@ -6853,6 +6886,10 @@ private:
     std::string status_;
     std::string notice_;
     std::uint32_t noticeTime_ = 0;
+    std::uint32_t noticeMs_ = 5000;
+    bool startupShown_ = false;
+    std::string startupText_;
+    std::uint32_t startupAt_ = 0;
     Ref registrationVehicle_{};
     std::uint32_t registrationStart_ = 0, registrationChecked_ = 0, registrationSerial_ = 0;
     std::uint32_t registrationGrant_ = 0, registrationPrevious_ = 0;
