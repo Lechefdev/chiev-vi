@@ -1,6 +1,8 @@
 // GENERIC. D3D12 overlay. See overlay_d3d12.h for the contract.
 #include <algorithm>
 #include "overlay_d3d12.h"
+#include "image_decode.h"
+#include "ui_win.h"
 
 #include "log.h"
 #include "shvi/shvi.h"
@@ -59,7 +61,24 @@ struct BufferState {
     UINT64 fenceValue = 0;
 };
 
-constexpr UINT kSrvDescriptors = 64;
+constexpr UINT kSrvDescriptors = 192;
+// UI_DRAW_IMAGE textures: at most this many live (a few descriptors stay free for ImGui and the composite
+// target), and at most kImageUploadsPerFrame new ones a frame so a page of pictures never stalls a present.
+constexpr std::size_t kMaxImages = 160;
+constexpr int kImageUploadsPerFrame = 4;
+
+struct ImageTex {
+    ID3D12Resource* res = nullptr;     // shader resource once uploaded
+    ID3D12Resource* upload = nullptr;  // freed when the GPU passed uploadFence
+    UINT64 uploadFence = 0;
+    UINT64 lastFence = 0;              // fence value of the last frame that drew it
+    std::uint64_t lastFrame = 0;
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
+    D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
+    std::uint32_t w = 0, h = 0;
+    bool failed = false;
+    imgdec::Pixels pending;            // decoded, waiting for an upload slot
+};
 
 // The one swap chain the overlay draws on, and everything it built for it.
 struct Chain {
@@ -102,6 +121,8 @@ struct Chain {
     bool offscreenSrv = false;
     ID3D12RootSignature* compositeRoot = nullptr;  // built once
     ID3D12PipelineState* compositePso = nullptr;
+
+    std::unordered_map<std::string, ImageTex> images;  // UI_DRAW_IMAGE, by file path
 };
 
 struct Global {
@@ -239,6 +260,203 @@ void SrvFree(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D
     auto* c = static_cast<Chain*>(info->UserData);
     SIZE_T i = (cpu.ptr - c->srvHeap->GetCPUDescriptorHandleForHeapStart().ptr) / c->srvSize;
     if (i < kSrvDescriptors) c->srvUsed[i] = false;
+}
+
+ImU32 Col(std::uint32_t rgba);
+
+// ------------------------------------------------------------------ UI_DRAW_IMAGE textures
+bool SrvTryAlloc(Chain& c, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
+    UINT free = 0;
+    for (UINT i = 0; i < kSrvDescriptors; ++i) free += c.srvUsed[i] ? 0 : 1;
+    if (free <= 8) return false;  // leave room for ImGui's own textures and the composite target
+    ImGui_ImplDX12_InitInfo info;
+    info.UserData = &c;
+    SrvAlloc(&info, cpu, gpu);
+    return true;
+}
+
+void FreeImage(Chain& c, ImageTex& t) {
+    SafeRelease(t.upload);
+    SafeRelease(t.res);
+    if (t.cpu.ptr) {
+        ImGui_ImplDX12_InitInfo info;
+        info.UserData = &c;
+        SrvFree(&info, t.cpu, t.gpu);
+        t.cpu = {};
+        t.gpu = {};
+    }
+}
+
+// The GPU must be idle (WaitAll) or the device going away.
+void ReleaseImages(Chain& c) {
+    for (auto& [path, t] : c.images) FreeImage(c, t);
+    c.images.clear();
+}
+
+// Drops the least recently drawn texture the GPU no longer uses; false when none can go.
+bool EvictOneImage(Chain& c) {
+    const UINT64 done = c.fence ? c.fence->GetCompletedValue() : 0;
+    auto victim = c.images.end();
+    for (auto it = c.images.begin(); it != c.images.end(); ++it) {
+        const ImageTex& t = it->second;
+        if (!t.res || t.lastFrame >= G->frames || t.lastFence > done || t.uploadFence > done) continue;
+        if (victim == c.images.end() || t.lastFrame < victim->second.lastFrame) victim = it;
+    }
+    if (victim == c.images.end()) return false;
+    FreeImage(c, victim->second);
+    c.images.erase(victim);
+    return true;
+}
+
+bool UploadImage(Chain& c, ImageTex& t) {
+    const imgdec::Pixels& px = t.pending;
+    std::size_t live = 0;
+    for (auto& [path, other] : c.images) live += other.res ? 1 : 0;
+    while (live >= kMaxImages && EvictOneImage(c)) --live;
+    if (live >= kMaxImages) return false;
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
+    D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
+    if (!SrvTryAlloc(c, &cpu, &gpu)) {
+        if (!EvictOneImage(c) || !SrvTryAlloc(c, &cpu, &gpu)) return false;
+    }
+    D3D12_HEAP_PROPERTIES def{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Width = px.w;
+    rd.Height = px.h;
+    rd.DepthOrArraySize = 1;
+    rd.MipLevels = 1;
+    rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rd.SampleDesc.Count = 1;
+    ID3D12Resource* res = nullptr;
+    ID3D12Resource* upload = nullptr;
+    auto fail = [&] {
+        SafeRelease(upload);
+        SafeRelease(res);
+        ImGui_ImplDX12_InitInfo info;
+        info.UserData = &c;
+        SrvFree(&info, cpu, gpu);
+        return false;
+    };
+    if (FAILED(c.device->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                 IID_PPV_ARGS(&res))))
+        return fail();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+    UINT rows = 0;
+    UINT64 rowBytes = 0, total = 0;
+    c.device->GetCopyableFootprints(&rd, 0, 1, 0, &fp, &rows, &rowBytes, &total);
+    D3D12_HEAP_PROPERTIES up{D3D12_HEAP_TYPE_UPLOAD};
+    D3D12_RESOURCE_DESC bd{};
+    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bd.Width = total;
+    bd.Height = 1;
+    bd.DepthOrArraySize = 1;
+    bd.MipLevels = 1;
+    bd.SampleDesc.Count = 1;
+    bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (FAILED(c.device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                 IID_PPV_ARGS(&upload))))
+        return fail();
+    void* mapped = nullptr;
+    D3D12_RANGE none{0, 0};
+    if (FAILED(upload->Map(0, &none, &mapped))) return fail();
+    const std::size_t srcPitch = static_cast<std::size_t>(px.w) * 4;
+    for (UINT y = 0; y < rows && y < px.h; ++y)
+        std::memcpy(static_cast<std::uint8_t*>(mapped) + fp.Offset + std::size_t(y) * fp.Footprint.RowPitch,
+                    px.rgba.data() + std::size_t(y) * srcPitch, srcPitch);
+    upload->Unmap(0, nullptr);
+    D3D12_TEXTURE_COPY_LOCATION dst{res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+    dst.SubresourceIndex = 0;
+    D3D12_TEXTURE_COPY_LOCATION src{upload, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+    src.PlacedFootprint = fp;
+    c.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    auto toSrv = Transition(res, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    c.list->ResourceBarrier(1, &toSrv);
+    D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+    sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sd.Texture2D.MipLevels = 1;
+    c.device->CreateShaderResourceView(res, &sd, cpu);
+    t.res = res;
+    t.upload = upload;
+    t.uploadFence = c.fenceLast + 1;  // the Signal after this frame's ExecuteCommandLists
+    t.cpu = cpu;
+    t.gpu = gpu;
+    t.w = px.w;
+    t.h = px.h;
+    t.pending = imgdec::Pixels{};
+    return true;
+}
+
+// Before DrawItems, on the frame's open command list: frees finished upload buffers, asks the decoder for
+// new pictures and uploads up to kImageUploadsPerFrame of them.
+void PrepareImages(Chain& c, const draw::Frame& frame) {
+    const UINT64 done = c.fence ? c.fence->GetCompletedValue() : 0;
+    for (auto& [path, t] : c.images)
+        if (t.upload && t.uploadFence <= done) SafeRelease(t.upload);
+    int uploads = 0;
+    for (const draw::Item& it : frame) {
+        if (it.kind != draw::Item::Kind::Image) continue;
+        ImageTex& t = c.images[it.text];
+        t.lastFrame = G->frames;
+        t.lastFence = c.fenceLast + 1;
+        if (t.res || t.failed) continue;
+        if (t.pending.rgba.empty()) {
+            switch (imgdec::Request(it.text, &t.pending)) {
+                case imgdec::State::Failed: t.failed = true; continue;
+                case imgdec::State::Pending: continue;
+                case imgdec::State::Ready: break;
+            }
+        }
+        if (uploads >= kImageUploadsPerFrame || t.pending.rgba.empty()) continue;
+        if (UploadImage(c, t)) ++uploads;
+    }
+    // pictures nobody drew for a while and that never uploaded: forget them (keeps the map small)
+    if (c.images.size() > kMaxImages * 2) {
+        for (auto it = c.images.begin(); it != c.images.end();) {
+            if (!it->second.res && it->second.lastFrame + 600 < G->frames) it = c.images.erase(it);
+            else ++it;
+        }
+    }
+}
+
+void DrawImage(const Chain& c, ImDrawList* dl, const draw::Item& it, float W, float H) {
+    auto f = c.images.find(it.text);
+    if (f == c.images.end() || !f->second.res) return;
+    const ImageTex& t = f->second;
+    ImVec2 p0(it.x * W, it.y * H), p1((it.x + it.w) * W, (it.y + it.h) * H);
+    ImVec2 uv0(0, 0), uv1(1, 1);
+    const float rw = p1.x - p0.x, rh = p1.y - p0.y;
+    if (!(rw > 0.0f) || !(rh > 0.0f) || !t.w || !t.h) return;
+    const float tw = static_cast<float>(t.w), th = static_cast<float>(t.h);
+    if (it.flags == draw::kImageContain) {
+        const float s = std::min(rw / tw, rh / th), dw = tw * s, dh = th * s;
+        p0 = ImVec2(p0.x + (rw - dw) * 0.5f, p0.y + (rh - dh) * 0.5f);
+        p1 = ImVec2(p0.x + dw, p0.y + dh);
+    } else if (it.flags == draw::kImageCover) {
+        const float s = std::max(rw / tw, rh / th), fx = rw / (tw * s), fy = rh / (th * s);
+        uv0 = ImVec2(0.5f - fx * 0.5f, 0.5f - fy * 0.5f);
+        uv1 = ImVec2(0.5f + fx * 0.5f, 0.5f + fy * 0.5f);
+    }
+    const ImTextureRef tex(static_cast<ImTextureID>(t.gpu.ptr));
+    const float r = it.radius * H;
+    if (r > 0.0f) dl->AddImageRounded(tex, p0, p1, uv0, uv1, Col(it.rgba), r, ImDrawFlags_RoundAll);
+    else dl->AddImage(tex, p0, p1, uv0, uv1, Col(it.rgba));
+}
+
+// The pointer while a menu has it (ui_win.h): an arrow with a dark outline, sized to the screen height.
+void DrawCursor(ImDrawList* dl, float x, float y, float H) {
+    const float s = std::max(12.0f, H * 0.022f);
+    const ImVec2 pts[7] = {ImVec2(x, y),
+                           ImVec2(x, y + s),
+                           ImVec2(x + s * 0.27f, y + s * 0.76f),
+                           ImVec2(x + s * 0.47f, y + s * 1.15f),
+                           ImVec2(x + s * 0.62f, y + s * 1.08f),
+                           ImVec2(x + s * 0.43f, y + s * 0.70f),
+                           ImVec2(x + s * 0.74f, y + s * 0.70f)};
+    dl->AddConcavePolyFilled(pts, 7, IM_COL32(255, 255, 255, 255));
+    dl->AddPolyline(pts, 7, IM_COL32(10, 10, 16, 230), std::max(1.0f, s * 0.08f), ImDrawFlags_Closed);
 }
 
 // How the overlay draws on a format. Rtv: ImGui straight into the back buffer.
@@ -565,6 +783,10 @@ void DrawItems(const Chain& c, ImDrawList* dl, const draw::Frame& frame, float W
             DrawRect(dl, it, W, H, col);
             continue;
         }
+        if (it.kind == draw::Item::Kind::Image) {
+            DrawImage(c, dl, it, W, H);
+            continue;
+        }
         float size = it.scale * H * kTextScale;
         if (!(size >= 1.0f) || it.text.empty()) continue;
         const char* b = it.text.data();
@@ -689,12 +911,17 @@ void DrawFrame(void* p) {
     // A chain shown 1:1 from the top left (DXGI_SCALING_NONE, KLBF Lab v26.11.15's letterbox) may have buffers
     // bigger than its window: only the client-sized top-left part is seen, so the menu is laid out in that part.
     float drawW = float(d.Width), drawH = float(d.Height);
-    if (d.Scaling == DXGI_SCALING_NONE) {
+    {
         HWND hwnd = nullptr;
         RECT rc{};
         if (SUCCEEDED(sc3->GetHwnd(&hwnd)) && hwnd && GetClientRect(hwnd, &rc) && rc.right > 0 && rc.bottom > 0) {
-            drawW = std::min(drawW, float(rc.right));
-            drawH = std::min(drawH, float(rc.bottom));
+            if (d.Scaling == DXGI_SCALING_NONE) {
+                drawW = std::min(drawW, float(rc.right));
+                drawH = std::min(drawH, float(rc.bottom));
+                uiwin::SetView(hwnd, drawW, drawH);  // buffer pixels are client pixels here
+            } else {
+                uiwin::SetView(hwnd, float(rc.right), float(rc.bottom));  // the buffer is stretched over the client
+            }
         }
     }
     io.DisplaySize = ImVec2(float(d.Width), float(d.Height));
@@ -712,7 +939,11 @@ void DrawFrame(void* p) {
         G->generationSeenAt = now;
     }
     const bool stale = now - G->generationSeenAt > kStaleFrameMs;
-    if (frame && !stale) DrawItems(c, dl, *frame, drawW, drawH);
+    if (frame && !stale) {
+        PrepareImages(c, *frame);
+        DrawItems(c, dl, *frame, drawW, drawH);
+    }
+    if (float mx = 0, my = 0; uiwin::CursorForPresent(&mx, &my)) DrawCursor(dl, mx * drawW, my * drawH, drawH);
     if (G->testPattern) dl->AddRectFilled(ImVec2(8, 8), ImVec2(72, 40), IM_COL32(255, 0, 255, 255));
     ImGui::Render();
     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), c.list);
@@ -780,6 +1011,7 @@ bool Attach(IDXGISwapChain* sc, ID3D12CommandQueue* queue, QueueSource source) {
             ImGui_ImplDX12_Shutdown();
             c.backendInit = false;
         }
+        ReleaseImages(c);
         SafeRelease(c.srvHeap);
         std::memset(c.srvUsed, 0, sizeof(c.srvUsed));
         SafeRelease(c.compositePso);

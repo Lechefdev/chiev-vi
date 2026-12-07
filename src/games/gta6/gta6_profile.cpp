@@ -55,6 +55,7 @@
 #include "games/gta6/vi_ui_adapters.h"
 #include "core/native_table.h"
 #include "engine/draw.h"
+#include "core/ui_win.h"
 
 #include <unordered_map>
 #include "shvi/shvi.h"
@@ -1198,6 +1199,29 @@ bool SehSpawnDiag(std::uintptr_t base, std::uint64_t model, SpawnDiag* d) {
     }
 }
 
+// Entity creation owner (2026-12-07). The ped creator asks the owning script of the calling thread
+// (0x144F61E80: TLS +5240, the current script thread, -> its instance) whether it may create entities. The
+// script whose call the menu ticks after answered no on 2026-12-06 (instance 10, may-create rva 0x4810 -> 0)
+// and again on 2026-12-07 (instance 19): every ped was refused at once. Lending another thread's script
+// object does not work (refused: instances are looked up per OS thread, run 2026-12-07 15:38). Instead, a
+// refused creation asks for extra ticks after game calls whose own script may create (game scripts that do
+// spawn people pass the check), like the story tick below; the trainer's retry then runs there. The same idea
+// as ViceHook's "tick inside a game script". shvi\create_owner.txt "off" stops it.
+bool g_createOwnerOn = true;
+std::atomic<std::uint64_t> g_wantCreateUntilUs{0};
+std::atomic<int> g_createLogged{0};
+bool SehOwnerAllowed(std::uintptr_t base, std::uint32_t* id) {
+    __try {
+        std::uint32_t o = 0;
+        reinterpret_cast<char (*)(std::uint32_t*)>(base + 0x4F61E80)(&o);
+        *id = o;
+        return o != 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+std::uint64_t NowUs();
+
 std::uint64_t g_snapBefore[3][8192], g_snapAfter[3][8192];
 int g_pinMode = 0;  // shvi\pin_task.txt: 1 or 2
 
@@ -1329,6 +1353,16 @@ rage::ViNativeHandler g_disableControlAction = nullptr;
 class Gta6Controls final : public draw::Platform {
 public:
     void DisableMenuControls() override { gta6::DisableControls(g_disableControlAction); }
+    // While the menu has the pointer: the menu keys, plus what larp feeds from the mouse (look, shoot,
+    // aim, gas and brake), stay away from the game.
+    std::uint64_t Mouse(bool want) override {
+        if (want) {
+            gta6::DisableControls(g_disableControlAction);
+            gta6::DisableControls(g_disableControlAction, 0, gta6::kMouseControls);
+        }
+        return uiwin::PollMouse(want);
+    }
+    std::string ResolveImage(std::string_view relative) override { return uiwin::ResolveImage(relative); }
 };
 Gta6Controls g_controls;
 void UiDisableTypingControls() { gta6::DisableControls(g_disableControlAction, 0, gta6::kTypingControls); }
@@ -1401,7 +1435,21 @@ void TickAfterScriptCall() {
     struct Release { ~Release() { busy.clear(std::memory_order_release); } } release;
     const bool storyTick = g_wantStoryTick.load(std::memory_order_relaxed) && IsMainStoryTick() &&
                            g_wantStoryTick.exchange(false, std::memory_order_relaxed);
-    if (!g_vi.gate.Allow(GetCurrentThreadId(), NowUs()) && !storyTick) return;
+    // A refused ped creation waits for a tick after a game call whose own script may create (at most every 15 ms).
+    bool createTick = false;
+    if (g_createOwnerOn && g_heaps.imageBase) {
+        const std::uint64_t now = NowUs();
+        static std::uint64_t lastCreateTick = 0;
+        std::uint32_t ownerId = 0;
+        if (now < g_wantCreateUntilUs.load(std::memory_order_relaxed) && now - lastCreateTick >= 15000 &&
+            SehOwnerAllowed(g_heaps.imageBase, &ownerId)) {
+            createTick = true;
+            lastCreateTick = now;
+            if (g_createLogged.fetch_add(1) < 12)
+                SHVI_LOG("gta6: extra tick for creation on OS thread %lu (script instance %u may create)", GetCurrentThreadId(), ownerId);
+        }
+    }
+    if (!g_vi.gate.Allow(GetCurrentThreadId(), NowUs()) && !storyTick && !createTick) return;
     std::uint64_t n = ticks.fetch_add(1, std::memory_order_relaxed);
     if (n == 0) SHVI_LOG("gta6: first tick (after script_call, thread %lu)", GetCurrentThreadId());
     // T1.4 runtime check: script_call rate per tick (async continuations resume through it).
@@ -1805,6 +1853,14 @@ public:
                              hp.poolHits[2], heap >= 0 ? "heap " : "the current heap ", heap >= 0 ? heap : -1);
             }
         }
+        if (g_createOwnerOn && program == 0x48391B87u && offset == 0x18247u) {
+            std::uint32_t ownerId = 0;
+            if (SehOwnerAllowed(g_heaps.imageBase, &ownerId)) {
+                if (g_createLogged.fetch_add(1) < 12) SHVI_LOG("gta6: ped creation runs under a script that may create (instance %u)", ownerId);
+            } else {
+                g_wantCreateUntilUs.store(NowUs() + 5000000, std::memory_order_relaxed);  // tick where creating is allowed
+            }
+        }
         static std::atomic<int> gatesLogged{0};
         if (g_heaps.imageBase && program == 0x48391B87u && offset == 0x18247u && argc >= 3 &&
             gatesLogged.fetch_add(1) < 8) {  // the ped wrapper: why a creation would be refused
@@ -1911,6 +1967,12 @@ private:
             EngineHash("UI_DRAW_RECT_EX"), &draw::RectEx);
         engine_.Bind<void(const char*, float, float, float, std::int32_t, std::uint32_t, std::int32_t)>(
             EngineHash("UI_DRAW_TEXT"), &draw::Text);
+        // Pictures from <game>\shvi\images\ and the pointer (core/ui_win.h), for menus that draw cards.
+        uiwin::SetImageRoot(host.exeDir + L"\\shvi\\images");
+        draw::SetPlatform(&g_controls);
+        engine_.Bind<std::int32_t(const char*, float, float, float, float, std::uint32_t, float, std::int32_t)>(
+            EngineHash("UI_DRAW_IMAGE"), &draw::Image);
+        engine_.Bind<std::uint64_t(std::int32_t)>(EngineHash("UI_MOUSE"), &draw::Mouse);
         auto logUi = [] {
             SHVI_LOG("gta6: UI_DISABLE_MENU_CONTROLS %s; UI_DRAW_RECT/UI_DRAW_RECT_EX/UI_DRAW_TEXT bound to the shared draw list",
                      g_disableControlAction ? "bound to DISABLE_CONTROL_ACTION" : "unbound");
@@ -2030,7 +2092,6 @@ private:
         NativeTarget dca = engine_.Find(EngineHash("DISABLE_CONTROL_ACTION"));
         if (dca.thunk == &detail::ViNativeThunk && dca.fn) {
             g_disableControlAction = reinterpret_cast<rage::ViNativeHandler>(dca.fn);
-            draw::SetPlatform(&g_controls);
             engine_.Bind<void()>(EngineHash("UI_DISABLE_MENU_CONTROLS"), &draw::DisableMenuControls);
             engine_.Bind<void()>(EngineHash("UI_DISABLE_TYPING_CONTROLS"), &UiDisableTypingControls);
         }
@@ -2091,6 +2152,8 @@ private:
             if (m.rfind("auto", 0) == 0) g_heaps.mode = -1;
             else if (m.rfind("off", 0) == 0) g_heaps.mode = -2;
             else if (!m.empty() && m[0] >= '0' && m[0] <= '2') g_heaps.mode = m[0] - '0';
+            g_createOwnerOn = ReadSmallFile(host.exeDir + L"\\shvi\\create_owner.txt").rfind("off", 0) != 0;
+            SHVI_LOG("gta6: extra creation ticks %s (shvi\\create_owner.txt)", g_createOwnerOn ? "on" : "off");
             std::string pm = ReadSmallFile(host.exeDir + L"\\shvi\\pin_task.txt");
             if (!pm.empty() && (pm[0] == '1' || pm[0] == '2')) g_pinMode = pm[0] - '0';
             SHVI_LOG("gta6: script heap for script_function_call: %s", g_heaps.mode == -2 ? "unchanged (log only)"

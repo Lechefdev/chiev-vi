@@ -289,6 +289,68 @@ struct CommandFile {
     }
 };
 
+// The picture of the selected vehicle or weapon (Item::image, from shvi\images\ on this PC), in a card left
+// of the menu, so you see what Enter will spawn. Nothing when the item has no picture.
+void DrawPreview(shvi::vi::EngineBackend& backend, const shvi::ui::Menu& menu, const shvi::ui::Style& st, float size) {
+    using namespace shvi;
+    const auto& items = menu.Current().Items();
+    const int cur = menu.Cursor();
+    if (cur < 0 || cur >= static_cast<int>(items.size())) return;
+    const ui::Item& it = items[static_cast<std::size_t>(cur)];
+    if (it.image.empty() || !backend.HasImage(it.image)) return;
+    const float k = size > 0.0f ? size : 1.0f;
+    const float w = 0.19f * k, gap = 0.010f * k, pad = 0.006f * k;
+    const float picH = (w - 2 * pad) * st.aspect * (9.0f / 16.0f);
+    const float nameScale = 0.30f * k, makeScale = 0.22f * k;
+    const float textH = (nameScale + (it.detail.empty() ? 0.0f : makeScale)) * st.textHeight;
+    const float h = pad + picH + pad + textH + pad * 1.5f;
+    const float x = std::max(0.005f, st.x - gap - w), y = st.y;
+    const float r = (st.rounding > 0 ? st.rounding : 0.008f) * k;
+
+    ui::DrawCmd bg;
+    bg.kind = ui::DrawCmd::Rect;
+    bg.x = x, bg.y = y, bg.w = w, bg.h = h;
+    bg.radius = r;
+    ui::DrawCmd shadow = bg;
+    shadow.x += 0.003f * k;
+    shadow.y += 0.006f * k;
+    shadow.color = st.shadow;
+    backend.Draw(shadow);
+    bg.color = st.glass ? st.glassTop : st.background;
+    bg.color2 = st.glass ? st.glassBottom : st.background;
+    bg.gradient = bg.vertical = true;
+    backend.Draw(bg);
+    ui::DrawCmd edge = bg;
+    edge.color = st.glass ? st.sunset1 : st.accent;
+    edge.color2 = st.glass ? st.sunset3 : st.accent;
+    edge.vertical = false;
+    edge.thickness = 0.0012f;
+    backend.Draw(edge);
+
+    ui::DrawCmd pic;
+    pic.kind = ui::DrawCmd::Image;
+    pic.text = it.image;
+    pic.x = x + pad, pic.y = y + pad, pic.w = w - 2 * pad, pic.h = picH;
+    pic.color = {255, 255, 255, 255};
+    pic.radius = r * 0.6f;
+    pic.fit = 1;  // the whole picture, centred
+    backend.Draw(pic);
+
+    float ty = y + pad + picH + pad;
+    ui::DrawCmd t;
+    t.kind = ui::DrawCmd::Text;
+    t.x = x + pad * 1.5f;
+    if (!it.detail.empty()) {
+        t.text = ui::FitText(it.detail, w - 3 * pad, makeScale, st.font, st);
+        t.y = ty, t.scale = makeScale, t.font = st.font, t.color = st.textDim;
+        backend.Draw(t);
+        ty += makeScale * st.textHeight;
+    }
+    t.text = ui::FitText(it.label, w - 3 * pad, nameScale, ui::font::Bold, st);
+    t.y = ty, t.scale = nameScale, t.font = ui::font::Bold, t.color = st.text;
+    backend.Draw(t);
+}
+
 void ScriptMain(void*) {
     using namespace shvi;
     trainer::Trainer t;
@@ -335,6 +397,7 @@ void ScriptMain(void*) {
         t.SetFavoritesFile(shviDir + "trainer_favorites.txt");
         t.SetSettingsFile(shviDir + "trainer_settings.txt");
         t.SetLangDir(shviDir + "lang\\");
+        t.SetImageDir(shviDir + "images\\");
         t.SetLanguage(t.Language());
     }
 
@@ -481,11 +544,43 @@ void ScriptMain(void*) {
                 backend.Draw(d);
             }
         }
+        if (!t.Speedo().empty()) {  // Vehicle > Speedometer: a larger pill at the bottom right
+            ui::DrawCmd bg, d;
+            d.kind = ui::DrawCmd::Text;
+            d.text = t.Speedo();
+            d.scale = 0.45f;
+            d.font = ui::font::Bold;
+            d.color = {245, 245, 250, 255};
+            const float padX = 0.010f, h = 0.045f;
+            bg.kind = ui::DrawCmd::Rect;
+            bg.w = ui::TextWidth(d.text, d.scale, d.font, style) + 2 * padX;
+            bg.h = h;
+            bg.x = 1.0f - bg.w - 0.012f;
+            bg.y = 1.0f - h - 0.012f;
+            bg.color = style.glass ? style.glassTop : ui::Color{0, 0, 0, 170};
+            if (style.glass) {
+                bg.color2 = style.glassBottom;
+                bg.gradient = bg.vertical = true;
+            }
+            bg.radius = h * 0.5f;
+            ui::DrawCmd edge = bg;
+            edge.color = style.glass ? style.sunset1 : style.accent;
+            edge.color2 = style.glass ? style.sunset3 : style.accent;
+            edge.gradient = style.glass;
+            edge.vertical = false;
+            edge.thickness = 0.0011f;
+            d.x = bg.x + padX;
+            d.y = bg.y + (h - d.scale * style.textHeight) * 0.5f;
+            backend.Draw(bg);
+            backend.Draw(edge);
+            backend.Draw(d);
+        }
         if (t.settings.menuSize != drawnSize) {  // Settings > Menu size
             drawnSize = t.settings.menuSize;
             drawn = ui::Scaled(style, drawnSize);
         }
         ui::Submit(backend, menu->Layout(drawn));
+        if (menu->IsOpen()) DrawPreview(backend, *menu, drawn, drawnSize);
         wait(0);
     }
 }

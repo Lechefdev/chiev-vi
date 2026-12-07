@@ -44,6 +44,18 @@ void DrawList::AddText(std::string_view text, float x, float y, float scale, std
     back_.push_back(std::move(it));
 }
 
+void DrawList::AddImage(std::string_view path, float x, float y, float w, float h, std::uint32_t rgba, float radius, int fit) {
+    if (path.empty()) return;
+    Item it;
+    it.kind = Item::Kind::Image;
+    it.x = x, it.y = y, it.w = w, it.h = h;
+    it.rgba = rgba;
+    it.radius = radius > 0 ? std::min(radius, 0.5f) : 0.0f;
+    it.flags = fit >= kImageStretch && fit <= kImageCover ? fit : kImageStretch;
+    it.text.assign(path);
+    back_.push_back(std::move(it));
+}
+
 void DrawList::Swap(Frame next) {
     auto f = std::make_shared<const Frame>(std::move(next));
     std::shared_ptr<const Frame> old;
@@ -107,6 +119,21 @@ void Text(const char* utf8, float x, float y, float scale, std::int32_t font, st
 
 void DisableMenuControls() {
     if (Platform* p = g_platform.load()) p->DisableMenuControls();
+}
+
+std::int32_t Image(const char* relative, float x, float y, float w, float h, std::uint32_t rgba, float radius, std::int32_t fit) {
+    if (!relative || !*relative) return 0;
+    Platform* p = g_platform.load();
+    if (!p) return 0;
+    std::string path = p->ResolveImage(relative);
+    if (path.empty()) return 0;
+    List().AddImage(path, x, y, w, h, rgba, radius, fit);
+    return 1;
+}
+
+std::uint64_t Mouse(std::int32_t want) {
+    Platform* p = g_platform.load();
+    return p ? p->Mouse(want != 0) : 0;
 }
 
 }  // namespace shvi::draw

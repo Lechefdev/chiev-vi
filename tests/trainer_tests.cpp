@@ -722,6 +722,7 @@ void TestMenuSizeIsKept() {
 void TestVehicleCatalogPages() {
     // a one-model catalog (a plane): All vehicles and Planes, each searchable, Enter spawns it
     Fixture fx;
+    fx.t.settings.getIn = true;  // off by default; this test seats the player
     static const char kName[] = "Velum", kMake[] = "Nagasaki";
     for (const char* n : {"VI_VEHICLE_CATALOG", "VI_VEHICLE_CATALOG_KEY", "VI_VEHICLE_CATALOG_NAME", "VI_VEHICLE_CATALOG_MAKE",
                           "VI_VEHICLE_CATALOG_TYPE", "VI_CHEAT_SPAWN_VEHICLE"})
@@ -794,16 +795,19 @@ void TestVehicleCatalogPages() {
     fx.Frame(200);
     CHECK(Count("SET_PED_INTO_VEHICLE") == 1);  // once
 
-    // A second spawn less than 3 s after the first is ignored (the game crashed after quick successions)
+    // A second spawn less than 3 s after the first waits (the game crashed after quick successions) and is
+    // spawned once the gap has passed: the press is not lost
     menu.Handle(Action::Select);
     CHECK(Count("VI_CHEAT_SPAWN_VEHICLE") == 1);
     fx.Frame(2500);
+    CHECK(Count("VI_CHEAT_SPAWN_VEHICLE") == 2);
+    fx.Frame(3100);
 
     // "Keep the previous vehicle" passes flag 1; with "Get in" off nobody is seated
     fx.t.settings.keepPrevious = true;
     fx.t.settings.getIn = false;
     menu.Handle(Action::Select);
-    CHECK(Count("VI_CHEAT_SPAWN_VEHICLE") == 2);
+    CHECK(Count("VI_CHEAT_SPAWN_VEHICLE") == 3);
     CHECK(Last("VI_CHEAT_SPAWN_VEHICLE")->args == (std::vector<std::uint64_t>{key, 1}));
     g_vehicles = {kVeh, shvi_entity_ref{0x5555, 0x6666}};
     fx.Frame(200);
@@ -817,7 +821,7 @@ void TestVehicleCatalogPages() {
     g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
     fx.Frame();
     menu.Handle(Action::Select);
-    CHECK(Count("VI_CHEAT_SPAWN_VEHICLE") == 3);
+    CHECK(Count("VI_CHEAT_SPAWN_VEHICLE") == 4);
     CHECK(Last("VI_CHEAT_SPAWN_VEHICLE")->args == (std::vector<std::uint64_t>{key, 1}));
     bool keptLogged = false;
     for (const std::string& l : g_log) keptLogged = keptLogged || l.find("(the vehicle you are in is kept)") != std::string::npos;
@@ -1310,7 +1314,7 @@ void TestLookThroughModelWrapper() {
         fx.t.BuildMenu(menu);
         bool who = false;
         for (const auto& it : menu.Root().Items())
-            if (it.page)
+            if (it.page && it.label != "Beta test")  // Beta test has Kerosene's switch, not the model wrapper
                 for (const auto& sub : it.page->Items()) who = who || sub.label == "Become someone";
         CHECK(!who);
     }

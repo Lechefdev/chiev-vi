@@ -46,6 +46,15 @@ inline constexpr std::array<std::uint32_t, 22> kTypingControls{{
     Joaat("INPUT_VEH_HEADLIGHT"), Joaat("INPUT_LOOK_BEHIND"),
 }};
 
+// What the mouse drives through larp (look, LMB = right trigger, RMB = left trigger, wheel), held back while a
+// menu has the pointer. Names from GTA V; a name this build lacks disables nothing.
+inline constexpr std::array<std::uint32_t, 16> kMouseControls{{
+    Joaat("INPUT_LOOK_LR"),        Joaat("INPUT_LOOK_UD"),         Joaat("INPUT_ATTACK"),        Joaat("INPUT_ATTACK2"),
+    Joaat("INPUT_AIM"),            Joaat("INPUT_VEH_ACCELERATE"),  Joaat("INPUT_VEH_BRAKE"),     Joaat("INPUT_VEH_ATTACK"),
+    Joaat("INPUT_VEH_ATTACK2"),    Joaat("INPUT_VEH_AIM"),         Joaat("INPUT_VEH_LOOK_LR"),   Joaat("INPUT_VEH_LOOK_UD"),
+    Joaat("INPUT_WEAPON_WHEEL_NEXT"), Joaat("INPUT_WEAPON_WHEEL_PREV"), Joaat("INPUT_LOOK_BEHIND"), Joaat("INPUT_VEH_LOOK_BEHIND"),
+}};
+
 // Calls DISABLE_CONTROL_ACTION(group, control, disableRelated) the way the VM does:
 // three 8-byte cells, no results.
 template <std::size_t N = kMenuControls.size()>

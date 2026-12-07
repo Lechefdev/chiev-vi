@@ -40,6 +40,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace trainer {
@@ -59,6 +60,16 @@ struct HashName {
 #include "trainer_data.inc"
 #include "trainer_vehicle_names.inc"
 #include "trainer_ped_models.inc"
+namespace anims {  // the scenario animation table, from Kerosene (MIT, see the file's header and NOTICE)
+struct AnimEntry {
+    std::uint32_t hash;
+    std::uint8_t group;
+    const char* name;
+};
+#include "trainer_animations.inc"
+inline constexpr int kCount = static_cast<int>(sizeof(kAnims) / sizeof(kAnims[0]));
+inline constexpr int kGroupCount = static_cast<int>(sizeof(kGroups) / sizeof(kGroups[0]));
+}  // namespace anims
 
 // Reads and writes of script objects the trainer does not own (the experimental task features). On MSVC
 // they run under SEH; elsewhere there is no portable fault guard yet, so they are refused (return false)
@@ -721,9 +732,9 @@ inline constexpr const char* kSpawnBlocked = "the ped is not created (flags zero
 // 64-bit key: with the 32-bit hash the creation fails its model check and completes at once with no entity.
 inline constexpr const char* kSpawnChecked = "2026-11-26: ped and object creation through the script wrappers completes with the new entity once the task is pinned (ABI 1.7) and the model is the full 64-bit key";
 
-enum class Category { Player, Appearance, Gym, Weapons, Vehicle, Tuning, Spawn, Teleport, Time, Weather, World, Misc, Count };
+enum class Category { Player, Appearance, Gym, Weapons, Vehicle, Tuning, Spawn, Teleport, Time, Weather, World, Misc, Beta, Count };
 inline const char* CategoryName(Category c) {
-    static const char* n[] = {"PLAYER", "APPEARANCE", "GYM", "WEAPONS", "VEHICLE", "TUNING", "SPAWN", "TELEPORT", "TIME", "WEATHER", "WORLD", "MISC"};
+    static const char* n[] = {"PLAYER", "APPEARANCE", "GYM", "WEAPONS", "VEHICLE", "TUNING", "SPAWN", "TELEPORT", "TIME", "WEATHER", "WORLD", "MISC", "BETA TEST"};
     return n[static_cast<int>(c)];
 }
 
@@ -775,7 +786,8 @@ struct Settings {
     bool showStatus = true;
     bool pinTask = false;            // run-22 experiment, autorun step settings.pintask
     bool runBlocked = false;         // run features marked blocked anyway: for tests and for retrying them in a run, not in the menu
-    bool getIn = true;               // Vehicles: seat the player in a vehicle once it has spawned
+    bool getIn = false;              // Vehicles: seat the player in a vehicle once it has spawned (off by default;
+                                     // kept in trainer_settings.txt: get_in)
     bool keepPrevious = false;       // Vehicles: a new cheat vehicle does not remove the last one
     bool spawnOnRoad = true;         // Vehicles: a new vehicle is set on its wheels a moment after it appears (the
                                      // setting's old name is kept in trainer_settings.txt: spawn_on_road)
@@ -846,6 +858,7 @@ public:
     const Ctx& Context() const { return ctx_; }
     bool HasNotice() const { return !notice_.empty() && ctx_.nowMs - noticeTime_ < 5000; }
     const std::string& Status() const { return HasNotice() ? notice_ : status_; }
+    const std::string& Speedo() const { return speedo_; }  // Vehicle > Speedometer, empty when off or on foot
     void Notify(const std::string& message) {
         notice_ = shvi::ui::Tr(message);
         noticeTime_ = ctx_.nowMs;
@@ -864,6 +877,7 @@ public:
         PollCatalog();
         haveCore_ = exists_("PLAYER_PED_ID");
         ApplyPlayTest();
+        ApplyBeta();
         for (auto& f : features_) {
             f.missing.clear();
             f.weakest = Conf::Verified;
@@ -887,6 +901,25 @@ public:
 
     // The 2026-12-04 play test, option by option (chiev-vi-test-results.txt with shvi.log): what worked in the
     // game is confirmed, what did nothing or is not wanted leaves the menu.
+    // Beta test page: features not tried in game yet, on their own page until they are. A feature listed here
+    // leaves its usual page (and is shown even when the play test hid it); once it works, take it off the list.
+    static constexpr const char* kBeta[] = {
+        // people: the extra creation ticks of the core (2026-12-07)
+        "spawn.pedcopy", "spawn.ped", "spawn.clone", "spawn.other",
+        // from the other menus (2026-12-07)
+        "npc.freeze", "npc.unfreeze", "npc.attack", "npc.handsup", "npc.kill", "npc.launch", "world.riot", "world.freezetraffic",
+        "player.ghost", "veh.speedo", "veh.speedounit", "tp.undo", "weapon.saveloadout", "weapon.loadloadout",
+        // become another ped, Kerosene's method (2026-12-07)
+        "player.becomeas", "player.becomenear", "player.becomestory",
+        // animations, Kerosene's scenario list (2026-12-07)
+        "anim.target", "anim.method", "anim.enter", "anim.stop", "anim.replay", "anim.random", "anim.list"};
+    void ApplyBeta() {
+        for (const char* id : kBeta)
+            if (Feature* f = Find(id)) {
+                f->cat = Category::Beta;
+                f->hidden = nullptr;
+            }
+    }
     void ApplyPlayTest() {
         static const char* const kWorked[] = {
             "player.setwanted", "player.wantedoff", "player.stamina", "player.breath", "weapon.refill", "weapon.autorefill",
@@ -988,6 +1021,7 @@ public:
                                "player.attrmelee", "player.attrfocus", "player.attrapply"})
             if (Feature* f = Find(id); f && !f->checked) f->checked = "worked in the 2026-12-06 larp 1.1.8 retest";
 
+        if (Feature* f = Find("body.method"); f && !f->hidden) f->hidden = "a test switch, not for players";
         if (!BecomeOn())
             for (const char* id : {"player.become", "player.becomeback"})
                 if (Feature* f = Find(id); f && !f->hidden) f->hidden = "turned on by SHVI_EXPERIMENTAL_BECOME=1";
@@ -1225,40 +1259,81 @@ public:
             Notify(b);
         }
     }
-    // Body: one slider per part (body.N = kMenyooMorphs[N]), applied as it moves. The core writes the part, rebinds
-    // the body and writes it again; the rebind puts the model's own values back everywhere, so the parts set before
-    // are written again.
+    // Body: one slider per part (body.N = kMenyooMorphs[N]). The core writes a part (mode 0), rebinds the body
+    // (mode 2: the model's own values back) or does both (mode 1: write, rebind, write). The values read back but
+    // the body did not change in game (2026-12-06): the method is a choice (Gym > Body apply method) until the one
+    // that shows is known. A slider is applied 150 ms after it stops moving, not 30 times a second while held.
+    static constexpr std::uint32_t kMorphSettleMs = 150;
+    // Menyoo's sliders stop at 1.5: on 2026-12-06 only the arms showed a change at that; the others go to 3 (the
+    // core takes -3 to 5) to see how far the game follows.
+    static constexpr float kMorphMax = 3.0f;
     void SetMorph(const Ctx& c, int i, float value) {
         if (i < 0 || i >= static_cast<int>(std::size(kMenyooMorphs))) return;
         const MenyooMorph& m = kMenyooMorphs[i];
         if (!Same(morphPed_, c.ped)) morphKept_.clear();  // another character (or model): its own parts
         morphPed_ = c.ped;
-        const float v = std::clamp(value, m.min, m.max);
-        const auto set = shvi::sdk::EngineHash("VI_PED_SET_BODY_MORPH");
-        const auto r = shvi::invoke<std::int32_t>(set, c.ped.lo, c.ped.hi, m.expression, v, 1);
-        if (r != 1) {
-            char b[80];
-            std::snprintf(b, sizeof(b), "Body: not available here (%d).", static_cast<int>(r));
-            Notify(b);
-            return;
-        }
+        const float v = std::clamp(value, m.min, kMorphMax);
         auto it = std::find_if(morphKept_.begin(), morphKept_.end(), [&](const auto& k) { return k.first == m.expression; });
         if (it != morphKept_.end()) it->second = v;
         else morphKept_.emplace_back(m.expression, v);
-        for (const auto& k : morphKept_)
-            if (k.first != m.expression) shvi::invoke<std::int32_t>(set, c.ped.lo, c.ped.hi, k.first, k.second, 0);
-        // The values read back but the body did not change in game (2026-12-06): the rebind may run later and put the
-        // model's own values back. Write the kept values again every frame for 2 s.
-        morphRefreshUntil_ = c.nowMs + 2000;
+        morphLast_ = m.expression;
+        morphApplyAt_ = c.nowMs + kMorphSettleMs;
+        morphPhase_ = 0;
+    }
+    int MorphMethod() {
+        Feature* f = Find("body.method");
+        return f ? f->i : 0;
+    }
+    std::int32_t MorphWrite(std::uint32_t expression, float v, std::int32_t mode) {
+        return shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_PED_SET_BODY_MORPH"), ctx_.ped.lo, ctx_.ped.hi, expression, v, mode);
+    }
+    void MorphWriteAll() {
+        for (const auto& k : morphKept_) MorphWrite(k.first, k.second, 0);
+    }
+    // Methods: 0 write, rebind, write (Menyoo) then the others written; 1 all written, the body rebound on the next
+    // frame; 2 all written only; 3 all written, rebound on the next frame, all written again on the one after.
+    // 0 and 3 keep writing the values for 2 s after (a late rebind would put the model's back).
+    void StepMorphApply() {
+        if (!morphApplyAt_ || static_cast<std::int32_t>(ctx_.nowMs - morphApplyAt_) < 0) return;
+        if (morphKept_.empty() || !Valid(ctx_.ped) || !Same(morphPed_, ctx_.ped)) { morphApplyAt_ = 0; return; }
+        const int method = MorphMethod();
+        std::int32_t r = 1;
+        if (morphPhase_ == 0) {
+            if (method == 0) {
+                const auto it = std::find_if(morphKept_.begin(), morphKept_.end(), [&](const auto& k) { return k.first == morphLast_; });
+                if (it != morphKept_.end()) r = MorphWrite(it->first, it->second, 1);
+                for (const auto& k : morphKept_)
+                    if (k.first != morphLast_) MorphWrite(k.first, k.second, 0);
+            } else {
+                MorphWriteAll();
+                r = morphKept_.empty() ? 1 : MorphWrite(morphKept_.front().first, morphKept_.front().second, 0);
+            }
+            if (r != 1) {
+                char b[80];
+                std::snprintf(b, sizeof(b), "Body: not available here (%d).", static_cast<int>(r));
+                Notify(b);
+                morphApplyAt_ = 0;
+                return;
+            }
+            if (method == 1 || method == 3) { morphPhase_ = 1; return; }  // the rebind on the next frame
+        } else if (morphPhase_ == 1) {
+            MorphWrite(0, 0.0f, 2);
+            if (method == 3) { morphPhase_ = 2; return; }
+        } else {
+            MorphWriteAll();
+        }
+        morphApplyAt_ = 0;
+        morphPhase_ = 0;
+        if (method == 0 || method == 3) morphRefreshUntil_ = ctx_.nowMs + 2000;
         char b[160];
-        std::snprintf(b, sizeof(b), "trainer: body %s = %.2f (core %d), %zu part(s) kept, rewritten for 2 s", m.name,
-                      static_cast<double>(v), static_cast<int>(r), morphKept_.size());
+        std::snprintf(b, sizeof(b), "trainer: body applied, method %d, %zu part(s)", method, morphKept_.size());
         Log(b);
     }
     void StepMorphRefresh() {
-        if (morphKept_.empty() || ctx_.nowMs >= morphRefreshUntil_ || !Valid(ctx_.ped) || !Same(morphPed_, ctx_.ped)) return;
-        const auto set = shvi::sdk::EngineHash("VI_PED_SET_BODY_MORPH");
-        for (const auto& k : morphKept_) shvi::invoke<std::int32_t>(set, ctx_.ped.lo, ctx_.ped.hi, k.first, k.second, 0);
+        StepMorphApply();
+        if (morphApplyAt_ || morphKept_.empty() || ctx_.nowMs >= morphRefreshUntil_ || !Valid(ctx_.ped) || !Same(morphPed_, ctx_.ped))
+            return;
+        MorphWriteAll();
     }
     void HoldMapFog(Feature& f) {
         const auto reveal = shvi::sdk::EngineHash("VI_MAP_FOG_REVEAL");
@@ -1363,6 +1438,39 @@ public:
             A::CLEAR_PED_TASKS(restrained_, true, true);
         }
         restrained_ = Ref{};
+    }
+    // The living person closest to the player within 20 m (never the player or the second playable character).
+    // People the menu spawned are skipped: they belong to the game script that made them and ignored freeze,
+    // hands up, attack and launch from the menu (2026-12-07), while passers-by obeyed.
+    Ref NearestPerson(const Ctx& c) {
+        const Ref other = exists_("VI_GET_SECONDARY_PLAYER_PED") ? A::VI_GET_SECONDARY_PLAYER_PED() : Ref{};
+        const Vec3 me = A::GET_ENTITY_COORDS(c.ped, true);
+        for (const Ref& p : Nearby(c, SHVI_ENTITY_PED, 20.0f, true)) {
+            if (Same(p, other) || !A::IS_PED_HUMAN(p) || A::IS_PED_DEAD_OR_DYING(p, true)) continue;
+            if (std::any_of(menuPeds_.begin(), menuPeds_.end(), [&](const Ref& m) { return Same(m, p); })) continue;
+            char b[160];
+            std::snprintf(b, sizeof(b), "trainer: nearest person %llX:%llX, model 0x%llX, %.1f m away",
+                          static_cast<unsigned long long>(p.lo), static_cast<unsigned long long>(p.hi),
+                          static_cast<unsigned long long>(ModelOf(p)), std::sqrt(Dist2(A::GET_ENTITY_COORDS(p, false), me)));
+            Log(b);
+            return p;
+        }
+        Notify("No living person within 20 m (people the menu spawned are left out).");
+        return Ref{};
+    }
+    void UnfreezePeople() {
+        for (const Ref& p : frozenPeople_)
+            if (A::DOES_ENTITY_EXIST(p)) A::FREEZE_ENTITY_POSITION(p, false);
+        frozenPeople_.clear();
+    }
+    void UnfreezeTraffic() {
+        for (const Ref& v : frozenTraffic_)
+            if (A::DOES_ENTITY_EXIST(v)) A::FREEZE_ENTITY_POSITION(v, false);
+        frozenTraffic_.clear();
+    }
+    std::string LoadoutFile() const {
+        const std::size_t slash = settingsFile_.find_last_of("\\/");
+        return slash == std::string::npos ? std::string() : settingsFile_.substr(0, slash + 1) + "trainer_loadout.txt";
     }
     // Pushes the vehicles and peds around the player away from it (not the player's own car).
     void PushAway(const Ctx& c, float radius, float strength, float up, int limit) {
@@ -1935,6 +2043,8 @@ public:
                                static_cast<float>(Find("veh.apspeed")->i), 0.0f, 786603);
             Notify("Autopilot: driving around.");
         }).guess = true;
+        Toggle(C::Vehicle, "veh.speedo", "Speedometer", {"GET_ENTITY_SPEED"}, Hold::None, [](Ctx&, Feature&) {});
+        ChoiceList(C::Vehicle, "veh.speedounit", "Speedometer unit", {}, {"km/h", "mph"}, [](Ctx&, Feature&) {});
         Action(C::Vehicle, "veh.apstop", "Autopilot: stop", {"CLEAR_PED_TASKS"},
                [](Ctx& c, Feature&) { A::CLEAR_PED_TASKS(c.ped, true, true); }).guess = true;
         // World > Nearby.
@@ -1971,6 +2081,68 @@ public:
             for (const Ref& p : Nearby(c, SHVI_ENTITY_PED, Find("world.radius")->f, true))
                 if (n++ < 12) A::SET_ENTITY_VELOCITY(p, V(0.0f, 0.0f, 14.0f));
         }).guess = true;
+        // World > Nearest person: one person at a time (the closest living one within 20 m).
+        Action(C::World, "npc.freeze", "Freeze the nearest person", {"FREEZE_ENTITY_POSITION", "IS_PED_HUMAN", "IS_PED_DEAD_OR_DYING"},
+               [this](Ctx& c, Feature&) {
+                   const Ref p = NearestPerson(c);
+                   if (!Valid(p)) return;
+                   A::FREEZE_ENTITY_POSITION(p, true);
+                   frozenPeople_.push_back(p);
+               });
+        Action(C::World, "npc.unfreeze", "Unfreeze frozen people", {"FREEZE_ENTITY_POSITION", "DOES_ENTITY_EXIST"}, [this](Ctx&, Feature&) {
+            if (frozenPeople_.empty()) { Notify("Nobody is frozen."); return; }
+            UnfreezePeople();
+        });
+        Action(C::World, "npc.attack", "Nearest person attacks you", {"TASK_COMBAT_PED", "SET_PED_KEEP_TASK", "IS_PED_HUMAN", "IS_PED_DEAD_OR_DYING"},
+               [this](Ctx& c, Feature&) {
+                   const Ref p = NearestPerson(c);
+                   if (!Valid(p)) return;
+                   A::TASK_COMBAT_PED(p, c.ped, 0, 16, 0, 0);
+                   A::SET_PED_KEEP_TASK(p, true);
+               }).guess = true;  // the last four arguments are taken from GTA V (0, 16); VI added two, passed 0
+        Action(C::World, "npc.handsup", "Nearest person puts their hands up", {"TASK_HANDS_UP", "IS_PED_HUMAN", "IS_PED_DEAD_OR_DYING"},
+               [this](Ctx& c, Feature&) {
+                   const Ref p = NearestPerson(c);
+                   if (Valid(p)) A::TASK_HANDS_UP(p, 20000, c.ped, -1, 0);
+               }).guess = true;
+        Action(C::World, "npc.kill", "Kill the nearest person", {"SET_ENTITY_HEALTH", "IS_PED_HUMAN", "IS_PED_DEAD_OR_DYING"},
+               [this, none](Ctx& c, Feature&) {
+                   const Ref p = NearestPerson(c);
+                   if (Valid(p)) A::SET_ENTITY_HEALTH(p, 0, none, false, false);
+               });
+        Action(C::World, "npc.launch", "Launch the nearest person", {"SET_ENTITY_VELOCITY", "IS_PED_HUMAN", "IS_PED_DEAD_OR_DYING"},
+               [this](Ctx& c, Feature&) {
+                   const Ref p = NearestPerson(c);
+                   if (Valid(p)) A::SET_ENTITY_VELOCITY(p, V(0.0f, 0.0f, 18.0f));
+               }).guess = true;
+        // Riot: each nearby person is told to fight the next one in the list (up to 16 people).
+        Action(C::World, "world.riot", "Riot (nearby people fight each other)", {"TASK_COMBAT_PED", "SET_PED_KEEP_TASK", "IS_PED_HUMAN", "IS_PED_DEAD_OR_DYING"},
+               [this](Ctx& c, Feature&) {
+                   const Ref other = exists_("VI_GET_SECONDARY_PLAYER_PED") ? A::VI_GET_SECONDARY_PLAYER_PED() : Ref{};
+                   std::vector<Ref> people;
+                   for (const Ref& p : Nearby(c, SHVI_ENTITY_PED, Find("world.radius")->f, true))
+                       if (people.size() < 16 && !Same(p, other) && A::IS_PED_HUMAN(p) && !A::IS_PED_DEAD_OR_DYING(p, true)) people.push_back(p);
+                   if (people.size() < 2) { Notify("Not enough people nearby for a riot."); return; }
+                   for (std::size_t i = 0; i < people.size(); ++i) {
+                       A::TASK_COMBAT_PED(people[i], people[(i + 1) % people.size()], 0, 16, 0, 0);
+                       A::SET_PED_KEEP_TASK(people[i], true);
+                   }
+                   Notify("Riot: " + std::to_string(people.size()) + " people fighting.");
+               }).guess = true;
+        // Freeze traffic: the vehicles around the player (not their own) are held in place while on; new ones
+        // coming into the radius are caught each interval. Off lets every held vehicle go.
+        Toggle(C::World, "world.freezetraffic", "Freeze traffic", {"FREEZE_ENTITY_POSITION", "DOES_ENTITY_EXIST", "GET_ENTITY_COORDS"},
+               Hold::Interval, [this](Ctx& c, Feature& f) {
+                   if (!f.on) { UnfreezeTraffic(); return; }
+                   for (const Ref& v : Nearby(c, SHVI_ENTITY_VEHICLE, std::min(Find("world.radius")->f, 80.0f), true)) {
+                       if (c.inVehicle && Same(v, c.veh)) continue;
+                       bool known = false;
+                       for (const Ref& k : frozenTraffic_) known = known || Same(k, v);
+                       if (known || frozenTraffic_.size() >= 64) continue;
+                       A::FREEZE_ENTITY_POSITION(v, true);
+                       frozenTraffic_.push_back(v);
+                   }
+               });
         // World > Physics: Menyoo's orbital strike, five explosions stacked over a point 34 m ahead.
         Action(C::World, "world.orbital", "Orbital strike ahead (explosion type above)",
                {"ADD_EXPLOSION", "GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR"}, [this](Ctx& c, Feature&) {
@@ -2399,13 +2571,17 @@ public:
         StepDaySpeed(now);
         StepFunGun();
         if (settings.showStatus) UpdateStatus();
+        UpdateSpeedo();
         if (logCount_ != shownLog_ && now < followUntil_) ShowLastLog();  // a late result of the last feature
         CheckSpawnWatch();
         StepRetry();
         StepGive();
+        StepSwap();
+        RefreshBecomeMenu();
         StepReveal();
         StepCollectionScan();
         StepRadioLog(now);
+        StepPendingSpawn(now);
         StepSeat(now);
         StepPlace(now);
         StepReplace(now);
@@ -2531,7 +2707,7 @@ public:
                                    "player.keepvitals", "player.vitalindex", "player.vitalvalue", "player.nodamage", "player.proofs",
                                    "player.onlyplayerdamage", "player.noragdoll", "player.suicide"}},
             {C::Player, "Wanted level", {"player.clearwanted", "player.neverwanted", "player.setwanted", "player.maxwanted",
-                                         "player.wantedoff", "player.ignored", "player.policeignore"}},
+                                         "player.wantedoff", "player.ignored", "player.policeignore", "player.ghost"}},
             {C::Player, "Abilities", {"player.stamina", "player.breath", "player.ability", "player.abilitycharge", "player.abilityfull",
                                       "player.abilityreset", "player.abilityoff", "player.accuracy"}},
             {C::Player, "Movement", {"player.moverate", "player.fastrun", "player.autowalk", "player.jump", "player.launch", "player.freeze",
@@ -2547,6 +2723,7 @@ public:
             {C::Appearance, "Bags", {"player.bag", "player.bagwear", "player.bagremove"}},
             {C::Gym, "Skill ranks", {"player.attrhealth", "player.attrstamina", "player.attrmelee", "player.attrfocus", "player.attrapply"}},
             {C::Gym, "Gym levels", {"player.gymread", "player.gymfat", "player.gymmuscle", "player.gymcardio", "player.gymfocus", "player.gymapply"}},
+            {C::Gym, "Body apply method (test)", {"body.method"}},
             {C::Gym, "Chest", {"body.0", "body.1", "body.11", "body.12"}},
             {C::Gym, "Belly", {"body.9", "body.10"}},
             {C::Gym, "Hips and waist", {"body.5", "body.6", "body.7", "body.8"}},
@@ -2567,7 +2744,7 @@ public:
             {C::Weapons, "Ammo", {"weapon.infclip", "weapon.refill", "weapon.autorefill", "weapon.fillclip", "weapon.ammotype",
                                   "weapon.setammo", "weapon.removeammo"}},
             {C::Weapons, "Weapons", {"weapon.pick", "weapon.give", "weapon.clearslots", "weapon.collection", "weapon.bestcollection", "weapon.equip", "weapon.givecount",
-                                     "weapon.giveall", "weapon.drop", "weapon.hide", "weapon.keepdrop"}},
+                                     "weapon.giveall", "weapon.saveloadout", "weapon.loadloadout", "weapon.drop", "weapon.hide", "weapon.keepdrop"}},
             {C::Weapons, "Gun modes", {"weapon.explosive", "weapon.oneshot", "weapon.ammolock", "weapon.jamothers", "weapon.fungun"}},
             {C::Weapons, "Wear", {"weapon.neverwear", "weapon.clean"}},
             {C::Vehicle, "Condition", {"veh.repair", "veh.removetracker", "veh.autorepair", "veh.god", "veh.clean", "veh.dirt", "veh.fixtyres", "veh.bursttyres",
@@ -2585,6 +2762,7 @@ public:
             {C::Tuning, "Parts", {"veh.modcat", "veh.modlist", "veh.moditem", "veh.modfit", "veh.modremove"}},
             {C::Tuning, "Extras", {"veh.extra", "veh.extraon", "veh.extraoff"}},
             {C::Tuning, "Tyre smoke and lights", {"veh.tyresmoke", "veh.lightmult", "veh.applylight", "veh.maxupgrade"}},
+            {C::Vehicle, "Speedometer", {"veh.speedo", "veh.speedounit"}},
             {C::Vehicle, "Autopilot", {"veh.apspeed", "veh.apwaypoint", "veh.apwander", "veh.apstop"}},
             {C::Vehicle, "Personal vehicle", {"veh.jasonpersonal"}},
             {C::Spawn, "Story characters", {"spawn.other", "spawn.character", "spawn.charspawn", "spawn.charlist", "spawn.charinfo", "spawn.charbring",
@@ -2595,7 +2773,7 @@ public:
                                  "spawn.zombies", "spawn.waves", "spawn.guardsattack", "spawn.cleansquad"}},
             {C::Spawn, "Clean up", {"spawn.deletepeds", "spawn.deletevehicles"}},
             {C::Teleport, "Quick", {"teleport.tosecond", "tp.waypoint", "tp.clearwaypoint", "tp.step", "tp.forward", "tp.up", "tp.down",
-                                    "tp.noclip", "tp.heading"}},
+                                    "tp.noclip", "tp.heading", "tp.undo"}},
             {C::Teleport, "Saved positions", {"tp.slot", "tp.save", "tp.load"}},
             {C::Teleport, "Places", {"tp.placecat", "tp.place", "tp.goplace", "tp.markplace"}},
             {C::Teleport, "Waypoint", {"tp.waypointahead", "tp.waypointxyz"}},
@@ -2605,7 +2783,8 @@ public:
             {C::World, "Nearby", {"world.radius", "world.cleararea", "world.killpeds", "world.revive", "world.pedcash", "world.givepedcash", "world.freezepeds", "world.deletepeds",
                                   "world.deletevehicles", "world.explodevehicles", "world.repairvehicles", "world.launchvehicles",
                                   "world.stopfires", "world.restrain", "world.release", "world.surrender", "world.launchpeds",
-                                  "world.stripnearby"}},
+                                  "world.stripnearby", "world.riot", "world.freezetraffic"}},
+            {C::World, "Nearest person", {"npc.freeze", "npc.unfreeze", "npc.attack", "npc.handsup", "npc.kill", "npc.launch"}},
             {C::World, "Map", {"world.revealfog", "world.fowid", "world.revealmap"}},
             {C::World, "Scenery", {"world.lod", "world.holdlod", "world.freezeworld"}},
             {C::World, "Physics", {"world.explosiontype", "world.explosion", "world.orbital", "world.gravity", "world.pause"}},
@@ -2614,6 +2793,13 @@ public:
             {C::Misc, "First person", {"misc.firstperson", "misc.fpfov", "misc.fpheight"}},
             {C::Misc, "Vision", {"misc.nightvision", "misc.thermal"}},
             {C::Misc, "Screen and sound", {"misc.camshake", "misc.stopshake", "misc.clearfx", "misc.tcstrength", "misc.radionext"}},
+            {C::Beta, "Animations", {"anim.target", "anim.method", "anim.enter", "anim.stop", "anim.replay", "anim.random", "anim.list"}},
+            {C::Beta, "Become someone", {"player.becomeas", "player.becomenear", "player.becomestory"}},
+            {C::Beta, "Spawn people", {"spawn.pedcopy", "spawn.ped", "spawn.clone", "spawn.other"}},
+            {C::Beta, "Nearest person", {"npc.freeze", "npc.unfreeze", "npc.attack", "npc.handsup", "npc.kill", "npc.launch"}},
+            {C::Beta, "World", {"world.riot", "world.freezetraffic"}},
+            {C::Beta, "Player and vehicle", {"player.ghost", "veh.speedo", "veh.speedounit", "tp.undo"}},
+            {C::Beta, "Weapons", {"weapon.saveloadout", "weapon.loadloadout"}},
             {C::Misc, "Logging", {"misc.logpos", "misc.logmodel", "misc.logcash", "misc.character", "misc.probe", "misc.counts"}},
         };
         std::vector<std::pair<const char*, Feature*>> out;
@@ -2672,7 +2858,10 @@ public:
     // One page per category plus settings. Call after Refresh(); call again to rebuild labels.
     void BuildMenu(shvi::ui::Menu& menu) {
         using shvi::ui::Page;
-        static const char* const kTitles[] = {"Player", "Appearance", "Gym", "Weapons", "Vehicle", "Tuning", "Spawn", "Teleport", "Time", "Weather", "World", "Misc"};
+        becomeWho_ = nullptr;  // the previous menu's pages are gone
+        becomeGroups_.clear();
+        becomeState_ = 0;
+        static const char* const kTitles[] = {"Player", "Appearance", "Gym", "Weapons", "Vehicle", "Tuning", "Spawn", "Teleport", "Time", "Weather", "World", "Misc", "Beta test"};
         static const char* const kHints[] = {"Health, wanted level, abilities, movement",
                                              "Change your look: people around you, the other character, saved looks",
                                              "Body shape: muscle and weight, part by part",
@@ -2684,7 +2873,8 @@ public:
                                              "Clock, presets, game speed",
                                              "Weather type, rain and wind",
                                              "Traffic, pedestrians, nearby actions, gravity",
-                                             "Camera, screen effects, radio, logging"};
+                                             "Camera, screen effects, radio, logging",
+                                             "Not tested yet: try them, then tell what happened"};
         Page* pages[static_cast<int>(Category::Count)] = {};
         for (int c = 0; c < static_cast<int>(Category::Count); ++c) pages[c] = &menu.AddPage(CategoryName(static_cast<Category>(c)));
         // Spawn vehicle first: the game's own catalog, by kind then make, each list searchable by typing.
@@ -2715,6 +2905,56 @@ public:
             if (!f.available || f.hidden) continue;
             // Weapons by category: a list per group, Enter gives that weapon (2026-12-04: easier than one long list)
             if (f.id == "weapon.give") continue;  // each weapon row gives it
+            if (f.id == "anim.list") {
+                // Every scenario animation, by group, each group searchable; plus one page with all of them to search.
+                Page& ap = *pages[c];
+                if (pending) { ap.Section(pending); pending = nullptr; }
+                Page& all = menu.AddPage("All animations");
+                all.Searchable();
+                for (int gi = 0; gi < anims::kGroupCount; ++gi) {
+                    int n = 0;
+                    for (int i = 0; i < anims::kCount; ++i) n += anims::kAnims[i].group == gi ? 1 : 0;
+                    if (!n) continue;
+                    Page& gp = menu.AddPage(anims::kGroups[gi]);
+                    gp.Searchable();
+                    for (int i = 0; i < anims::kCount; ++i) {
+                        const anims::AnimEntry& a = anims::kAnims[i];
+                        if (a.group != gi) continue;
+                        const std::uint32_t h = a.hash;
+                        const std::string name = a.name;
+                        gp.Button(name, [this, h, name] { PlayAnim(h, name); }).Hint("Enter: play it (on whoever Play on says).");
+                        all.Button(name, [this, h, name] { PlayAnim(h, name); }).Detail(anims::kGroups[gi]);
+                    }
+                    ap.Submenu(anims::kGroups[gi], gp).Tag(std::to_string(n), kTagCount).Hint("Type to search.");
+                }
+                ap.Submenu("Search all animations", all).Tag(std::to_string(anims::kCount), kTagCount)
+                    .Hint("Type part of a name: dance, smoke, sit, lean, phone, workout...");
+                continue;
+            }
+            if (f.id == "player.becomeas") {
+                // Every person and animal model, grouped and searchable: Enter creates it and you become it.
+                Page& ap = *pages[c];
+                if (pending) { ap.Section(pending); pending = nullptr; }
+                Page& who = menu.AddPage("Become someone");
+                becomeWho_ = &who;
+                std::size_t total = 0;
+                for (std::size_t gi = 0; gi < std::size(kPedGroups); ++gi) {
+                    if (gi == 0) continue;  // story characters: becoming a copy of one froze the game (BecomeModel)
+                    if (gi >= kFirstAnimalGroup) continue;  // animals: going back from one closed the game (BecomeModel)
+                    std::size_t n = 0;
+                    for (const auto& m : kPedModels) n += m.group == gi ? 1 : 0;
+                    if (!n) continue;
+                    total += n;
+                    Page& gp = menu.AddPage(kPedGroups[gi]);
+                    gp.Searchable();
+                    FillBecomeGroup(gp, gi);
+                    becomeGroups_.push_back({&gp, gi});
+                }
+                FillBecomeTop(who);
+                ap.Submenu("Become someone", who).Tag(std::to_string(total), kTagCount)
+                    .Hint("Any person or animal of the game: you control it. Your story character waits hidden.");
+                continue;
+            }
             if (f.id == "player.looknear" && ModelWrapperOn()) {
                 // Become someone: every person and animal model, grouped, searchable (trainer_ped_models.inc)
                 Page& ap = *pages[c];
@@ -2751,18 +2991,21 @@ public:
                     for (const auto& w : kWeaponPicks) n += InWeaponGroup(gi, w) ? 1 : 0;
                     if (!n) continue;
                     Page& gp = menu.AddPage(g.title);
+                    std::string groupImage;
                     for (const auto& w : kWeaponPicks) {
                         if (!InWeaponGroup(gi, w)) continue;
                         const std::uint32_t h = w.hash;
+                        const std::string img = WeaponImage(h);
+                        if (groupImage.empty()) groupImage = img;
                         gp.Button(w.name, [this, h, give] {
                             if (!give || !Usable(*give)) { Activate("weapon.give"); return; }
                             if (!Valid(ctx_.ped)) { Show("No player character right now"); return; }
                             QueueWeapons({h});
-                        }).Hint("Enter: gives it to you, in your hands and loaded.");
+                        }).Hint("Enter: gives it to you, in your hands and loaded.").Image(img);
                     }
                     char cnt[16];
                     std::snprintf(cnt, sizeof(cnt), "%d", n);
-                    wp.Submenu(g.title, gp).Tag(cnt, kTagCount).Hint(*g.hint ? g.hint : "Enter: open the list.");
+                    wp.Submenu(g.title, gp).Tag(cnt, kTagCount).Hint(*g.hint ? g.hint : "Enter: open the list.").Image(groupImage);
                 }
                 continue;
             }
@@ -2957,6 +3200,13 @@ private:
         return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::fabs(p.x) <= 20000.0f &&
                std::fabs(p.y) <= 20000.0f && p.z >= -500.0f && p.z <= 5000.0f;
     }
+    // Where the last teleport started, for Teleport > Undo last teleport.
+    static inline Vec3 undoPos_{};
+    static inline bool haveUndo_ = false;
+    static void RememberUndo(const Ctx& c) {
+        undoPos_ = A::GET_ENTITY_COORDS(c.Target(), true);
+        haveUndo_ = OnMap(undoPos_);
+    }
     static bool MoveTo(const Ctx& c, const Vec3& p) {
         char b[160];
         if (!OnMap(p)) {
@@ -2964,6 +3214,7 @@ private:
             Log(b);
             return false;
         }
+        RememberUndo(c);
         // SET_ENTITY_COORDS(entity, pos, 4 flags, float): layout verified; the script-typical call passes
         // the flags false and -1.0f.
         A::SET_ENTITY_COORDS(c.Target(), p, false, false, false, false, -1.0f);
@@ -3018,7 +3269,9 @@ private:
             return;
         }
         if (!guarded::Store32(bank.main, static_cast<std::uint32_t>(before + (limit - bank.total)))) { Log("trainer: bank: write refused"); return; }
+        Notify("Bank now holds " + std::to_string(limit) + " $. The amount shown on screen updates after your next purchase.");
         Log("trainer: bank " + std::to_string(bank.total) + " -> " + std::to_string(limit));
+        shownLog_ = logCount_;  // the notice above stays on screen
     }
 
     // REQUEST_MODEL, wait up to 200 ticks, SET_PLAYER_MODEL (GTA V's sequence). True once the player wears it.
@@ -3454,7 +3707,7 @@ private:
                                                                               : "By make.");
         }
         page.Section("Spawning");
-        page.Toggle("Get in after spawning", &settings.getIn)
+        page.Toggle("Get in after spawning", &settings.getIn, [this] { SaveSettings(); })
             .Hint("Puts you in the driver's seat once the vehicle appears. From another vehicle, it is left next to you.");
         page.Toggle("Keep the previous vehicle", &settings.keepPrevious)
             .Hint("Off: a new vehicle replaces the last one the menu spawned (unless you sit in it). On: they all stay; too many can stop new ones appearing.");
@@ -3484,6 +3737,7 @@ private:
             if (showKind) detail = c.make.empty() ? KindName(c.type) : c.make + "  -  " + KindName(c.type);
             page.Button(c.name.empty() ? hex : c.name, [this, key] { CheatVehicle(key); })
                 .Detail(detail)
+                .Image(std::string("vehicles/") + hex)
                 .OnSide([this, key](int) { ToggleFavorite(key); })
                 .TagFn([this, key] { return IsFavorite(key) ? std::string(kHeart) : std::string(); }, true)
                 .Hint("Enter: spawns it.  Right: favourite.  Type to search, Backspace erases.");
@@ -3519,6 +3773,7 @@ private:
             const ModelKey key = f.key;
             page.Button(name, [this, key] { CheatVehicle(key); })
                 .Detail(detail)
+                .Image("vehicles/" + Hex(key))
                 .OnSide([this, key](int) { ToggleFavorite(key); })
                 .TagFn([] { return std::string(kHeart); }, true)
                 .Hint("Enter: spawns it.  Right: removes it from the favourites.");
@@ -3692,6 +3947,8 @@ private:
     };
     // The new vehicle is left this long after it shows up before the player is put in it.
     static constexpr std::uint32_t kSeatSettleMs = 600;
+    // How long the new vehicle is looked for before giving up.
+    static constexpr std::uint32_t kSeatGiveUpMs = 8000;
     // How far in front of the player a vehicle that nobody gets in is put down, by catalog type. 5 m for
     // everything let trucks and planes land on the player (2026-12-04 19:45); the vehicle's centre is placed,
     // so the distance must exceed half its length plus a margin.
@@ -3759,10 +4016,12 @@ private:
             Log("trainer: seated in the spawned vehicle");
             return;
         }
-        if (now - seat_.since > 5000) {
+        // 8 s: big models (planes, trains) can take more than 5 s to load.
+        if (now - seat_.since > kSeatGiveUpMs) {
             seat_.active = false;
             Log(seat_.getIn ? "trainer: the spawned vehicle did not show up near the player; not seated"
                             : "trainer: the spawned vehicle did not show up near the player");
+            Notify(CarLabel(seat_.key) + " did not appear (the game did not load it here). Try another spot or vehicle.");
             return;
         }
         for (Ref v : Nearby(ctx_, SHVI_ENTITY_VEHICLE, 80.0f, false)) {
@@ -3772,6 +4031,9 @@ private:
             if (old) continue;
             seat_.found = v;
             seat_.foundAt = now;
+            char b[160];
+            std::snprintf(b, sizeof(b), "trainer: spawned vehicle '%s' appeared after %u ms", CarLabel(seat_.key).c_str(), now - seat_.since);
+            Log(b);
             return;
         }
     }
@@ -3853,6 +4115,7 @@ private:
 
     bool EngineTeleport(Ctx& c, const Vec3& p) {
         if (!OnMap(p) || !exists_("START_PLAYER_TELEPORT") || !exists_("GET_PLAYER_INDEX") || !exists_("GET_ENTITY_HEADING")) return false;
+        if (exists_("GET_ENTITY_COORDS")) RememberUndo(c);
         A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), p, A::GET_ENTITY_HEADING(c.ped), false, false, false, false, false, false);
         etp_ = {};
         etp_.active = true;
@@ -3885,7 +4148,11 @@ private:
     std::vector<Fav> favs_;
     std::string favFile_;
     std::string settingsFile_;
+    std::unordered_map<std::uint32_t, std::string> weaponImages_;  // SetImageDir
     shvi::ui::Page* favPage_ = nullptr;  // in the current menu (BuildMenu sets it)
+    shvi::ui::Page* becomeWho_ = nullptr;  // Become someone, in the current menu (BuildMenu sets it)
+    std::vector<std::pair<shvi::ui::Page*, std::size_t>> becomeGroups_;  // its group pages
+    int becomeState_ = 0;
     bool favDirty_ = false;
 
 public:
@@ -3910,6 +4177,7 @@ public:
             else if (std::sscanf(line, "type_search %d", &v) == 1) settings.typeSearch = v != 0;
             else if (std::sscanf(line, "spawn_on_road %d", &v) == 1) settings.spawnOnRoad = v != 0;
             else if (std::sscanf(line, "own_spawned %d", &v) == 1) settings.ownSpawned = v != 0;
+            else if (std::sscanf(line, "get_in %d", &v) == 1) settings.getIn = v != 0;
             else {
                 char code[16] = {};
                 if (std::sscanf(line, "language %15s", code) == 1) settings.language = code;
@@ -3917,13 +4185,33 @@ public:
         }
         std::fclose(f);
     }
+    // Pictures shown beside the menu for the selected vehicle or weapon: shvi\images\weapons\index.txt maps a weapon hash to its
+    // picture ("0xHASH<tab>file<tab>name" a line). Vehicles need no index: vehicles\<0xKEY>.<ext>.
+    void SetImageDir(const std::string& dir) {
+        weaponImages_.clear();
+        std::FILE* f = std::fopen((dir + "weapons\\index.txt").c_str(), "r");
+        if (!f) return;
+        char line[512];
+        while (std::fgets(line, sizeof(line), f)) {
+            unsigned int h = 0;
+            char file[256] = {};
+            if (line[0] == '#' || std::sscanf(line, "0x%X\t%255[^\t\r\n]", &h, file) != 2) continue;
+            if (std::strstr(file, "..") || std::strchr(file, ':') || std::strchr(file, '/') || std::strchr(file, '\\')) continue;
+            weaponImages_[h] = std::string("weapons/") + file;
+        }
+        std::fclose(f);
+    }
+    std::string WeaponImage(std::uint32_t hash) const {
+        auto it = weaponImages_.find(hash);
+        return it == weaponImages_.end() ? std::string() : it->second;
+    }
     void SaveSettings() const {
         if (settingsFile_.empty()) return;
         std::FILE* f = std::fopen(settingsFile_.c_str(), "w");
         if (!f) return;
-        std::fprintf(f, "# Chiev VI settings\nmenu_size_percent %d\nkeyboard %d\ntype_search %d\nspawn_on_road %d\nown_spawned %d\nlanguage %s\n",
+        std::fprintf(f, "# Chiev VI settings\nmenu_size_percent %d\nkeyboard %d\ntype_search %d\nspawn_on_road %d\nown_spawned %d\nget_in %d\nlanguage %s\n",
                      static_cast<int>(settings.menuSize * 100.0f + 0.5f), settings.keyboard, settings.typeSearch ? 1 : 0,
-                     settings.spawnOnRoad ? 1 : 0, settings.ownSpawned ? 1 : 0, settings.language.c_str());
+                     settings.spawnOnRoad ? 1 : 0, settings.ownSpawned ? 1 : 0, settings.getIn ? 1 : 0, settings.language.c_str());
         std::fclose(f);
     }
     // Languages: the folder with the <code>.txt files (shvi\lang\). SetLanguage switches, keeps the choice and
@@ -4022,8 +4310,34 @@ private:
         lastSpawn_ = now;
         return true;
     }
+    // A press inside the gap is not lost: the last one waits and is spawned once the gap has passed.
+    ModelKey pendingSpawn_ = 0;
+    std::string CarLabel(ModelKey model) const {
+        const Car* c = FindCar(model);
+        if (c && !c->name.empty()) return c->name;
+        char hex[24];
+        std::snprintf(hex, sizeof(hex), "0x%016llX", static_cast<unsigned long long>(model));
+        return hex;
+    }
+    void StepPendingSpawn(std::uint32_t now) {
+        if (!pendingSpawn_ || (spawnedOnce_ && now - lastSpawn_ < kSpawnGapMs)) return;
+        const ModelKey model = pendingSpawn_;
+        pendingSpawn_ = 0;
+        CheatVehicle(model);
+    }
     void CheatVehicle(ModelKey model) {
         if (!model) { Log("trainer: no model selected"); return; }
+        const std::uint32_t now = clock_();
+        if (spawnedOnce_ && now - lastSpawn_ < kSpawnGapMs) {
+            pendingSpawn_ = model;
+            const std::uint32_t left = kSpawnGapMs - (now - lastSpawn_);
+            Notify("Spawning " + CarLabel(model) + " in " + std::to_string((left + 999) / 1000) + " s.");
+            char b[112];
+            std::snprintf(b, sizeof(b), "trainer: spawn queued, %u ms since the last one (at least %u ms apart)", now - lastSpawn_,
+                          kSpawnGapMs);
+            Log(b);
+            return;
+        }
         if (!SpawnAllowed()) return;
         // In a vehicle, the cheat is always asked to keep its last vehicle. Without that it removes it at once,
         // with the player in it, and the game crashed 3 times in 10 such spawns (30/11 to 02/12, each time on the
@@ -4032,12 +4346,13 @@ private:
         const bool riding = ctx_.inVehicle && !settings.keepPrevious;
         const std::int32_t flags = settings.keepPrevious || riding ? 1 : 0;
         const std::uint64_t queued = shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("VI_CHEAT_SPAWN_VEHICLE"), model, flags);
-        char m[160];
-        std::snprintf(m, sizeof(m), "trainer: vehicle 0x%016llX %s%s", static_cast<unsigned long long>(model),
+        char m[224];
+        std::snprintf(m, sizeof(m), "trainer: vehicle 0x%016llX '%s' %s%s", static_cast<unsigned long long>(model), CarLabel(model).c_str(),
                       (queued & 0xFFFFFFFF) ? "asked of the game's vehicle cheat" : "not spawned (cheat spawn unavailable)",
                       riding ? " (the vehicle you are in is kept)" : "");
         Log(m);
-        if (queued & 0xFFFFFFFF) StartSeat(model);  // watched either way: seated, or put on the ground
+        if (!(queued & 0xFFFFFFFF)) { Notify(CarLabel(model) + ": the game refused the spawn (try again in a moment)."); return; }
+        StartSeat(model);  // watched either way: seated, or put on the ground
     }
     // The 12-cell block exactly as the game's own initializer (native.func_00D151) and its caller leave it:
     // model +0x00, -1 +0x1C, position +0x20, heading +0x30, byte +0x3A = 1, byte +0x45 = 1, -1.0f +0x54.
@@ -4240,7 +4555,13 @@ private:
                           static_cast<unsigned long long>(made.lo), static_cast<unsigned long long>(made.hi), static_cast<unsigned long long>(mdl), at.x, at.y, at.z);
             Log(m);
             lastSpawned_ = made;
+            if (watch_.kind == SHVI_ENTITY_PED) {
+                if (menuPeds_.size() >= 16) menuPeds_.erase(menuPeds_.begin());
+                menuPeds_.push_back(made);
+            }
+            const bool forSwitch = watch_.kind == SHVI_ENTITY_PED && swap_.waitSpawn && mdl == swap_.model;
             EndWatch();
+            if (forSwitch) TakeOver(made);
             return;
         }
         if (watch_.task && (watch_.dumps < 3 || watch_.dumps % 10 == 0)) {
@@ -4262,10 +4583,10 @@ private:
             EndWatch();
         }
     }
-    void SpawnPed(const Ctx& c, ModelKey model) {
+    void SpawnPed(const Ctx& c, ModelKey model, const Vec3* where = nullptr) {
         if (!model) { Log("trainer: no model selected"); return; }
         if (ModelQuery("IS_MODEL_A_VEHICLE", model)) { Log("trainer: that model is a vehicle, not a person"); return; }
-        Vec3 p = Ahead(c);
+        Vec3 p = where ? *where : Ahead(c);
         StartSpawnWatch(SHVI_ENTITY_PED, model, p);
         std::uint64_t a[13] = {};
         a[0] = model;
@@ -4301,15 +4622,15 @@ private:
     Retry retry_;
     void ScheduleRetry(bool ped, ModelKey model) {
         if (!retry_.active || retry_.model != model || retry_.ped != ped) retry_ = Retry{true, ped, model, 0, 0};
-        if (++retry_.attempts > 30) {
-            Log("trainer: creation still refused after 30 tries (model, position or no owning script on any thread)");
+        if (++retry_.attempts > 300) {
+            Log("trainer: creation still refused after 300 tries (model, position or no owning script on any thread)");
             retry_.active = false;
             EndWatch();
             return;
         }
-        retry_.next = ctx_.nowMs + 100;
+        retry_.next = ctx_.nowMs;  // every tick: only a tick inside a script that may create passes
         watch_.task = 0;
-        if (retry_.attempts == 1 || retry_.attempts % 10 == 0) {
+        if (retry_.attempts == 1 || retry_.attempts % 50 == 0) {
             char m[128];
             std::snprintf(m, sizeof(m), "trainer: creation refused at once (try %d); trying again on a later tick", retry_.attempts);
             Log(m);
@@ -4411,6 +4732,309 @@ private:
         std::uint64_t pin = 0;
         give_.pin = pinScript_(task, &pin) == SHVI_OK ? pin : 0;
         return true;
+    }
+    // ---------------------------------------------------------------- animations
+    // GTA VI plays its ambient and player animations through scenarios; single clips can't be played from a
+    // script in this build (Kerosene's finding), so the list is the game's scenarios. Played in place
+    // (TASK_START_SCENARIO_IN_PLACE_HASH) or anchored where the ped stands (TASK_START_SCENARIO_AT_POSITION).
+    std::uint32_t animLast_ = 0;
+    std::string animLastName_;
+    std::vector<Ref> AnimTargets() {
+        std::vector<Ref> out;
+        const int who = Find("anim.target")->i;
+        if (who == 0) { out.push_back(ctx_.ped); return out; }
+        const Ref other = exists_("VI_GET_SECONDARY_PLAYER_PED") ? A::VI_GET_SECONDARY_PLAYER_PED() : Ref{};
+        for (const Ref& p : Nearby(ctx_, SHVI_ENTITY_PED, 25.0f, true)) {
+            if (Same(p, other) || !A::IS_PED_HUMAN(p) || A::IS_PED_DEAD_OR_DYING(p, true)) continue;
+            out.push_back(p);
+            if (who == 1 || out.size() >= 32) break;
+        }
+        if (out.empty()) Notify("Nobody within 25 m.");
+        return out;
+    }
+    void PlayAnim(std::uint32_t hash, const std::string& name) {
+        if (!Valid(ctx_.ped)) return;
+        animLast_ = hash;
+        animLastName_ = name;
+        const bool inPlace = Find("anim.method")->i == 0, enter = Find("anim.enter")->on;
+        int n = 0;
+        for (const Ref& p : AnimTargets()) {
+            A::CLEAR_PED_TASKS(p, true, false);
+            if (inPlace) A::TASK_START_SCENARIO_IN_PLACE_HASH(p, hash, -1, enter, 0, -1.0f, false);
+            else A::TASK_START_SCENARIO_AT_POSITION(p, hash, A::GET_ENTITY_COORDS(p, true), A::GET_ENTITY_HEADING(p), -1, false, true, 0, -1.0f, false);
+            ++n;
+        }
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: animation 0x%08X '%s' on %d ped(s), %s", hash, name.c_str(), n, inPlace ? "in place" : "at position");
+        Log(b);
+    }
+    void StopAnim() {
+        if (Find("anim.target")->i == 0) { A::CLEAR_PED_TASKS(ctx_.ped, true, false); return; }
+        for (const Ref& p : Nearby(ctx_, SHVI_ENTITY_PED, 25.0f, true)) A::CLEAR_PED_TASKS(p, true, false);
+    }
+    // ---------------------------------------------------------------- become another ped
+    // Method from Kerosene (ACDevkit, MIT; see NOTICE), worked out there in game on 2026-12-02: the player's ped
+    // can't change model in place (SET_PLAYER_MODEL only queues a request nothing applies), but CHANGE_PLAYER_PED
+    // (unnamed native 0x0AB768C90340657C: int player, ped, bool, bool, bool) moves control and the camera to
+    // another ped. So: create the ped where you stand (they come out invisible: show it), move control into it,
+    // and keep your story character hidden (invisible, no collision, frozen, invincible) 25 m under you, so the
+    // story never parks it and going back is instant. If the borrowed ped dies, you go back after 2.5 s.
+    struct Swap {
+        Ref story{};          // your story character while you are someone else
+        Ref target{};         // the ped control is moving into
+        ModelKey model = 0;   // model being created for a switch
+        bool waitSpawn = false, toStory = false;
+        Vec3 pos{};
+        float heading = 0;
+        std::uint32_t deadline = 0, showUntil = 0, deadSince = 0, nextFollow = 0;
+        std::uint32_t backAt = 0;  // going back: the story character is placed first, the switch runs at this time
+        Ref borrowed{};            // the ped you leave when going back: deleted once control is back
+        Ref leftover{};            // that ped after the switch back, until it is gone
+        int leftoverTries = 0;
+    } swap_;
+    // The ped you were stayed next to you and fought you, and the next switch faulted and the game closed:
+    // delete it (mission entity first, then DELETE_PED, then DELETE_ENTITY), else hide it far below.
+    void RemoveLeftover() {
+        if (!Valid(swap_.leftover)) return;
+        if (!A::DOES_ENTITY_EXIST(swap_.leftover)) {
+            Log("trainer: become: the ped you were is gone");
+            swap_.leftover = Ref{};
+            return;
+        }
+        if (Same(swap_.leftover, ctx_.ped)) { swap_.leftover = Ref{}; return; }
+        Ref e = swap_.leftover;
+        const int t = ++swap_.leftoverTries;
+        if (t == 1) A::SET_ENTITY_AS_MISSION_ENTITY(e, true, true);
+        if (t <= 3) A::DELETE_PED(shvi_p2u(&e));
+        else if (t <= 6) A::DELETE_ENTITY(shvi_p2u(&e));
+        else {
+            A::CLEAR_PED_TASKS_IMMEDIATELY(swap_.leftover, false, false);
+            HideStory(swap_.leftover, true);
+            const Vec3 c = A::GET_ENTITY_COORDS(ctx_.ped, true);
+            A::SET_ENTITY_COORDS_NO_OFFSET(swap_.leftover, V(c.x, c.y, c.z - 60.0f), true, true, false, -1.0f);
+            Log("trainer: become: the ped you were could not be deleted; hidden far below");
+            swap_.leftover = Ref{};
+        }
+    }
+    static void HideStory(const Ref& p, bool h) {
+        A::SET_ENTITY_VISIBLE(p, !h);
+        A::SET_ENTITY_COLLISION(p, !h, !h, false);
+        A::FREEZE_ENTITY_POSITION(p, h);
+        A::SET_ENTITY_INVINCIBLE(p, h);
+    }
+    bool SwapReady() {
+        if (!exists_("_0x0AB768C90340657C") || !exists_("GET_PLAYER_INDEX")) { Notify("This build lacks the player switch native."); return false; }
+        if (swap_.waitSpawn || Valid(swap_.target) || swap_.backAt || Valid(swap_.leftover)) { Notify("A switch is already under way."); return false; }
+        if (ctx_.inVehicle) { Notify("Get out of the vehicle first."); return false; }
+        if (Valid(swap_.story) && !Same(ctx_.ped, swap_.story)) {
+            // While you are someone else the game refuses every ped creation (90 tries in a row), and the game
+            // closed seconds after them: go back first, then pick the next one.
+            Notify("Go back to your story character first: Beta test > Back to my story character.");
+            return false;
+        }
+        return true;
+    }
+    // The Become someone pages change with the switch: the people while you are yourself, a loading row
+    // while a switch runs, and only "Back to my story character" while you are someone else (the game
+    // refuses new peds then, and the game closed after such tries).
+    static constexpr std::size_t kFirstAnimalGroup = 4;  // kPedGroups: Mammals and after
+    enum BecomeState { kBecomeNormal = 0, kBecomeLoading = 1, kBecomeBorrowed = 2 };
+    int BecomeStateNow() const {
+        if (swap_.waitSpawn || Valid(swap_.target) || swap_.backAt) return kBecomeLoading;
+        if (Valid(swap_.story) && Valid(ctx_.ped) && !Same(ctx_.ped, swap_.story)) return kBecomeBorrowed;
+        return kBecomeNormal;
+    }
+    void FillBecomeGroup(shvi::ui::Page& gp, std::size_t gi) {
+        for (const auto& m : kPedModels) {
+            if (m.group != gi) continue;
+            const ModelKey key = m.key;
+            gp.Button(m.name, [this, key] {
+                if (!Valid(ctx_.ped)) { Show("No player character right now"); return; }
+                BecomeModel(key);
+            }).Detail(m.model).Hint("Enter: you become this ped. Back to my story character undoes it.");
+        }
+    }
+    void FillBecomeTop(shvi::ui::Page& who) {
+        for (const auto& [gp, gi] : becomeGroups_) {
+            std::size_t n = 0;
+            for (const auto& m : kPedModels) n += m.group == gi ? 1 : 0;
+            who.Submenu(kPedGroups[gi], *gp).Tag(std::to_string(n), kTagCount).Hint("Type to search.");
+        }
+    }
+    std::string BecomeLoadingText() const {
+        if (swap_.toStory) return "Loading: going back to your story character";
+        if (swap_.waitSpawn)
+            for (const auto& m : kPedModels)
+                if (m.key == swap_.model) return std::string("Loading: becoming ") + m.name;
+        return "Loading: becoming someone else";
+    }
+    void FillBecomeStatus(shvi::ui::Page& p, int state) {
+        if (state == kBecomeLoading) {
+            p.Section(BecomeLoadingText());
+            p.Button("Loading", [] {})
+                .TagFn([this] { return std::string(1 + (clock_() / 400) % 3, '.'); })
+                .Dim()
+                .Hint("The game is creating the ped and moving you into it. Wait a moment.");
+            return;
+        }
+        p.Section("You are someone else now");
+        p.Button("Back to my story character", [this] { BackToStory(); })
+            .Hint("Go back first, then you can pick a new person or animal.");
+    }
+    void RefreshBecomeMenu() {
+        if (!becomeWho_) return;
+        const int state = BecomeStateNow();
+        if (state == becomeState_) return;
+        becomeState_ = state;  // here in Tick, never from the callback of a row these pages hold
+        becomeWho_->Clear();
+        if (state == kBecomeNormal) FillBecomeTop(*becomeWho_);
+        else FillBecomeStatus(*becomeWho_, state);
+        for (const auto& [gp, gi] : becomeGroups_) {
+            gp->Clear();
+            if (state == kBecomeNormal) {
+                FillBecomeGroup(*gp, gi);
+                gp->Refilter();
+            } else {
+                FillBecomeStatus(*gp, state);
+            }
+        }
+    }
+    void BecomeModel(ModelKey key) {
+        if (!SwapReady()) return;
+        if (Valid(swap_.story) && ModelOf(swap_.story) == key) { BackToStory(); return; }
+        for (const auto& m : kPedModels)
+            if (m.key == key && m.group >= kFirstAnimalGroup) {
+                // Going back to the story character from a mammal closed the game (2026-12-07).
+                Notify("Animals are off for now: going back from one closed the game.");
+                Log("trainer: become: refused animal model " + Hex(key));
+                return;
+            }
+        for (const auto& m : kPedModels)
+            if (m.key == key && m.group == 0) {
+                // Taking control of a copy of a story character froze the game for 20 s, then it closed.
+                Notify("You can't become a copy of a story character. Pick another person or animal.");
+                Log("trainer: become: refused story character model " + Hex(key));
+                return;
+            }
+        swap_.pos = A::GET_ENTITY_COORDS(ctx_.ped, true);
+        swap_.heading = A::GET_ENTITY_HEADING(ctx_.ped);
+        swap_.model = key;
+        swap_.waitSpawn = true;
+        swap_.deadline = clock_() + 15000;
+        const Vec3 above = V(swap_.pos.x, swap_.pos.y, swap_.pos.z + 0.5f);
+        SpawnPed(ctx_, key, &above);
+        Log("trainer: become: creating " + Hex(key) + " where you stand");
+    }
+    void BecomeNearest() {
+        if (!SwapReady()) return;
+        const Ref p = NearestPerson(ctx_);
+        if (!Valid(p)) return;
+        swap_.pos = A::GET_ENTITY_COORDS(p, true);  // you take them where they stand
+        swap_.heading = A::GET_ENTITY_HEADING(p);
+        TakeOver(p);
+    }
+    void TakeOver(const Ref& np) {
+        swap_.waitSpawn = false;
+        if (!Valid(np)) return;
+        A::SET_ENTITY_VISIBLE(np, true);  // SET_ENTITY_AS_MISSION_ENTITY faulted on a ped we made: not called
+        if (!Valid(swap_.story)) swap_.story = ctx_.ped;  // the first switch: this is the story character
+        swap_.target = np;
+        swap_.toStory = false;
+        swap_.deadline = clock_() + 1500;
+        const bool r = AU::_0x0AB768C90340657C(A::GET_PLAYER_INDEX(), np, true, false, false);
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: become: player switch to %llX:%llX (model 0x%llX) asked, returned %d",
+                      static_cast<unsigned long long>(np.lo), static_cast<unsigned long long>(np.hi),
+                      static_cast<unsigned long long>(ModelOf(np)), r ? 1 : 0);
+        Log(b);
+    }
+    void BackToStory() {
+        if (!Valid(swap_.story)) { Notify("You are already your own character."); return; }
+        if (Same(ctx_.ped, swap_.story)) { HideStory(swap_.story, false); swap_ = Swap{}; return; }
+        if (!A::DOES_ENTITY_EXIST(swap_.story)) { Notify("Your story character is gone (see shvi.log)."); Log("trainer: become: the story character no longer exists"); return; }
+        const Vec3 at = A::GET_ENTITY_COORDS(ctx_.ped, true);
+        const float h = A::GET_ENTITY_HEADING(ctx_.ped);
+        // Place the story character first and switch a little later (switching in the same tick closed the game).
+        HideStory(swap_.story, false);
+        A::SET_ENTITY_COORDS_NO_OFFSET(swap_.story, at, true, true, false, -1.0f);
+        A::SET_ENTITY_HEADING(swap_.story, h);
+        swap_.borrowed = ctx_.ped;
+        swap_.toStory = true;
+        swap_.backAt = clock_() + 300;
+        Log("trainer: become: story character placed, switching back shortly");
+    }
+    // Each tick: finish a switch once control has moved, keep the story character hidden under you, go back
+    // if the borrowed ped dies.
+    void StepSwap() {
+        const std::uint32_t now = clock_();
+        if (swap_.backAt && now >= swap_.backAt) {
+            swap_.backAt = 0;
+            swap_.target = swap_.story;
+            swap_.deadline = now + 1500;
+            const bool r = AU::_0x0AB768C90340657C(A::GET_PLAYER_INDEX(), swap_.story, true, false, false);
+            Log(std::string("trainer: become: switch back to the story character asked, returned ") + (r ? "1" : "0"));
+            return;
+        }
+        if (swap_.backAt) return;
+        RemoveLeftover();
+        if (swap_.waitSpawn && now > swap_.deadline) {
+            swap_.waitSpawn = false;
+            Notify("The game did not create that ped (see shvi.log).");
+        }
+        if (Valid(swap_.target)) {
+            const Ref me = A::PLAYER_PED_ID();
+            if (Same(me, swap_.target)) {
+                if (swap_.toStory) {
+                    A::SET_ENTITY_VISIBLE(swap_.story, true);
+                    const Ref left = swap_.borrowed;
+                    Notify("You're yourself again.");
+                    Log("trainer: become: back to the story character");
+                    swap_ = Swap{};
+                    swap_.leftover = left;  // the ped you were: removed over the next ticks (RemoveLeftover)
+                    swap_.leftoverTries = 0;
+                    return;
+                }
+                if (!Same(swap_.story, swap_.target)) HideStory(swap_.story, true);
+                A::SET_ENTITY_COORDS(swap_.target, swap_.pos, false, false, false, false, -1.0f);
+                A::SET_ENTITY_HEADING(swap_.target, swap_.heading);
+                A::SET_ENTITY_VISIBLE(swap_.target, true);
+                swap_.showUntil = now + 2000;
+                Notify("You are someone else now. Beta test > Back to my story character undoes it.");
+                Log("trainer: become: control moved, story character hidden");
+                swap_.target = Ref{};
+            } else if (now > swap_.deadline) {
+                Notify(swap_.toStory ? "The game did not switch back (see shvi.log)." : "The game did not switch you (see shvi.log).");
+                Log("trainer: become: control did not move within 1.5 s");
+                if (swap_.toStory) HideStory(swap_.story, true);
+                else if (Same(me, swap_.story)) swap_.story = Ref{};
+                swap_.target = Ref{};
+                swap_.toStory = false;
+            }
+            return;
+        }
+        if (!Valid(swap_.story) || !Valid(ctx_.ped)) return;
+        if (Same(ctx_.ped, swap_.story)) {  // control came back some other way (a cutscene, the game's own switch)
+            HideStory(swap_.story, false);
+            swap_ = Swap{};
+            return;
+        }
+        if (now < swap_.showUntil && !A::IS_ENTITY_VISIBLE(ctx_.ped) && !Find("player.invisible")->on) A::SET_ENTITY_VISIBLE(ctx_.ped, true);
+        if (now >= swap_.nextFollow && A::DOES_ENTITY_EXIST(swap_.story)) {
+            swap_.nextFollow = now + 1000;
+            const Vec3 c = A::GET_ENTITY_COORDS(ctx_.ped, true);
+            A::SET_ENTITY_COORDS(swap_.story, V(c.x, c.y, c.z - 25.0f), false, false, false, false, -1.0f);
+            if (A::IS_ENTITY_VISIBLE(swap_.story)) HideStory(swap_.story, true);
+        }
+        if (A::IS_ENTITY_DEAD(ctx_.ped)) {
+            if (!swap_.deadSince) swap_.deadSince = now;
+            if (now - swap_.deadSince > 2500) {
+                swap_.deadSince = 0;
+                Notify("Your ped died: back to your story character.");
+                BackToStory();
+            }
+        } else {
+            swap_.deadSince = 0;
+        }
     }
     void StepGive() {
         const std::uint32_t now = clock_();
@@ -4619,6 +5243,15 @@ private:
             FinishRegistration("Game refused the personal vehicle swap.");
     }
 
+    void UpdateSpeedo() {
+        const Feature* on = Find("veh.speedo");
+        if (!on || !on->on || !ctx_.inVehicle || !exists_("GET_ENTITY_SPEED")) { speedo_.clear(); return; }
+        const float ms = A::GET_ENTITY_SPEED(ctx_.veh);
+        const bool mph = Find("veh.speedounit") && Find("veh.speedounit")->i == 1;
+        char b[32];
+        std::snprintf(b, sizeof(b), "%.0f %s", ms * (mph ? 2.23694f : 3.6f), mph ? "mph" : "km/h");
+        speedo_ = b;
+    }
     void UpdateStatus() {
         if (!exists_("GET_ENTITY_COORDS")) return;
         Vec3 p = A::GET_ENTITY_COORDS(ctx_.Target(), true);
@@ -4720,7 +5353,11 @@ private:
                 }
                 if (before >= cash::kCap) { Log("trainer: " + who + "'s cash already " + std::to_string(before) + ", the cap is 20000"); return; }
                 if (!guarded::Store32(at, cash::kCap)) { Log("trainer: cash: write refused"); return; }
+                // The write is real (purchases use it), but the game's money display only redraws on a real
+                // transaction; no refresh trigger is known (Kerosene's research agrees).
+                Notify(who + " now has 20 000 $. The money shown on screen updates after your next purchase.");
                 Log("trainer: " + who + "'s cash " + std::to_string(before) + " -> 20000");
+                shownLog_ = logCount_;  // the notice above stays on screen
             };
         };
         Action(C::Player, "player.cashfill", "Cash: fill up to 20 000 $ (Jason)", {}, fillCash(cash::kJason, "Jason"));
@@ -4774,6 +5411,15 @@ private:
                [](Ctx& c, Feature& f) { A::SET_POLICE_IGNORE_PLAYER(c.ped, f.on); });
         Toggle(C::Player, "player.invisible", "Invisible", {"SET_ENTITY_VISIBLE"}, Hold::Interval,
                [](Ctx& c, Feature& f) { A::SET_ENTITY_VISIBLE(c.ped, !f.on); });
+        // Ghost mode: invisible, ignored by everyone and by the police, no wanted level, in one switch.
+        Toggle(C::Player, "player.ghost", "Ghost mode", {"SET_ENTITY_VISIBLE", "SET_EVERYONE_IGNORE_PLAYER", "SET_POLICE_IGNORE_PLAYER",
+                                                          "_SET_DISABLE_PLAYER_WANTED_LEVEL"},
+               Hold::Interval, [](Ctx& c, Feature& f) {
+                   A::SET_ENTITY_VISIBLE(c.ped, !f.on);
+                   A::SET_EVERYONE_IGNORE_PLAYER(c.ped, f.on);
+                   A::SET_POLICE_IGNORE_PLAYER(c.ped, f.on);
+                   A::_SET_DISABLE_PLAYER_WANTED_LEVEL(c.ped, f.on);
+               });
         Int(C::Player, "player.alpha", "Opacity", {"SET_ENTITY_ALPHA"}, 255, 0, 255, 15,
             [](Ctx& c, Feature& f) { A::SET_ENTITY_ALPHA(c.ped, f.i, false); });
         Toggle(C::Player, "player.noragdoll", "No ragdoll", {"SET_PED_CAN_RAGDOLL"}, Hold::Interval,
@@ -4898,6 +5544,36 @@ private:
                });
         become.guess = true;
         become.scriptCall = true;
+        // Animations (see PlayAnim): the list itself is built as pages in BuildMenu under "anim.list".
+        static const std::vector<const char*> kAnimNeeds{"TASK_START_SCENARIO_IN_PLACE_HASH", "TASK_START_SCENARIO_AT_POSITION", "CLEAR_PED_TASKS",
+                                                         "GET_ENTITY_COORDS", "GET_ENTITY_HEADING", "IS_PED_HUMAN", "IS_PED_DEAD_OR_DYING"};
+        ChoiceList(C::Player, "anim.target", "Play on", {}, {"Me", "Nearest person", "Everyone nearby"}, [](Ctx&, Feature&) {});
+        ChoiceList(C::Player, "anim.method", "Method", {}, {"In place", "At their position"}, [](Ctx&, Feature&) {});
+        { Feature& e = Toggle(C::Player, "anim.enter", "Play the intro (sit down, light up...)", {}, Hold::None, [](Ctx&, Feature&) {});
+          e.on = true; }
+        Action(C::Player, "anim.list", "Animations", kAnimNeeds, [](Ctx&, Feature&) {});
+        Action(C::Player, "anim.stop", "Stop animation", kAnimNeeds, [this](Ctx&, Feature&) { StopAnim(); });
+        Action(C::Player, "anim.replay", "Replay the last animation", kAnimNeeds, [this](Ctx&, Feature&) {
+            if (!animLast_) { Notify("Nothing played yet."); return; }
+            PlayAnim(animLast_, animLastName_);
+        });
+        Action(C::Player, "anim.random", "Random animation", kAnimNeeds, [this](Ctx&, Feature&) {
+            int i = 0;
+            for (int tries = 0; tries < 50; ++tries) {
+                i = static_cast<int>((ctx_.nowMs * 2654435761u + static_cast<std::uint32_t>(tries) * 40503u) % anims::kCount);
+                if (std::string(anims::kGroups[anims::kAnims[i].group]) != "Animals") break;
+            }
+            PlayAnim(anims::kAnims[i].hash, anims::kAnims[i].name);
+            Notify(anims::kAnims[i].name);
+        });
+        // Kerosene's way (see BecomeModel): any person or animal, or the nearest person; Beta test page.
+        static const std::vector<const char*> kSwapNeeds{"GET_PLAYER_INDEX", "SET_ENTITY_VISIBLE", "SET_ENTITY_COLLISION",
+                                                         "FREEZE_ENTITY_POSITION", "SET_ENTITY_INVINCIBLE", "SET_ENTITY_AS_MISSION_ENTITY",
+                                                         "IS_ENTITY_DEAD", "IS_ENTITY_VISIBLE", "SET_ENTITY_COORDS", "SET_ENTITY_HEADING"};
+        { Feature& f1 = Action(C::Appearance, "player.becomeas", "Become someone (any person or animal)", kSwapNeeds, [](Ctx&, Feature&) {});
+          f1.scriptCall = true; }
+        Action(C::Appearance, "player.becomenear", "Become the nearest person", kSwapNeeds, [this](Ctx&, Feature&) { BecomeNearest(); });
+        Action(C::Appearance, "player.becomestory", "Back to my story character", kSwapNeeds, [this](Ctx&, Feature&) { BackToStory(); });
         Feature& back = Action(C::Appearance, "player.becomeback", "Go back to my character", {},
                [this](Ctx& c, Feature&) {
                    if (!Valid(home_) || Same(home_, c.ped)) { Notify("You are already your own character"); return; }
@@ -5052,6 +5728,37 @@ private:
             QueueWeapons(std::move(all));
         });
         giveAll.scriptCall = true;
+        // Loadout: the weapons carried now are written to shvi\trainer_loadout.txt (one hash a line) and given
+        // back later through the same checked give as "Give every weapon".
+        Action(C::Weapons, "weapon.saveloadout", "Save my loadout", {"HAS_PED_GOT_WEAPON"}, [this](Ctx& c, Feature&) {
+            const std::string path = LoadoutFile();
+            std::FILE* f = path.empty() ? nullptr : std::fopen(path.c_str(), "w");
+            if (!f) { Notify("Could not write the loadout file."); return; }
+            int n = 0;
+            std::fprintf(f, "# Chiev VI loadout: weapon hashes\n");
+            for (const HashName& w : kWeapons)
+                if (w.hash && A::HAS_PED_GOT_WEAPON(c.ped, w.hash, 0, false)) {
+                    std::fprintf(f, "%08X\n", w.hash);
+                    ++n;
+                }
+            std::fclose(f);
+            Notify("Loadout saved: " + std::to_string(n) + " weapons.");
+        });
+        Feature& loadLoadout = Action(C::Weapons, "weapon.loadloadout", "Give my saved loadout", {"HAS_PED_GOT_WEAPON"}, [this](Ctx&, Feature&) {
+            const std::string path = LoadoutFile();
+            std::FILE* f = path.empty() ? nullptr : std::fopen(path.c_str(), "r");
+            if (!f) { Notify("No saved loadout yet."); return; }
+            std::vector<std::uint32_t> items;
+            char line[64];
+            while (std::fgets(line, sizeof(line), f)) {
+                unsigned h = 0;
+                if (line[0] != '#' && std::sscanf(line, "%x", &h) == 1 && h) items.push_back(h);
+            }
+            std::fclose(f);
+            if (items.empty()) { Notify("The saved loadout is empty."); return; }
+            QueueWeapons(std::move(items));
+        });
+        loadLoadout.scriptCall = true;
         // A ped holds a limited set of weapons: a give into a full slot is dropped (2026-12-04 20:20). There is no
         // confirmed single-weapon remove, but a collection replaces everything carried (runs 47, 50), and the
         // game's own melee-only one (lo_gang_finalchapter_melee) leaves the gun slots free.
@@ -5156,10 +5863,13 @@ private:
             Action(C::Gym, "player.attrapply", "Apply skill ranks (changes the save)",
                    {"_0xC9441974E6FA0BD7", "STAT_ID_SET_INT", "GET_ATTRIBUTE_RANK", "VI_GET_PLAYER_CHARACTER_HASH", "GET_PLAYER_INDEX"},
                    [this](Ctx& c, Feature&) { ApplyAttributes(c); });
+            ChoiceList(C::Gym, "body.method", "Body apply method (test)", {"VI_PED_SET_BODY_MORPH"},
+                       {"Write, rebind, write (Menyoo)", "Write, then rebind", "Write only", "Write, rebind, write again"},
+                       [this](Ctx& c, Feature&) { if (!morphKept_.empty()) { morphApplyAt_ = c.nowMs; morphPhase_ = 0; } });
             for (int i = 0; i < static_cast<int>(std::size(kMenyooMorphs)); ++i) {
                 const MenyooMorph& m = kMenyooMorphs[i];
                 const std::string id = "body." + std::to_string(i);
-                Float(C::Gym, id.c_str(), m.name, {"VI_PED_SET_BODY_MORPH"}, 0.0f, m.min, m.max, 0.1f,
+                Float(C::Gym, id.c_str(), m.name, {"VI_PED_SET_BODY_MORPH"}, 0.0f, m.min, kMorphMax, 0.1f,
                       [this, i](Ctx& c, Feature& f) { SetMorph(c, i, f.f); }).guess = true;
             }
             Action(C::Gym, "player.morphreset", "Reset the body (the model's own shape)", {"VI_PED_SET_BODY_MORPH"},
@@ -5578,6 +6288,10 @@ private:
         Float(C::Teleport, "tp.z", "Z", {}, 50.0f, -500.0f, 5000.0f, 5.0f, [](Ctx&, Feature&) {});
         Action(C::Teleport, "tp.go", "Go to X Y Z", {"SET_ENTITY_COORDS"}, [this](Ctx& c, Feature&) {
             MoveTo(c, V(Find("tp.x")->f, Find("tp.y")->f, Find("tp.z")->f));
+        });
+        Action(C::Teleport, "tp.undo", "Undo last teleport", {"GET_ENTITY_COORDS", "SET_ENTITY_COORDS"}, [](Ctx& c, Feature&) {
+            if (!haveUndo_) { Log("trainer: no teleport to undo yet"); return; }
+            MoveTo(c, undoPos_);  // remembers where it left from: a second undo goes back again
         });
         Action(C::Teleport, "tp.fill", "Copy current position to X Y Z", {"GET_ENTITY_COORDS"}, [this](Ctx& c, Feature&) {
             Vec3 p = A::GET_ENTITY_COORDS(c.Target(), true);
@@ -6156,9 +6870,15 @@ private:
     std::vector<std::pair<std::uint32_t, float>> morphKept_;  // body parts set, written again after each rebind
     // FRO Trainer v0.6.0 ports.
     Ref restrained_{};               // the pedestrian "Handcuff the nearest pedestrian" took
+    std::vector<Ref> menuPeds_;      // people the menu spawned (the last 16): Nearest person leaves them out
+    std::vector<Ref> frozenPeople_;  // people "Freeze the nearest person" froze
+    std::vector<Ref> frozenTraffic_; // vehicles "Freeze traffic" froze
+    std::string speedo_;             // Vehicle > Speedometer text, empty when off or on foot
     std::vector<Ref> frozenWorld_;   // what "Freeze the world around you" froze
     std::vector<Ref> neonCars_, noFuelCars_;  // the cars "Neon lights" / "Uses no fuel" touched (put back when off)
     Ref morphPed_{};                 // the ped morphKept_ belongs to
+    std::uint32_t morphApplyAt_ = 0, morphLast_ = 0;  // when the body is applied next (0: nothing waits); the part moved last
+    int morphPhase_ = 0;             // StepMorphApply: 0 write, 1 rebind, 2 write again
     std::uint32_t morphRewriteAt_ = 0, dayMsWanted_ = 0, dayCheckAt_ = 0;
     std::uint32_t frame_ = 0;        // Tick count with a player ped
     struct QueuedItem {

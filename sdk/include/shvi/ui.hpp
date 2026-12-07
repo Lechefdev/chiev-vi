@@ -65,10 +65,11 @@ inline std::string Tr(const std::string& s) {
 }
 
 struct DrawCmd {
-    enum Kind { Rect, Text } kind = Rect;
+    enum Kind { Rect, Text, Image } kind = Rect;
     float x = 0, y = 0, w = 0, h = 0;
     Color color{};
-    std::string text;
+    std::string text;  // Image: the picture, relative to the host's picture folder (vi_ui.hpp UI_DRAW_IMAGE)
+    int fit = 1;       // Image: 0 stretch, 1 whole picture inside the rect, 2 fill the rect (cropped)
     float scale = 0.35f;
     int font = 0;
     Align align = Align::Left;
@@ -364,6 +365,7 @@ struct Item {
     std::function<void(int)> onSide;       // a button's Left (-1) / Right (+1), e.g. mark as favourite
     std::function<std::string()> tagFn;    // a badge worked out when drawn (overrides `tag`); empty = none
     bool tagIcon = false;                  // the badge is a symbol (a heart) in the accent colour, without a pill
+    std::string image;                     // a picture shown beside the menu while selected (vi_ui.hpp UI_DRAW_IMAGE path)
     std::string Badge() const { return tagFn ? tagFn() : tag; }
     bool Selectable() const { return kind != Section; }
 };
@@ -397,6 +399,10 @@ public:
     }
     Page& Detail(std::string text) {
         if (!items_.empty()) items_.back().detail = std::move(text);
+        return *this;
+    }
+    Page& Image(std::string relative) {
+        if (!items_.empty()) items_.back().image = std::move(relative);
         return *this;
     }
     Page& OnSide(std::function<void(int)> fn) {

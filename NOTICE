@@ -18,7 +18,10 @@ Chiev VI's own work on top of it:
                               languages (lang.hpp, arabic_shape.hpp, lang/)
   sdk/include/shvi/ui.hpp     translation hook and menu changes
   sdk/include/shvi/vi_ui.hpp  menu look
-  src/core/overlay_d3d12.cpp  fonts for Arabic and Chinese
+  src/core/overlay_d3d12.cpp  fonts for Arabic and Chinese, pictures in the menu
+  src/core/image_decode.*, src/core/ui_win.*
+                              picture loading (only from the player's own
+                              shvi/images folder; no pictures ship)
   src/core/core_main.cpp, src/engine/draw.*, src/games/gta6/
                               script-call and spawn changes
   tests/                      tests for the above
@@ -52,6 +55,14 @@ Other credits
   patterns and menu layout values.
   ViceX / Draco7z: paint and tracker addresses.
   gta6master (MIT): skill ranks (attributes).
+  Kerosene (ACDevkit, https://github.com/ACDevkit/Kerosene, MIT): how to
+  become another ped (CHANGE_PLAYER_PED, the unnamed native
+  0x0AB768C90340657C, with the story character kept hidden and restored),
+  and that created peds start invisible (samples/trainer/trainer.hpp); the
+  1,424 scenario animations and their groups, with how to play them
+  (samples/trainer/trainer_animations.inc, Kerosene's licence in its header).
+  ViceHook (0x000NULL): the idea of ticking inside a game script, which the
+  extra creation ticks follow (src/games/gta6/gta6_profile.cpp).
   VIctoryTrainer: credited in FRO Trainer.
   larp, Darner and VIctory: the layers that run the title on PC. Chiev VI
   ships none of their code except the loader patches above.

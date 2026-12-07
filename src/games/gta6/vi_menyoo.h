@@ -558,7 +558,7 @@ inline std::int32_t PedApplyOutfitImpl(std::uint64_t lo, std::uint64_t hi, std::
 inline std::int32_t PedSetBodyMorphImpl(std::uint64_t lo, std::uint64_t hi, std::uint32_t expression, float value, std::int32_t mode) {
     const State& s = g_state;
     if (!s.setExpr || !s.applyExprs || !s.resolve) return kUnavailable;
-    if (!std::isfinite(value) || value < -2.0f || value > 2.5f || mode < 0 || mode > 2 || (mode != 2 && !expression))
+    if (!std::isfinite(value) || value < -3.0f || value > 5.0f || mode < 0 || mode > 2 || (mode != 2 && !expression))
         return kBadArgument;
     const std::uint64_t ref[2] = {lo, hi};
     const std::uintptr_t ped = SehPed(s.resolve, ref);

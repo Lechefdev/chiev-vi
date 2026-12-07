@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="status" src="https://img.shields.io/badge/status-v0.4%20early%20access-orange">
+  <img alt="status" src="https://img.shields.io/badge/status-v0.5%20early%20access-orange">
   <img alt="scope" src="https://img.shields.io/badge/scope-story%20mode%20only-green">
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
   <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen">
@@ -49,6 +49,7 @@
 | **Time and weather** | Hour and minute, presets, freeze clock, game speed up to x2, follow the PC clock; weather type, hold, random. |
 | **World** | Traffic and pedestrian density; no random police, trains or boats; clear area; nearby people and vehicles; explosions; sea level; night and thermal vision. |
 | **Settings** | Language, menu size, keyboard handling, status line. |
+| **Beta test** | New options not confirmed in the game yet: become any person (and go back), 1,424 animations (on you, the nearest person or everyone nearby), spawn people, control the nearest person (freeze, hands up, attack you, launch), riot, freeze traffic, ghost mode, speedometer, undo teleport, save and load your weapons. |
 
 Options not yet confirmed in the game are marked **EXP** and may do nothing. Every option shows its
 result at the bottom left of the screen.
@@ -57,7 +58,7 @@ result at the bottom left of the screen.
 
 - **Windows 10 or 11, 64-bit.**
 - **Your own legally obtained copy of the title**, the Xbox Series build 1.0.2.1, run on PC by
-  **[larp](https://github.com/gamingwithhomie/larp) 1.1.8 or newer** (tested on 1.1.8 and 1.1.11).
+  **[larp](https://github.com/larpcity/larp) 1.1.8 or newer** (tested on 1.1.8 to 1.2.3).
   The ready-made `larp.exe` works: no patch, no building.
 - **A keyboard with a numpad, or a controller.**
 
@@ -75,7 +76,7 @@ Windows, DirectX and game version first, and its **Check** button tells you what
 Windows may show "Windows protected your PC" because the file isn't signed: click **More info**, then **Run anyway**
 (or build it yourself, below).
 
-**Rather use the zip?** Unzip `Chiev-VI-v0.4.zip` and double-click `Install-Chiev-VI.cmd`. It finds your game
+**Rather use the zip?** Unzip `Chiev-VI-v0.5.zip` and double-click `Install-Chiev-VI.cmd`. It finds your game
 folder on its own and does the same thing. `Install-Chiev-VI.cmd check` says what is installed, and
 `Uninstall-Chiev-VI.cmd` takes it out again.
 
@@ -153,6 +154,12 @@ languages.
 - **Second character options** need that point of the story.
 - **Title updates** can move what the menu relies on. Wait for an update here after a title update.
 - The menu banner still reads "CHIEF VI".
+- **Beta test** options are new and not confirmed yet: tell us what happens.
+- **Become someone:** story characters and animals are off for now. Becoming a copy of a story character froze
+  the game, and going back from an animal closed it. Go back to your story character before picking someone else.
+  The person you were can't be deleted: it is hidden under the ground.
+- **Cash and bank:** the money is added, but the amount on screen only updates after your next purchase.
+- **Spawning a person** can take a few seconds: the game only allows it at certain moments.
 
 Found another one? [Open an issue](../../issues/new). Say which option, what you expected and what happened,
 and attach `<game>\shvi\shvi.log` from that run. Never attach game files, saves, screenshots or recordings.
@@ -167,8 +174,9 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
 - [ScriptHook VI](https://github.com/modpapi/scripthook-vi): the hook, the SDK and the trainer this menu is built on.
 - [FRO Trainer](https://github.com/fraustiz/fro-trainer): where ScriptHook VI's trainer started, and most of v0.4's new options.
 - [Menyoo DX12](https://github.com/joeplenty) (via FRO Trainer): the wardrobe, tattoo, bag and place catalogues.
-- gta6-mod-sdk, ViceX / Draco7z and gta6master: engine findings, credited in [NOTICE](NOTICE).
-- [Darner](https://github.com/tyr0nsur/Darner), [larp](https://github.com/gamingwithhomie/larp) and [VIctory](https://github.com/Marvisak/VIctory): the layers that run the game on PC.
+- [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT): how to become another person, and the 1,424 animations.
+- gta6-mod-sdk, ViceX / Draco7z, gta6master and ViceHook: engine findings, credited in [NOTICE](NOTICE).
+- [Darner](https://github.com/tyr0nsur/Darner), [larp](https://github.com/larpcity/larp) and [VIctory](https://github.com/Marvisak/VIctory): the layers that run the game on PC.
 
 Chiev VI is free software under the **GNU General Public License v3.0 or later**, like ScriptHook VI.
 See [LICENSE](LICENSE). What comes from which project: [NOTICE](NOTICE). Security issues: [SECURITY.md](SECURITY.md).

@@ -13,12 +13,20 @@
 //   UI_DRAW_TEXT(const char* utf8, float x, float y, float scale, i32 font, u32 rgba, i32 align)
 //                align 0 left (x = left edge), 1 centre, 2 right (x = right edge)
 //   UI_DISABLE_MENU_CONTROLS()   keep menu keys away from the game this frame
+//   i32 UI_DRAW_IMAGE(const char* relative, float x, float y, float w, float h, u32 rgba, float radius, i32 fit)
+//                a picture from the host's picture folder (Windows: <game>\shvi\images\; extension optional);
+//                fit 0 stretch, 1 inside, 2 fill. Returns 1 when the picture exists, 0 when not (draws nothing).
+//   u64 UI_MOUSE(i32 want)       want 1 every frame the menu needs the pointer: the host frees and draws it
+//                and keeps the mouse away from the game. Bits 0..15 x, 16..31 y (of 65535), 32 left button,
+//                33 right button, 40 valid. 0 where there is no pointer.
 // Call these from a script fiber or tick callback (they run on the game thread).
 #pragma once
 #include "shvi.hpp"
 #include "ui.hpp"
 
 #include <cstdint>
+#include <string>
+#include <unordered_map>
 
 namespace shvi::vi {
 
@@ -30,6 +38,8 @@ inline constexpr std::uint64_t UI_DRAW_TEXT = sdk::EngineHash("UI_DRAW_TEXT");
 inline constexpr std::uint64_t UI_DRAW_RECT_EX = sdk::EngineHash("UI_DRAW_RECT_EX");
 inline constexpr std::uint64_t UI_DISABLE_MENU_CONTROLS = sdk::EngineHash("UI_DISABLE_MENU_CONTROLS");
 inline constexpr std::uint64_t UI_DISABLE_TYPING_CONTROLS = sdk::EngineHash("UI_DISABLE_TYPING_CONTROLS");
+inline constexpr std::uint64_t UI_DRAW_IMAGE = sdk::EngineHash("UI_DRAW_IMAGE");
+inline constexpr std::uint64_t UI_MOUSE = sdk::EngineHash("UI_MOUSE");
 }  // namespace engine
 
 constexpr std::uint32_t PackRgba(const ui::Color& c) {
@@ -39,6 +49,10 @@ constexpr std::uint32_t PackRgba(const ui::Color& c) {
 class EngineBackend final : public ui::Backend {
 public:
     void Draw(const ui::DrawCmd& c) override {
+        if (c.kind == ui::DrawCmd::Image) {
+            if (HasImages()) invoke<std::int32_t>(engine::UI_DRAW_IMAGE, c.text.c_str(), c.x, c.y, c.w, c.h, PackRgba(c.color), c.radius, c.fit);
+            return;
+        }
         if (c.kind == ui::DrawCmd::Rect) {
             if (!c.Plain() && HasRectEx()) {
                 int flags = (c.gradient ? 1 : 0) | (c.vertical ? 2 : 0) | static_cast<int>(c.corners & 0xF0u);
@@ -53,7 +67,24 @@ public:
         invoke<void>(engine::UI_DRAW_TEXT, c.text.c_str(), c.x, c.y, c.scale, c.font, PackRgba(c.color), align);
     }
 
+    // Whether the host has this picture (asked once per picture: a zero-size UI_DRAW_IMAGE draws nothing).
+    bool HasImage(const std::string& relative) {
+        if (relative.empty() || !HasImages()) return false;
+        auto it = known_.find(relative);
+        if (it != known_.end()) return it->second;
+        if (known_.size() > 4096) known_.clear();
+        const bool yes = invoke<std::int32_t>(engine::UI_DRAW_IMAGE, relative.c_str(), 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0.0f, 0) != 0;
+        known_.emplace(relative, yes);
+        return yes;
+    }
+    bool HasImages() {
+        if (images_ < 0) images_ = native_exists(engine::UI_DRAW_IMAGE) ? 1 : 0;
+        return images_ == 1;
+    }
+
 private:
+    int images_ = -1;
+    std::unordered_map<std::string, bool> known_;
     // UI_DRAW_RECT_EX came with ScriptHook VI's rounded / gradient rects; older hosts lack it.
     bool HasRectEx() {
         if (rectEx_ < 0) rectEx_ = native_exists(engine::UI_DRAW_RECT_EX) ? 1 : 0;
@@ -63,6 +94,25 @@ private:
 };
 
 inline void DisableMenuControls() { invoke<void>(engine::UI_DISABLE_MENU_CONTROLS); }
+
+// UI_MOUSE: the pointer for a menu that wants it this frame. valid false on hosts without one.
+struct Pointer {
+    float x = 0, y = 0;
+    bool left = false, right = false, valid = false;
+};
+inline Pointer Mouse(bool want) {
+    static const bool has = native_exists(engine::UI_MOUSE);
+    Pointer p;
+    if (!has) return p;
+    const auto m = invoke<std::uint64_t>(engine::UI_MOUSE, static_cast<std::int32_t>(want ? 1 : 0));
+    p.valid = (m >> 40) & 1;
+    if (!p.valid) return p;
+    p.x = static_cast<float>(m & 0xFFFF) / 65535.0f;
+    p.y = static_cast<float>((m >> 16) & 0xFFFF) / 65535.0f;
+    p.left = (m >> 32) & 1;
+    p.right = (m >> 33) & 1;
+    return p;
+}
 // While the user types into a menu search: letter keys stop moving the player. No-op on older hosts.
 inline void DisableTypingControls() {
     static const bool has = native_exists(engine::UI_DISABLE_TYPING_CONTROLS);

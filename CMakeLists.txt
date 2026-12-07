@@ -55,7 +55,8 @@ add_library(shvi_core_lib STATIC
   src/core/denylist.cpp
   src/core/native_table.cpp
   src/core/trampoline.cpp
-  src/engine/draw.cpp)
+  src/engine/draw.cpp
+  src/core/ui_win.cpp)
 target_include_directories(shvi_core_lib PUBLIC src sdk/include)
 
 # ---------------------------------------------------------------- Dear ImGui (pinned) + D3D12 overlay (T7.1)
@@ -74,8 +75,8 @@ target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/
 target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 target_compile_options(imgui PRIVATE /W0)
 
-add_library(shvi_overlay STATIC src/core/overlay_d3d12.cpp src/core/overlay_vtables.cpp)
-target_link_libraries(shvi_overlay PUBLIC shvi_core_lib minhook imgui d3d12 dxgi d3dcompiler)
+add_library(shvi_overlay STATIC src/core/overlay_d3d12.cpp src/core/overlay_vtables.cpp src/core/image_decode.cpp)
+target_link_libraries(shvi_overlay PUBLIC shvi_core_lib minhook imgui d3d12 dxgi d3dcompiler windowscodecs ole32)
 
 # ---------------------------------------------------------------- game profiles (static lib)
 add_library(shvi_profiles STATIC
