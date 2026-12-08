@@ -2531,3 +2531,66 @@ TEST(invoker_restores_after_a_fault_only) {
     CHECK(inv.Invoke<int>(5) == 0 && inv.LastCallFailed());          // native 5 faults (SEH caught)
     CHECK(g_marks == 2 && g_restored == 7);
 }
+
+// The dock (icon rail): opening enters the rail's page, Back goes to the rail, Up / Down there pick a page,
+// Num 7 / 9 change tab, Down past a tab goes on to the next, LB / RB tapped change tab on the controller.
+TEST(ui_dock_rail_and_tabs) {
+    using namespace shvi::ui;
+    Menu m("T");
+    Page& a = m.AddPage("A");
+    Page& b = m.AddPage("B");
+    int v = 0;
+    a.Section("One").Button("a1", [] {}).Button("a2", [] {}).Section("Two").Int("a3", &v, 0, 10, 1).Button("a4", [] {});
+    b.Button("b1", [] {});
+    m.Root().Submenu("A", a).Submenu("B", b);
+    m.SetDock(true);
+    m.Handle(Action::Open);
+    CHECK(m.IsOpen() && &m.Current() == &a && m.Current().Items()[static_cast<std::size_t>(m.Cursor())].label == "a1");
+    m.Handle(Action::Down);
+    m.Handle(Action::Down);  // past the bottom of tab One: on to tab Two
+    CHECK(m.Current().Items()[static_cast<std::size_t>(m.Cursor())].label == "a3");
+    m.Handle(Action::TabPrev);
+    CHECK(m.Current().Items()[static_cast<std::size_t>(m.Cursor())].label == "a1");
+    m.Handle(Action::TabNext);
+    CHECK(m.Current().Items()[static_cast<std::size_t>(m.Cursor())].label == "a3");
+    m.Handle(Action::Right);  // a value row changes at once
+    CHECK(v == 1);
+    m.Handle(Action::Back);
+    CHECK(m.OnRail());
+    m.Handle(Action::Down);
+    m.Handle(Action::Right);
+    CHECK(&m.Current() == &b);
+    m.Handle(Action::Rail);
+    CHECK(m.OnRail());
+    m.Handle(Action::Back);
+    CHECK(!m.IsOpen());
+
+    PadInput pad;
+    std::vector<Action> out;
+    pad.Update(pad::RB, 0, true, out);
+    pad.Update(0, 10, true, out);  // RB tapped alone
+    pad.Update(pad::LB, 20, true, out);
+    pad.Update(0, 30, true, out);
+    pad.Update(pad::RB, 40, true, out);
+    pad.Update(pad::RB | pad::Left, 50, true, out);  // the open combo: no tab change
+    pad.Update(0, 60, true, out);
+    CHECK((out == std::vector<Action>{Action::TabNext, Action::TabPrev, Action::Open}));
+}
+
+// PS4 / PS5 pads: the raw HID reports to XInput's bits.
+TEST(ui_sony_pad_reports) {
+    using namespace shvi::ui;
+    std::uint8_t ds4[64] = {0x01, 128, 128, 128, 128, 0x08 | 0x20, 0x02};  // no hat, Cross, R1
+    CHECK(SonyButtons(ds4, 64, false) == (pad::A | pad::RB));
+    ds4[5] = 0x06 | 0x80;  // hat left, Triangle
+    ds4[6] = 0x01;         // L1
+    CHECK(SonyButtons(ds4, 64, false) == (pad::Left | pad::Y | pad::LB));
+    std::uint8_t ds4bt[78] = {0x11, 0xC0, 0, 128, 128, 128, 128, 0x00 | 0x40, 0};  // hat up, Circle
+    CHECK(SonyButtons(ds4bt, 78, false) == (pad::Up | pad::B));
+    std::uint8_t ds5[64] = {0x01, 128, 128, 128, 128, 0, 0, 0, 0x08 | 0x10, 0x02};  // Square, R1
+    CHECK(SonyButtons(ds5, 64, true) == (pad::X | pad::RB));
+    std::uint8_t ds5bt[78] = {0x31, 0, 128, 128, 128, 128, 0, 0, 0, 0x04, 0x01};  // hat down, L1
+    CHECK(SonyButtons(ds5bt, 78, true) == (pad::Down | pad::LB));
+    std::uint8_t other[64] = {0x05};
+    CHECK(SonyButtons(other, 64, false) == 0);
+}

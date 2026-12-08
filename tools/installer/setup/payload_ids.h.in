@@ -10,3 +10,5 @@
 #define IDR_LANG_FR 206
 #define IDR_LANG_PT 207
 #define IDR_LANG_ZH 208
+// Modmee Character Editor and VISE, the loader it runs on (only when CHIEV_ADDONS_DIR had them at build time)
+#define IDR_MM_FIRST 220

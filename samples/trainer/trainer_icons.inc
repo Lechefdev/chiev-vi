@@ -6,6 +6,7 @@ inline constexpr MenuIcon kMenuIcons[] = {
     {"player", CHIEV_SVG("<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7\"/>")},
     {"police", CHIEV_SVG("<path d=\"M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z\"/><path d=\"M12 8l1.2 2.5 2.8.4-2 2 .5 2.8-2.5-1.3-2.5 1.3.5-2.8-2-2 2.8-.4z\"/>")},
     {"appearance", CHIEV_SVG("<path d=\"M8 3l-5 3 2 4 2-1v12h10V9l2 1 2-4-5-3c0 1.7-1.3 3-3 3s-3-1.3-3-3z\"/>")},
+    {"animations", CHIEV_SVG("<circle cx=\"12\" cy=\"4\" r=\"2\"/><path d=\"M12 6v7l-4 7M12 13l4 7M6 9l6 1 6-3\"/>")},
     {"gym", CHIEV_SVG("<path d=\"M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12\"/>")},
     {"weapons", CHIEV_SVG("<circle cx=\"12\" cy=\"12\" r=\"7\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/><path d=\"M12 2v4M12 18v4M2 12h4M18 12h4\"/>")},
     {"vehicle", CHIEV_SVG("<path d=\"M3 16v-4l2-5h14l2 5v4z\"/><path d=\"M3 12h18\"/><circle cx=\"7\" cy=\"17\" r=\"2\"/><circle cx=\"17\" cy=\"17\" r=\"2\"/>")},

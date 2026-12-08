@@ -998,6 +998,8 @@ ID3D12CommandQueue* TakeCreationQueue(IDXGISwapChain* sc) {
     return it->second;
 }
 
+void HookChainVtable(IDXGISwapChain* sc);
+
 bool Attach(IDXGISwapChain* sc, ID3D12CommandQueue* queue, QueueSource source) {
     ID3D12Device* device = nullptr;
     if (FAILED(queue->GetDevice(IID_PPV_ARGS(&device)))) {
@@ -1030,6 +1032,7 @@ bool Attach(IDXGISwapChain* sc, ID3D12CommandQueue* queue, QueueSource source) {
     G->haveChain = true;
     SHVI_LOG("overlay: attached (queue via %s) to swap chain %p",
              source == QueueSource::Creation ? "creation hook" : "ExecuteCommandLists", static_cast<void*>(sc));
+    HookChainVtable(sc);
     return true;
 }
 
@@ -1130,6 +1133,59 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* sc, UINT sync, UINT flag
     HRESULT hr = G->origPresent1(sc, sync, flags, params);
     --t_depth;
     return hr;
+}
+
+// A second way in: the swap chain's own Present slots. Another overlay (Steam, Discord, RTSS, the NVIDIA app) that
+// hooks dxgi's Present after us can leave our inline hook out of the chain; the menu then drew 1 frame and never again
+// while every F4 press still reached it (chiev-vi#1, #4). The game calls Present through this table, so we are called
+// either way; the inline hook below it sees t_depth > 0 and passes straight through (no frame is drawn twice).
+PresentPfn g_vtPresent = nullptr;
+Present1Pfn g_vtPresent1 = nullptr;
+HRESULT STDMETHODCALLTYPE VtPresent(IDXGISwapChain* sc, UINT sync, UINT flags) {
+    ID3D12CommandQueue* lastDirect = std::exchange(t_lastDirect, nullptr);
+    if (t_depth == 0 && !(flags & DXGI_PRESENT_TEST)) OnPresent(sc, lastDirect);
+    ++t_depth;
+    HRESULT hr = g_vtPresent(sc, sync, flags);
+    --t_depth;
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE VtPresent1(IDXGISwapChain1* sc, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* params) {
+    ID3D12CommandQueue* lastDirect = std::exchange(t_lastDirect, nullptr);
+    if (t_depth == 0 && !(flags & DXGI_PRESENT_TEST)) OnPresent(sc, lastDirect);
+    ++t_depth;
+    HRESULT hr = g_vtPresent1(sc, sync, flags, params);
+    --t_depth;
+    return hr;
+}
+bool PatchSlot(void** slot, void* to, void** orig) {
+    if (*slot == to) return true;  // this table is already ours
+    DWORD old = 0;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old)) return false;
+    *orig = *slot;
+    *slot = to;
+    DWORD tmp = 0;
+    VirtualProtect(slot, sizeof(void*), old, &tmp);
+    return true;
+}
+void HookChainVtable(IDXGISwapChain* sc) {
+    if (g_vtPresent || !sc) return;  // once: every swap chain of the game shares dxgi's table
+    void** vt = *reinterpret_cast<void***>(sc);
+    bool ok = PatchSlot(&vt[8], reinterpret_cast<void*>(&VtPresent), reinterpret_cast<void**>(&g_vtPresent));
+    IDXGISwapChain1* sc1 = nullptr;
+    if (ok && SUCCEEDED(sc->QueryInterface(IID_PPV_ARGS(&sc1))) && sc1) {
+        void** vt1 = *reinterpret_cast<void***>(sc1);
+        PatchSlot(&vt1[22], reinterpret_cast<void*>(&VtPresent1), reinterpret_cast<void**>(&g_vtPresent1));
+        sc1->Release();
+    }
+    SHVI_LOG("overlay: swap chain's own Present %s", ok ? "hooked as well (survives other overlays)" : "could not be hooked");
+    // Other overlays that also hook Present: named in the log so a "menu doesn't show" report says which one
+    // (MSI Afterburner's RivaTuner hid the menu for chiev-vi#4, 2026-12-08).
+    static const struct { const wchar_t* dll; const char* name; } kOthers[] = {
+        {L"RTSSHooks64.dll", "RivaTuner / MSI Afterburner"}, {L"GameOverlayRenderer64.dll", "Steam overlay"},
+        {L"DiscordHook64.dll", "Discord overlay"}, {L"overlay64.dll", "Overwolf / other overlay"},
+        {L"ReShade64.dll", "ReShade"}, {L"dxgi_reshade.dll", "ReShade"}};
+    for (const auto& o : kOthers)
+        if (GetModuleHandleW(o.dll)) SHVI_LOG("overlay: other overlay loaded: %s; if the menu doesn't show, turn it off for this game", o.name);
 }
 
 HRESULT STDMETHODCALLTYPE HookResizeBuffers(IDXGISwapChain* sc, UINT count, UINT w, UINT h, DXGI_FORMAT f,

@@ -13,11 +13,24 @@
 #include <shvi/platform.h>
 #include <shvi/vi_ui.hpp>
 
+#if defined(_WIN32)
+#pragma comment(lib, "hid.lib")
+#pragma comment(lib, "cfgmgr32.lib")
+// hidsdi.h / cfgmgr32.h pull in commctrl.h, which clashes with the trainer's headers: the four calls, declared here.
+extern "C" {
+struct ShviHidAttributes { unsigned long Size; unsigned short VendorID, ProductID, VersionNumber; };
+void __stdcall HidD_GetHidGuid(GUID* guid);
+unsigned char __stdcall HidD_GetAttributes(void* device, ShviHidAttributes* attributes);
+unsigned long __stdcall CM_Get_Device_Interface_List_SizeW(unsigned long* len, GUID* guid, wchar_t* devinst, unsigned long flags);
+unsigned long __stdcall CM_Get_Device_Interface_ListW(GUID* guid, wchar_t* devinst, wchar_t* buffer, unsigned long len, unsigned long flags);
+}
+#endif
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -38,6 +51,9 @@ shvi::ui::KeyMap NumpadOnly() {
     m.right = {vk::Numpad6};
     m.select = {vk::Numpad5};
     m.back = {vk::Numpad0};
+    m.tabPrev = {vk::Numpad7};  // the tabs (when the style has them): 7 left, 9 right; 1 the main menu
+    m.tabNext = {vk::Numpad9};
+    m.rail = {vk::Numpad1};
     return m;
 }
 shvi::ui::InputQueue g_input{NumpadOnly()};
@@ -129,6 +145,69 @@ bool ReadLines(const std::string& path, std::vector<std::string>& out) {
 // The first connected XInput controller's buttons (0 when there is none). The DLL is loaded at run time,
 // and missing pads are looked for only every two seconds (asking a missing pad is slow).
 #if defined(_WIN32)
+// PS4 DualShock 4 and PS5 DualSense, USB or Bluetooth, read as HID on a thread of their own (a read waits for the
+// next report). Reading shares the pad with the game. Looks for one every two seconds while there is none.
+class SonyPad {
+public:
+    ~SonyPad() {
+        stop_ = true;
+        if (HANDLE h = handle_.exchange(nullptr)) { CancelIoEx(h, nullptr); CloseHandle(h); }
+        if (th_.joinable()) th_.join();
+    }
+    std::uint16_t Buttons() {
+        if (!started_) { started_ = true; th_ = std::thread([this] { Run(); }); }
+        return buttons_.load(std::memory_order_relaxed);
+    }
+    // 1 a PS4 pad, 2 a PS5 pad was found since the last call; 0 nothing new.
+    int TakeFound() { return found_.exchange(0, std::memory_order_relaxed); }
+
+private:
+    static bool Sony(unsigned short pid, bool& dualSense) {
+        dualSense = pid == 0x0CE6 || pid == 0x0DF2;          // DualSense, DualSense Edge
+        return dualSense || pid == 0x05C4 || pid == 0x09CC || pid == 0x0BA0;  // DS4 v1, v2, wireless adapter
+    }
+    HANDLE Find(bool& dualSense) {
+        GUID g;
+        HidD_GetHidGuid(&g);
+        unsigned long len = 0;
+        if (CM_Get_Device_Interface_List_SizeW(&len, &g, nullptr, 0) != 0 || len < 2) return nullptr;
+        std::vector<wchar_t> list(len);
+        if (CM_Get_Device_Interface_ListW(&g, nullptr, list.data(), len, 0) != 0) return nullptr;  // 0: present only
+        for (const wchar_t* path = list.data(); *path; path += wcslen(path) + 1) {
+            HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            ShviHidAttributes a{sizeof(ShviHidAttributes), 0, 0, 0};
+            if (HidD_GetAttributes(h, &a) && a.VendorID == 0x054C && Sony(a.ProductID, dualSense)) return h;
+            CloseHandle(h);
+        }
+        return nullptr;
+    }
+    void Run() {
+        std::uint8_t r[1024];
+        while (!stop_) {
+            bool dualSense = false;
+            HANDLE h = Find(dualSense);
+            if (!h) {
+                for (int i = 0; i < 20 && !stop_; ++i) Sleep(100);
+                continue;
+            }
+            handle_ = h;
+            found_.store(dualSense ? 2 : 1, std::memory_order_relaxed);  // logged by the script (TakeFound)
+            DWORD got = 0;
+            while (!stop_ && ReadFile(h, r, sizeof(r), &got, nullptr))
+                buttons_.store(shvi::ui::SonyButtons(r, got, dualSense), std::memory_order_relaxed);
+            buttons_.store(0, std::memory_order_relaxed);
+            if (HANDLE o = handle_.exchange(nullptr)) CloseHandle(o);
+        }
+    }
+    std::atomic<std::uint16_t> buttons_{0};
+    std::atomic<int> found_{0};
+    std::atomic<HANDLE> handle_{nullptr};
+    std::atomic<bool> stop_{false};
+    bool started_ = false;
+    std::thread th_;
+};
+
 struct XPad {
     struct State {
         unsigned long packet;
@@ -148,6 +227,10 @@ struct XPad {
                 if (HMODULE m = LoadLibraryA(dll))
                     if ((get = reinterpret_cast<GetStateFn>(GetProcAddress(m, "XInputGetState"))) != nullptr) break;
         }
+        return static_cast<std::uint16_t>(XButtons(now) | sony.Buttons());  // an Xbox pad and a PlayStation pad alike
+    }
+    SonyPad sony;
+    std::uint16_t XButtons(std::uint32_t now) {
         if (!get) return 0;
         State s{};
         if (index >= 0 && get(static_cast<unsigned long>(index), &s) == 0) return s.buttons;
@@ -397,6 +480,7 @@ void ScriptMain(void*) {
         ReadLines(shviDir + "trainer_looks.txt", looks);
         t.SetLooks(looks, shviDir + "trainer_looks.txt");
         t.SetFavoritesFile(shviDir + "trainer_favorites.txt");
+        t.SetShviDir(shviDir);
         t.SetSettingsFile(shviDir + "trainer_settings.txt");
         t.SetModsFile(shviDir + "trainer_mods.txt");
         g_input.SetExtraOpenKey(t.settings.menuKey);
@@ -460,6 +544,9 @@ void ScriptMain(void*) {
 
         t.SetNoclipInput(static_cast<float>(g_forward.load() - g_back.load()));
         t.Tick();
+        if (t.TakeMenuClose()) menu->SetOpen(false);
+        menu->SetDock(style.dock && style.rail && style.glass);  // the icon rail replaces the root list (off)
+        menu->SetTabs(style.dock && style.glass);                // Num 7 / 9, LB / RB: the page's tabs
 
         if (!autorun.empty() && trainer::Valid(t.Context().ped)) {
             if (!worldSince) {
@@ -485,7 +572,7 @@ void ScriptMain(void*) {
             menu->Handle(a);
             if (keyLog < 60) {  // the first key actions of a session, so a run shows the menu works from the keyboard
                 ++keyLog;
-                static const char* const kNames[] = {"none", "open", "up", "down", "left", "right", "select", "back"};
+                static const char* const kNames[] = {"none", "open", "up", "down", "left", "right", "select", "back", "tab-", "tab+", "rail"};
                 const auto& items = menu->Current().Items();
                 int cur = menu->Cursor();
                 char b[256];
@@ -497,10 +584,14 @@ void ScriptMain(void*) {
         }
         for (char ch; (ch = g_input.PopChar()) != 0;)
             if (menu->IsOpen() && t.settings.typeSearch) menu->Type(ch);
-        // controller: RB + D-pad left opens, D-pad moves, A selects, B goes back
+        // controller: RB + D-pad left opens, D-pad moves, A selects, B goes back, Y the main menu
         std::vector<ui::Action> padActions;
         padInput.Update(xpad.Buttons(now), NowMs(), menu->IsOpen(), padActions);
         if (padInput.AnyHeld()) lastPad = NowMs();
+#if defined(_WIN32)
+        if (const int sony = xpad.sony.TakeFound())
+            api()->log(sony == 2 ? "trainer: PS5 DualSense found: it drives the menu" : "trainer: PS4 DualShock 4 found: it drives the menu");
+#endif
         for (ui::Action a : padActions) menu->Handle(a);
         const bool typing = t.settings.typeSearch && menu->Searching();
         g_input.SetTyping(typing);
@@ -511,7 +602,9 @@ void ScriptMain(void*) {
 #endif
         if (menu->IsOpen()) vi::DisableMenuControls();
         // while the menu is driven by keys typed into a search, or by the controller, those buttons stay off the player
-        if (typing || (menu->IsOpen() && lastPad && NowMs() - lastPad < 3000)) vi::DisableTypingControls();
+        const bool padDriving = menu->IsOpen() && lastPad && NowMs() - lastPad < 3000;
+        if (typing || (padDriving && t.settings.pad == 0)) vi::DisableTypingControls();
+        else if (padDriving) vi::DisablePadControls();  // Settings > Controller: Keep driving
 
         if (const std::string hello = t.StartupText(); !hello.empty()) {  // "Chiev VI is running: press F4", above the status pill
             ui::DrawCmd bg, d;

@@ -735,9 +735,9 @@ inline constexpr const char* kSpawnBlocked = "the ped is not created (flags zero
 // 64-bit key: with the 32-bit hash the creation fails its model check and completes at once with no entity.
 inline constexpr const char* kSpawnChecked = "2026-11-26: ped and object creation through the script wrappers completes with the new entity once the task is pinned (ABI 1.7) and the model is the full 64-bit key";
 
-enum class Category { Player, Police, Appearance, Gym, Weapons, Vehicle, Tuning, Spawn, Teleport, Time, Weather, World, Misc, Beta, Count };
+enum class Category { Player, Police, Appearance, Gym, Animations, Weapons, Vehicle, Tuning, Spawn, Teleport, Time, Weather, World, Misc, Beta, Count };
 inline const char* CategoryName(Category c) {
-    static const char* n[] = {"PLAYER", "POLICE", "APPEARANCE", "BODY AND GYM", "WEAPONS", "VEHICLE", "TUNING", "SPAWN", "TELEPORT", "TIME", "WEATHER", "WORLD", "MISC", "BETA TEST"};
+    static const char* n[] = {"PLAYER", "POLICE", "APPEARANCE", "BODY AND GYM", "ANIMATIONS", "WEAPONS", "VEHICLE", "TUNING", "SPAWN", "TELEPORT", "TIME", "WEATHER", "WORLD", "MISC", "BETA TEST"};
     return n[static_cast<int>(c)];
 }
 
@@ -797,6 +797,8 @@ struct Settings {
     bool ownSpawned = true;          // Vehicles: a new vehicle is marked as the player's, not stolen (no wanted level, no tracker)
     int keyboard = 1;                // while the menu is open: 0 the game still gets every key, 1 the menu's keys
                                      // (numpad, F4) are hidden from the game, 2 the whole keyboard is
+    int pad = 0;                     // while a controller drives the menu: 0 the character stops (sticks and
+                                     // triggers held back too), 1 keep driving (only the menu's buttons are)
     bool typeSearch = false;         // letters and digits typed on a vehicle list search it (off: the numpad only moves)
     bool rememberMods = true;        // Settings > Remember my mods: kept toggles switch back on at the next start
                                      // (trainer_settings.txt remember_mods; the toggles are in trainer_mods.txt)
@@ -944,19 +946,18 @@ public:
     // game is confirmed, what did nothing or is not wanted leaves the menu.
     // Beta test page: features not tried in game yet, on their own page until they are. A feature listed here
     // leaves its usual page (and is shown even when the play test hid it); once it works, take it off the list.
-    static constexpr const char* kBeta[] = {
-        // people: the extra creation ticks of the core (2026-12-07)
-        "spawn.pedcopy", "spawn.ped", "spawn.clone", "spawn.other",
-        // from the other menus (2026-12-07)
-        "npc.freeze", "npc.unfreeze", "npc.attack", "npc.handsup", "npc.kill", "npc.launch", "world.riot", "world.freezetraffic",
-        "player.ghost", "veh.speedo", "veh.speedounit", "tp.undo", "weapon.saveloadout", "weapon.loadloadout",
+    // 2026-12-08: everything left on it worked in game (spawn people, undo teleport, become someone, factory versions):
+    // all back on their own pages. The list is kept for the next new features.
+    static constexpr const char* kBeta[] = {"",
+        // (spawn people, undo teleport, become someone, factory versions passed the test of 2026-12-08)
+        // (nearest person, riot, freeze traffic, ghost mode, speedometer, weapon loadouts passed the test of 2026-12-08)
         // become another ped, Kerosene's method (2026-12-07)
-        "player.becomeas", "player.becomenear", "player.becomestory",
-        // animations, Kerosene's scenario list (2026-12-07)
-        "anim.target", "anim.method", "anim.enter", "anim.stop", "anim.replay", "anim.random", "anim.list",
+        // (animations passed the test of 2026-12-08: their own page now)
         // v0.6 (2026-12-08): Kerosene 0.9 and Menyoo DX12's list
         // (first person, weather, super punch, six stars, launch, fill clip and clear spare passed the test of 2026-12-08)
-        "veh.policever", "veh.nextpreset", "player.undressplace", "player.stayundressed", "player.clothesback"};
+        // (police versions, clothes in place passed the test of 2026-12-08)
+        };
+        // v0.65: sky colour passed the test of 2026-12-08; the rainbomizer was taken out at the user's request
     // Rows moved to another page than the one they are declared on.
     void ApplyMoves() {
         static const std::pair<const char*, Category> kMoves[] = {
@@ -1021,12 +1022,8 @@ public:
             {"spawn.vehicle", "the Vehicles page spawns vehicles"},
             {"spawn.vehiclecopy", "the Vehicles page spawns vehicles"},
             {"spawn.collectvehicles", "the Vehicles page spawns vehicles"},
-            {"spawn.ped", "the game refuses people made from the menu"},
-            {"spawn.pedcopy", "the game refuses people made from the menu"},
-            {"spawn.clone", "the game refuses people made from the menu"},
             {"spawn.object", "the game refuses objects made from the menu"},
             {"spawn.objectcopy", "the game refuses objects made from the menu"},
-            {"spawn.other", "the game refuses people made from the menu"},
             {"spawn.character", "story characters have no handle the menu can use"},
             {"spawn.charspawn", "story characters have no handle the menu can use"},
             {"spawn.charlist", "story characters have no handle the menu can use"},
@@ -1075,6 +1072,9 @@ public:
             if (Feature* f = Find(id); f && !f->checked) f->checked = "worked in the 2026-12-06 larp 1.1.8 retest";
 
         if (Feature* f = Find("body.method"); f && !f->hidden) f->hidden = "a test switch, not for players";
+        // The full list (all 166 weathers) is "Weather" now; the old short list and its hold left the menu (2026-12-08).
+        for (const char* id : {"weather.type", "weather.hold"})
+            if (Feature* f = Find(id); f && !f->hidden) f->hidden = "replaced by the full weather list";
         if (!BecomeOn())
             for (const char* id : {"player.become", "player.becomeback"})
                 if (Feature* f = Find(id); f && !f->hidden) f->hidden = "turned on by SHVI_EXPERIMENTAL_BECOME=1";
@@ -2156,6 +2156,20 @@ public:
         A::SET_ENTITY_COORDS(c.ped, V(p.x, p.y, launchZ_), true, false, false, false, -1.0f);
         launchSpeed_ -= 9.8f * dt;
     }
+    void SpawnPoliceVersion(int i) {
+        if (i < 0 || i >= static_cast<int>(std::size(kPoliceCars))) return;
+        const Ctx& c = ctx_;
+        const PoliceCar& p = kPoliceCars[i];
+        int count = 0;
+        while (count < 6 && p.presets[count]) ++count;
+        if (!count) return;
+        policePreset_ = p.presets[policeNext_[i] % count];
+        policeNext_[i] = (policeNext_[i] + 1) % count;  // each spawn takes the next one
+        policeModel_ = p.model;
+        policeUntil_ = c.nowMs + 20000;
+        policeOld_ = c.inVehicle ? c.veh : Ref{};
+        CheatVehicle(p.model);
+    }
     void StepPolicePreset(const Ctx& c) {
         if (!policePreset_) return;
         if (c.nowMs > policeUntil_) { policePreset_ = 0; Log("trainer: police version: no new car to fit within 20 s"); return; }
@@ -2165,6 +2179,79 @@ public:
         std::snprintf(b, sizeof(b), "trainer: police version: preset 0x%08X applied", policePreset_);
         Log(b);
         policePreset_ = 0;
+    }
+    // ---- Map blips (Kerosene 0.9 visuals.cpp and engine::blips, MIT): the game's own blips on the minimap and pause
+    // map, one per nearby person or vehicle, pinned to it so the game moves it (and removes it when it goes).
+    // Made a few per pass so switching on never hitches; removed for what leaves the radius.
+    static constexpr const char* kBlipStyles[][2] = {
+        {"Friendly (light blue)", "blip_style_friendly"}, {"Police (dark blue)", "blip_style_cop_persistent"},
+        {"Hostile (dark red)", "blip_style_heat_vehicle"}, {"Companion (teal)", "blip_style_companion"},
+        {"Objective (pink)", "blip_style_objective"}, {"Activity (lavender)", "blip_style_activity"},
+        {"Store (white)", "blip_style_store"}, {"Dead (black)", "blip_style_dead"}};
+    struct MapBlip { Ref e; std::int32_t id; };
+    std::vector<MapBlip> mapBlips_[2];  // [0] people, [1] vehicles
+    int blipStyle_ = 0;
+    static void RemoveMapBlip(std::int32_t& id) {
+        if (!id) return;
+        alignas(16) std::uint64_t cell[2] = {static_cast<std::uint32_t>(id), 0};  // by pointer, a 16-byte cell
+        A::REMOVE_BLIP(shvi_p2u(cell));
+        id = 0;
+    }
+    void ClearMapBlips(int which) {
+        for (MapBlip& b : mapBlips_[which]) RemoveMapBlip(b.id);
+        mapBlips_[which].clear();
+    }
+    void SyncMapBlips(const Ctx& c, int which) {
+        auto& list = mapBlips_[which];
+        const std::vector<Ref> near = Nearby(c, which ? SHVI_ENTITY_VEHICLE : SHVI_ENTITY_PED, 150.0f, true);
+        const std::size_t keep = std::min<std::size_t>(near.size(), 40);
+        auto wanted = [&](const Ref& e) {
+            for (std::size_t i = 0; i < keep; ++i)
+                if (Same(near[i], e)) return true;
+            return false;
+        };
+        for (MapBlip& b : list)
+            if (!wanted(b.e) || !A::DOES_ENTITY_EXIST(b.e) || !A::DOES_BLIP_EXIST(b.id)) RemoveMapBlip(b.id);
+        list.erase(std::remove_if(list.begin(), list.end(), [](const MapBlip& b) { return !b.id; }), list.end());
+        const std::uint32_t style = HashName32(kBlipStyles[blipStyle_][1]);
+        int made = 0;
+        for (std::size_t i = 0; i < keep && made < 6; ++i) {
+            const Ref& e = near[i];
+            if (std::any_of(list.begin(), list.end(), [&](const MapBlip& b) { return Same(b.e, e); })) continue;
+            if (which == 0 && A::IS_PED_A_PLAYER(e)) continue;
+            std::int32_t id = A::BLIP_ADD_FOR_COORDS(style, A::GET_ENTITY_COORDS(e, false));
+            if (!id) continue;
+            const std::int32_t got = shvi::nativedb::_UNNAMED::_0x62918CED7CBC0752(id, e, static_cast<std::int32_t>(0x48C76438u), 0, true);  // follow it
+            if (got != 0 && got != -1) id = got;
+            if (!A::DOES_BLIP_EXIST(id)) continue;
+            list.push_back({e, id});
+            ++made;
+        }
+    }
+    // Sky colour (Menyoo DX12 v3.1.6-v3.1.8, MIT; the core's VI_SKY_COLOR): a tint over the sky, haze, night sky and moon.
+    static constexpr struct { const char* label; float r, g, b; } kSkyColours[] = {
+        {"Game's own", 0, 0, 0},      {"Sunset red", 1.2f, 0.25f, 0.15f}, {"Orange", 1.2f, 0.6f, 0.1f},
+        {"Pink", 1.2f, 0.4f, 0.8f},   {"Purple", 0.7f, 0.25f, 1.2f},      {"Deep blue", 0.1f, 0.3f, 1.3f},
+        {"Toxic green", 0.3f, 1.2f, 0.2f}, {"Gold", 1.2f, 0.95f, 0.3f},   {"Grey", 0.5f, 0.5f, 0.5f},
+        {"Black", 0.0f, 0.0f, 0.0f}};
+    void AddSkyRow() {
+        std::vector<std::string> names;
+        for (const auto& s : kSkyColours) names.emplace_back(s.label);
+        ChoiceList(Category::Weather, "weather.skycolour", "Sky colour", {"VI_SKY_COLOR"}, names, [this](Ctx&, Feature& f) {
+            if (f.i < 0 || f.i >= static_cast<int>(std::size(kSkyColours))) return;
+            const auto& s = kSkyColours[f.i];
+            const std::int32_t r = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_SKY_COLOR"), f.i ? 1 : 0, s.r, s.g, s.b);
+            char b[80];
+            std::snprintf(b, sizeof(b), "trainer: sky colour %s -> %d", s.label, static_cast<int>(r));
+            Log(b);
+            if (r < 0) Notify("Sky colour is not available (shvi.log says why).");
+        });
+    }
+    void AddBlipRows() {
+        using C = Category;
+        AddSkyRow();
+        // Map blips were taken out on 2026-12-08: the game crashed with them on.
+        // The rainbomizer rows were taken out on 2026-12-08 at the user's request (the core keeps VI_RAINBOMIZER).
     }
     void AddBetaRows09() {
         using C = Category;
@@ -2187,7 +2274,7 @@ public:
             std::vector<std::string> names;
             static const char* const kGroups[] = {"", " (classic)", " (winter)", " (spring)", " (summer)", " (autumn)", " (mission)"};
             for (const WeatherType& w : kAllWeathers) names.push_back(std::string(w.label) + kGroups[w.group]);
-            ChoiceList(C::Weather, "weather.every", "Every weather type", {"SET_WEATHER_TYPE"}, names, [this](Ctx&, Feature& f) {
+            ChoiceList(C::Weather, "weather.every", "Weather", {"SET_WEATHER_TYPE"}, names, [this](Ctx&, Feature& f) {
                 if (f.i < 0 || f.i >= static_cast<int>(std::size(kAllWeathers))) return;
                 weatherWant_ = HashName32(kAllWeathers[f.i].id);
                 SetWeatherNow(weatherWant_);
@@ -2250,19 +2337,10 @@ public:
         {
             std::vector<std::string> names;
             for (const PoliceCar& p : kPoliceCars) names.push_back(p.name);
-            ChoiceList(C::Vehicle, "veh.policever", "Spawn police / service version", {"_APPLY_VEHICLE_PRESET_BY_HASH"},
-                       names, [this](Ctx& c, Feature& f) {
-                if (f.i < 0 || f.i >= static_cast<int>(std::size(kPoliceCars))) return;
-                const PoliceCar& p = kPoliceCars[f.i];
-                int count = 0;
-                while (count < 6 && p.presets[count]) ++count;
-                policePreset_ = p.presets[policeNext_[f.i] % count];
-                policeNext_[f.i] = (policeNext_[f.i] + 1) % count;  // each spawn takes the next one
-                policeModel_ = p.model;
-                policeUntil_ = c.nowMs + 20000;
-                policeOld_ = c.inVehicle ? c.veh : Ref{};
-                CheatVehicle(p.model);
-            });
+            // Pick first, then spawn (changing the pick spawned a car each time, 2026-12-08).
+            ChoiceList(C::Vehicle, "veh.policever", "Police / service version", {"_APPLY_VEHICLE_PRESET_BY_HASH"}, names, [](Ctx&, Feature&) {});
+            Action(C::Vehicle, "veh.policespawn", "Spawn it", {"_APPLY_VEHICLE_PRESET_BY_HASH"},
+                   [this](Ctx&, Feature&) { SpawnPoliceVersion(Find("veh.policever")->i); });
         }
         Action(C::Vehicle, "veh.nextpreset", "Next factory version of this car", {"_GET_POSSIBLE_PRESETS_FOR_VEHICLE", "_APPLY_VEHICLE_PRESET_BY_HASH"},
                [this](Ctx& c, Feature&) {
@@ -2280,6 +2358,11 @@ public:
             static int next = 0;
             const std::uint32_t pick = presets[static_cast<std::size_t>(next++) % presets.size()];
             A::_APPLY_VEHICLE_PRESET_BY_HASH(c.veh, static_cast<std::int32_t>(pick));
+            {
+                char b[160];
+                std::snprintf(b, sizeof(b), "trainer: factory version: %zu preset(s) for this kit, 0x%08X applied", presets.size(), pick);
+                Log(b);
+            }
             Notify("Version " + std::to_string((next - 1) % static_cast<int>(presets.size()) + 1) + " of " + std::to_string(presets.size()) + ".");
         });
         // ---- Clothes in place (Kerosene 0.9.2: the game's own MetaPed removal and dressing, no respawn)
@@ -2545,10 +2628,7 @@ public:
                        AU::_0x077EC09603F21411(kState[f.i < 0 || f.i > 5 ? 0 : f.i], false);
                    }).guess = true;
         // Misc > Vision.
-        Toggle(C::Misc, "misc.nightvision", "Night vision", {"_0x2F40D851A5AE175E"}, Hold::None,
-               [](Ctx&, Feature& f) { AU::_0x2F40D851A5AE175E(f.on); }).guess = true;
-        Toggle(C::Misc, "misc.thermal", "Thermal vision", {"_0xC9A1158E603136A2"}, Hold::None,
-               [](Ctx&, Feature& f) { AG::_0xC9A1158E603136A2(f.on); }).guess = true;
+        // Night and thermal vision were taken out for good on 2026-12-08 (neither the guessed natives nor the game's setters worked).
         // Spawn > Squad.
         ChoiceList(C::Spawn, "spawn.squadmodel", "Squad model", {}, {"A copy of you", "The model listed above"}, [](Ctx&, Feature&) {});
         Toggle(C::Spawn, "spawn.squadinvincible", "Bodyguards cannot be killed", {"SET_ENTITY_INVINCIBLE", "DOES_ENTITY_EXIST"}, Hold::None,
@@ -2645,7 +2725,9 @@ public:
         Action(C::Appearance, "player.wardwear", "Wear this item", {"VI_PED_EQUIP_METAPED_ITEM"}, [this](Ctx&, Feature&) {
             const int i = Find("player.warditem")->i;
             if (i < 0 || i >= static_cast<int>(wardIndex_.size())) { Notify("List the items first."); return; }
-            WearItem(kMenyooWardrobe[wardIndex_[static_cast<std::size_t>(i)]], false, "Item on.");
+            // Fitted alone (not stacked) it replaced the whole look: only the beard was left (seen in game 2026-12-08).
+            const MenyooItem& it = kMenyooWardrobe[wardIndex_[static_cast<std::size_t>(i)]];
+            if (!WearFromWardrobe(it.item)) WearItem(it, true, "Item on.");
         }).guess = true;
         ChoiceList(C::Appearance, "player.tatzone", "Tattoo zone", {"VI_PED_EQUIP_METAPED_ITEM"}, Groups(kMenyooTattoos),
                    [this](Ctx&, Feature&) { ListItems(kMenyooTattoos, "player.tatzone", "player.tattoo", tatIndex_); });
@@ -3113,7 +3195,8 @@ public:
             {C::Player, "Emotes", {"player.handsup", "player.cower", "player.scenario", "player.stopemote"}},
             {C::Player, "Fun", {"player.superpunch", "player.launch", "player.skydive", "player.shockwave", "player.forcefield"}},
             {C::Player, "Money", {"player.cashfill", "player.cashfill.lucia", "player.banklevel", "player.bankfill"}},
-            {C::Player, "Story", {"player.bringsecond", "player.stoptasks"}},
+            {C::Player, "Story", {"player.storytake", "player.storyswitch", "player.bringsecond", "player.stoptasks"}},
+            {C::Appearance, "Become someone", {"player.becomeas", "player.becomenear", "player.becomestory"}},
             {C::Appearance, "Outfits", {"player.outfitread", "player.outfitsave", "player.outfitscan", "player.outfits",
                   "player.outfitwear", "player.outfitjason", "player.outfitjasonwear", "player.outfitlucia",
                   "player.outfitluciawear", "player.outfitrandom"}},
@@ -3195,20 +3278,16 @@ public:
             {C::Weather, "Rain, snow and storms", {"weather.rain", "weather.rainfx", "weather.snow", "weather.lightning"}},
             {C::Weather, "Wind", {"weather.wind", "weather.winddir", "weather.windlevel"}},
             {C::Misc, "First person", {"player.firstperson", "player.firstpersonveh", "misc.firstperson", "misc.fpfov", "misc.fpheight"}},
-            {C::Misc, "Vision", {"misc.nightvision", "misc.thermal"}},
             {C::Misc, "Screen and sound", {"misc.camshake", "misc.stopshake", "misc.clearfx", "misc.tcstrength", "misc.radionext"}},
             {C::Misc, "Logging", {"misc.logpos", "misc.logmodel", "misc.logcash", "misc.character", "misc.probe", "misc.counts"}},
-            {C::Beta, "Police and service cars", {"veh.policever", "veh.nextpreset"}},
-            {C::Beta, "Clothes in place", {"player.undressplace", "player.stayundressed", "player.clothesback"}},
-            {C::Beta, "Become someone", {"player.becomeas", "player.becomenear", "player.becomestory"}},
-            {C::Beta, "Animations", {"anim.target", "anim.method", "anim.enter", "anim.stop", "anim.replay", "anim.random",
+            {C::Weather, "Sky", {"weather.skycolour"}},
+            {C::Vehicle, "Police and service version", {"veh.policever", "veh.policespawn"}},
+            {C::Vehicle, "Factory versions", {"veh.nextpreset"}},
+            {C::Appearance, "Clothes in place", {"player.undressplace", "player.stayundressed", "player.clothesback"}},
+            {C::Animations, "Animations", {"anim.target", "anim.method", "anim.enter", "anim.stop", "anim.replay", "anim.random",
                   "anim.list"}},
-            {C::Beta, "Player", {"tp.undo"}},
-            {C::Beta, "Weapons", {"weapon.saveloadout", "weapon.loadloadout"}},
-            {C::Beta, "Vehicle", {"veh.speedo", "veh.speedounit"}},
-            {C::Beta, "Spawn people", {"spawn.pedcopy", "spawn.ped", "spawn.clone", "spawn.other"}},
-            {C::Beta, "Nearest person", {"npc.freeze", "npc.unfreeze", "npc.attack", "npc.handsup", "npc.kill", "npc.launch"}},
-            {C::Beta, "World", {"world.riot", "world.freezetraffic"}},
+            {C::Teleport, "Undo", {"tp.undo"}},
+            {C::Spawn, "Spawn people", {"spawn.pedcopy", "spawn.ped", "spawn.clone", "spawn.other"}},
         };
         std::vector<std::pair<const char*, Feature*>> out;
         std::vector<const Feature*> placed;
@@ -3269,11 +3348,12 @@ public:
         becomeWho_ = nullptr;  // the previous menu's pages are gone
         becomeGroups_.clear();
         becomeState_ = 0;
-        static const char* const kTitles[] = {"Player", "Police", "Appearance", "Body and gym", "Weapons", "Vehicle", "Tuning", "Spawn", "Teleport", "Time", "Weather", "World", "Misc", "Beta test"};
+        static const char* const kTitles[] = {"Player", "Police", "Appearance", "Body and gym", "Animations", "Weapons", "Vehicle", "Tuning", "Spawn", "Teleport", "Time", "Weather", "World", "Misc", "Beta test"};
         static const char* const kHints[] = {"Health, abilities, movement",
                                              "Never wanted, wanted level, the police",
                                              "Change your look: people around you, the other character, saved looks",
                                              "Body shape: muscle and weight, part by part",
+                                             "Sit, smoke, dance and more: on you or the people near you",
                                              "Ammo, weapon collections, equip",
                                              "The vehicle you are in: repair, driving, lights, doors",
                                              "Performance parts, paint, extras and tyre smoke for the car you are in",
@@ -3289,6 +3369,7 @@ public:
         // Spawn vehicle first: the game's own catalog, by kind then make, each list searchable by typing.
         {
             Page& cars = menu.AddPage("Spawn vehicle");
+            cars.Flat();  // one list under its headings, no tabs (2026-12-08)
             menu.Root().Submenu("Spawn vehicle", cars).Icon("icons/spawnvehicle").Hint("Every vehicle of the game: cars, bikes, boats, aircraft...");
             BuildVehiclePages(menu, cars);
         }
@@ -3302,18 +3383,26 @@ public:
             if (!shown) continue;  // nothing on it can run: not listed
             char count[32];
             std::snprintf(count, sizeof(count), "%d", shown);
-            static const char* const kIcons[] = {"player", "police", "appearance", "gym", "weapons", "vehicle", "tuning", "spawn",
+            static const char* const kIcons[] = {"player", "police", "appearance", "gym", "animations", "weapons", "vehicle", "tuning", "spawn",
                                                  "teleport", "time", "weather", "world", "misc", "beta"};
             static_assert(std::size(kIcons) == static_cast<std::size_t>(Category::Count), "one icon a category");
             menu.Root().Submenu(kTitles[c], *pages[c]).Icon(std::string("icons/") + kIcons[c]).Tag(count, kTagCount).Hint(kHints[c]);
         }
+        Page& plugins = menu.AddPage("PLUGINS");
+        BuildPluginsPage(plugins);
+        menu.Root().Submenu("Plugins", plugins).Icon("icons/misc").Hint("Other mods Chiev VI installs and opens: Modmee Character Editor");
         menu.Root().Submenu("Settings", set).Icon("icons/settings").Hint("Menu size, re-apply interval, status line");
         for (int c = 0; c < static_cast<int>(Category::Count); ++c) {
         const char* pending = nullptr;  // a section whose first features were left out or moved
+        const bool appearance = static_cast<Category>(c) == Category::Appearance;
+        if (appearance)  // 2026-12-08: Appearance opens on Become someone, the Character Editor on top of it
+            pages[c]->Section("Become someone").Button("Character Editor (By Modmee)", [this] { OpenModmee(); }).Icon("icons/appearance")
+                .TagFn([this] { return ModmeeStatus(); })
+                .Hint("Modmee's editor (by Modmee, with Z-ROX by KLVS and Z-ROX). Your story character only. Esc closes it.");
         for (const auto& entry : Ordered(static_cast<Category>(c))) {
             Feature* fp = entry.second;
             Feature& f = *fp;
-            if (entry.first) pending = entry.first;
+            if (entry.first) pending = appearance && std::string_view(entry.first) == "Become someone" ? nullptr : entry.first;
             if (!f.available || f.hidden) continue;
             // Weapons by category: a list per group, Enter gives that weapon (2026-12-04: easier than one long list)
             if (f.id == "weapon.give") continue;  // each weapon row gives it
@@ -3446,7 +3535,9 @@ public:
             .Hint("0.6 to 1.6 times the normal size. Kept for the next sessions.")
             .Choice("Keyboard while the menu is open", &settings.keyboard,
                     {"The game gets every key", "Menu keys stay in the menu", "Whole keyboard stays in the menu"}, [this] { SaveSettings(); })
-            .Hint("Menu keys: the numpad no longer works the car (turn signals) while the menu is open. A controller is never blocked.")
+            .Hint("Menu keys: the numpad no longer works the car (turn signals) while the menu is open.")
+            .Choice("Controller while the menu is open", &settings.pad, {"Character stops", "Keep driving"}, [this] { SaveSettings(); })
+            .Hint("Keep driving: only D-pad, A, B, X, Y, LB and RB go to the menu; the sticks and triggers still steer, accelerate and brake.")
             .Toggle("Type to search vehicle lists", &settings.typeSearch, [this] { SaveSettings(); })
             .Hint("Off: the numpad only moves. On: letters and digits search the list (and may move you).")
             .Toggle("Remember my mods", &settings.rememberMods, [this] { SaveSettings(); })
@@ -3789,7 +3880,179 @@ private:
     struct Outfit {
         std::uint32_t hash = 0;
         std::string label;
+        std::uint32_t who = 0;              // the story character whose wardrobe the pieces are from
+        std::vector<std::uint32_t> items;   // worn wardrobe pieces ("wear" lines); empty: a story outfit hash
     };
+    // ---- the story characters' wardrobe (Kerosene wardrobe.cpp, MIT): Jason's and Lucia's clothes are inventory items
+    //   root - character (item 0x4F31C2D3) - wardrobe (0x350BCC77 in slot 0x3DABBFA7) - every piece they own, +0x28 = worn.
+    // A saved outfit is the list of worn pieces; wearing it flips the worn flags and dresses the ped in the result.
+    struct WardItem {
+        std::uint32_t item = 0, slot = 0;
+        bool worn = false;
+        std::uint64_t guid[2] = {};
+    };
+    static bool WardBody(std::uint32_t item) { return item == 0x28B9713Fu || item == 0xF31883A7u; }
+    struct alignas(16) WardRec {
+        std::uint8_t b[128] = {};
+        std::uint32_t U32(int o) const { std::uint32_t v; std::memcpy(&v, b + o, 4); return v; }
+        std::uint32_t Item() const { return U32(0x10); }
+        std::uint32_t Kids() const { return U32(0x38); }
+        bool HasParent() const { return (U32(0x14) | U32(0x18) | U32(0x1C) | U32(0x20)) != 0; }
+    };
+    static bool WardGet(std::int32_t inv, const void* guid, WardRec* r) {
+        *r = WardRec{};
+        return shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("INVENTORY_GET_INVENTORY_ITEM"), inv, shvi_p2u(guid), shvi_p2u(r->b), 0) != 0;
+    }
+    static bool WardChild(std::int32_t inv, const void* guid, int i, WardRec* r) {
+        *r = WardRec{};
+        return shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("_INVENTORY_GET_INVENTORY_ITEM_CHILD"), inv, shvi_p2u(guid), i, shvi_p2u(r->b)) != 0;
+    }
+    // What the story character `who` owns and wears, read from the ped's inventory.
+    bool ReadWardrobe(const Ref& ped, std::uint32_t who, std::int32_t* invOut, std::vector<WardItem>* out, std::string* why) {
+        out->clear();
+        const std::int32_t inv = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("_INVENTORY_GET_INVENTORY_ID_FROM_PED"), ped.lo, ped.hi);
+        *invOut = inv;
+        if (inv == -1) { *why = "only Jason and Lucia have a wardrobe"; return false; }
+        alignas(16) std::uint64_t zero[4] = {}, g[4] = {};
+        if (!shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("INVENTORY_GET_GUID_FROM_ITEMID"), inv, shvi_p2u(zero), 0x350BCC77u, 0x3DABBFA7u,
+                                        shvi_p2u(g))) { *why = "no wardrobe in this character's inventory"; return false; }
+        WardRec r;
+        for (int up = 0; up < 8 && WardGet(inv, g, &r) && r.HasParent(); ++up) std::memcpy(g, r.b + 0x14, 16);
+        WardRec root;
+        if (!WardGet(inv, g, &root)) { *why = "the inventory can't be read"; return false; }
+        const std::uint32_t body = who == 0xD058819Fu ? 0xF31883A7u : 0x28B9713Fu;  // Lucia's body item, else Jason's
+        std::vector<WardItem> first;
+        for (std::uint32_t i = 0; i < root.Kids() && i < 64; ++i) {
+            WardRec c;
+            if (!WardChild(inv, g, static_cast<int>(i), &c) || c.Item() != 0x4F31C2D3u) continue;
+            for (std::uint32_t j = 0; j < c.Kids() && j < 256; ++j) {
+                WardRec w;
+                if (!WardChild(inv, c.b, static_cast<int>(j), &w) || w.Item() != 0x350BCC77u) continue;
+                std::vector<WardItem> items;
+                bool mine = false;
+                for (std::uint32_t n = 0; n < w.Kids() && n < 8192; ++n) {
+                    WardRec e;
+                    if (!WardChild(inv, w.b, static_cast<int>(n), &e)) continue;
+                    WardItem o;
+                    o.item = e.Item();
+                    o.worn = e.b[0x28] != 0;
+                    o.slot = e.U32(0x24);
+                    std::memcpy(o.guid, e.b, 16);
+                    mine |= o.item == body;
+                    items.push_back(o);
+                }
+                if (mine) { *out = std::move(items); return true; }
+                if (first.empty()) first = std::move(items);
+            }
+        }
+        if (first.empty()) { *why = "no character wardrobe found"; return false; }
+        *out = std::move(first);
+        return true;
+    }
+    static void WardEquip(std::int32_t inv, const std::uint64_t guid[2], bool on) {
+        alignas(16) std::uint64_t g[4] = {guid[0], guid[1], 0, 0};
+        shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("_INVENTORY_EQUIP_ITEM_WITH_GUID"), inv, shvi_p2u(g), on ? 1 : 0, 0u);
+    }
+    // Dresses the ped in every piece the wardrobe says is worn (the game replaces the whole look with what it's given).
+    std::int32_t DressFromWardrobe(const std::vector<WardItem>& items) {
+        std::vector<std::uint32_t> pieces;
+        for (const WardItem& w : items)
+            if (w.worn && !WardBody(w.item) && pieces.size() < 64) pieces.push_back(w.item);
+        if (pieces.empty() || !exists_("VI_METAPED_DRESS")) return -1;
+        return shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_METAPED_DRESS"), ctx_.ped.lo, ctx_.ped.hi, shvi_p2u(pieces.data()),
+                                          static_cast<std::int32_t>(pieces.size()));
+    }
+    // A wardrobe piece put on through Jason's or Lucia's wardrobe: the piece worn in its slot comes off, the new one goes
+    // on, and the ped is dressed in the whole result. False: not a story character or the piece isn't owned.
+    bool WearFromWardrobe(std::uint32_t item) {
+        const std::uint32_t me = MyCharacter();
+        if (me != 0x072B3FF4u && me != 0xD058819Fu) return false;
+        std::int32_t inv = -1;
+        std::vector<WardItem> items;
+        std::string why;
+        if (!ReadWardrobe(ctx_.ped, me, &inv, &items, &why)) return false;
+        WardItem* piece = nullptr;
+        for (WardItem& w : items)
+            if (w.item == item && (!piece || w.worn)) piece = &w;
+        if (!piece) return false;
+        for (WardItem& w : items)
+            if (w.worn && &w != piece && w.slot == piece->slot && !WardBody(w.item)) { WardEquip(inv, w.guid, false); w.worn = false; }
+        if (!piece->worn) WardEquip(inv, piece->guid, true);
+        piece->worn = true;
+        const std::int32_t r = DressFromWardrobe(items);
+        char b[120];
+        std::snprintf(b, sizeof(b), "trainer: wardrobe piece 0x%08X on (slot 0x%08X), dress -> %d", item, piece->slot, static_cast<int>(r));
+        Log(b);
+        Notify(r == 1 ? "Item on." : "Item changed in the wardrobe; it shows the next time your character is dressed.");
+        return true;
+    }
+    void SaveWornOutfit() {
+        LoadOutfits();
+        const std::uint32_t me = MyCharacter();
+        std::int32_t inv = -1;
+        std::vector<WardItem> items;
+        std::string why;
+        if (!ReadWardrobe(ctx_.ped, me, &inv, &items, &why)) { Notify("Can't read your clothes: " + why); return; }
+        Outfit o;
+        o.who = me;
+        for (const WardItem& w : items)
+            if (w.worn && !WardBody(w.item)) o.items.push_back(w.item);
+        if (o.items.empty()) { Notify("You aren't wearing anything to save"); return; }
+        std::sort(o.items.begin(), o.items.end());
+        for (const Outfit& x : outfits_)
+            if (x.who == o.who && x.items == o.items) { Notify("This outfit is already saved"); return; }
+        char label[96];
+        std::snprintf(label, sizeof(label), "%s, saved %zu", CharacterName(me), outfits_.size() + 1);
+        o.label = label;
+        outfits_.push_back(o);
+        const std::string path = OutfitsFile();
+        if (!path.empty())
+            if (std::FILE* f = std::fopen(path.c_str(), "a")) {
+                std::fprintf(f, "wear 0x%08X ", o.who);
+                for (std::size_t k = 0; k < o.items.size(); ++k) std::fprintf(f, "%s%08X", k ? "," : "", o.items[k]);
+                std::fprintf(f, " %s\n", o.label.c_str());
+                std::fclose(f);
+            }
+        RefreshOutfitChoice();
+        char b[160];
+        std::snprintf(b, sizeof(b), "Outfit saved: %s (%zu pieces)", label, o.items.size());
+        Notify(b);
+        Log(std::string("trainer: ") + b);
+    }
+    void WearWornOutfit(const Outfit& o) {
+        const std::uint32_t me = MyCharacter();
+        if (me != o.who) { Notify(std::string("This outfit is ") + CharacterName(o.who) + "'s: play as them to wear it"); return; }
+        std::int32_t inv = -1;
+        std::vector<WardItem> items;
+        std::string why;
+        if (!ReadWardrobe(ctx_.ped, me, &inv, &items, &why)) { Notify("Can't read your clothes: " + why); return; }
+        // A story outfit (a mission jumpsuit) would win over the wardrobe: cleared first, as Kerosene does.
+        if (A::_GET_PERSCHAR_OUTFIT(me)) A::_SET_PERSCHAR_OUTFIT(me, 0);
+        auto wanted = [&](std::uint32_t id) { return std::binary_search(o.items.begin(), o.items.end(), id); };
+        int off = 0, on = 0, missing = 0;
+        for (const WardItem& w : items)
+            if (w.worn && !WardBody(w.item) && !wanted(w.item)) { WardEquip(inv, w.guid, false); ++off; }
+        for (std::uint32_t id : o.items) {
+            const WardItem* found = nullptr;
+            for (const WardItem& w : items)
+                if (w.item == id && (!found || w.worn)) found = &w;
+            if (!found) { ++missing; continue; }
+            if (!found->worn) { WardEquip(inv, found->guid, true); ++on; }
+        }
+        // The worn flags don't change the mesh: the ped is dressed in the pieces it now wears.
+        std::vector<std::uint32_t> pieces(o.items.begin(), o.items.end());
+        if (pieces.size() > 64) pieces.resize(64);
+        std::int32_t r = -1;
+        if (exists_("VI_METAPED_DRESS"))
+            r = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_METAPED_DRESS"), ctx_.ped.lo, ctx_.ped.hi, shvi_p2u(pieces.data()),
+                                           static_cast<std::int32_t>(pieces.size()));
+        char b[200];
+        std::snprintf(b, sizeof(b), "trainer: outfit %s: %d off, %d on, %d no longer owned, dress -> %d", o.label.c_str(), off, on, missing,
+                      static_cast<int>(r));
+        Log(b);
+        if (r == 1) Notify("Wearing " + o.label + (missing ? " (some pieces aren't in the wardrobe any more)" : ""));
+        else Notify(o.label + ": changed in the wardrobe; it shows the next time your character is dressed");
+    }
     std::vector<Outfit> outfits_;
     std::string OutfitsFile() const {
         const std::size_t slash = looksFile_.find_last_of("\\/");
@@ -3800,11 +4063,23 @@ private:
         const std::string path = OutfitsFile();
         if (path.empty()) return;
         if (std::FILE* f = std::fopen(path.c_str(), "r")) {
-            char line[160];
+            char line[1600];
             while (std::fgets(line, sizeof(line), f)) {
                 unsigned h = 0;
                 char label[128] = {};
-                if (std::sscanf(line, "0x%x %127[^\r\n]", &h, label) >= 1 && h) outfits_.push_back({h, label});
+                if (std::sscanf(line, "0x%x %127[^\r\n]", &h, label) >= 1 && h) { outfits_.push_back({h, label}); continue; }
+                // "wear 0xCHARACTER piece,piece,... label": worn wardrobe pieces
+                unsigned who = 0;
+                char list[1400] = {};
+                if (std::sscanf(line, "wear 0x%x %1399[0-9A-Fa-f,] %127[^\r\n]", &who, list, label) >= 2 && who) {
+                    Outfit o;
+                    o.who = who;
+                    o.label = label;
+                    for (char* t = std::strtok(list, ","); t; t = std::strtok(nullptr, ","))
+                        if (const auto id = static_cast<std::uint32_t>(std::strtoul(t, nullptr, 16))) o.items.push_back(id);
+                    std::sort(o.items.begin(), o.items.end());
+                    if (!o.items.empty()) outfits_.push_back(std::move(o));
+                }
             }
             std::fclose(f);
         }
@@ -3816,7 +4091,8 @@ private:
         m->options.clear();
         for (const Outfit& o : outfits_) {
             char b[160];
-            std::snprintf(b, sizeof(b), "%s (0x%08X)", o.label.empty() ? "Outfit" : o.label.c_str(), o.hash);
+            if (!o.items.empty()) std::snprintf(b, sizeof(b), "%s (%zu pieces)", o.label.empty() ? "Outfit" : o.label.c_str(), o.items.size());
+            else std::snprintf(b, sizeof(b), "%s (0x%08X)", o.label.empty() ? "Outfit" : o.label.c_str(), o.hash);
             m->options.emplace_back(b);
         }
         if (m->options.empty()) m->options.emplace_back("(save or collect outfits first)");
@@ -4106,6 +4382,23 @@ private:
                 byClass.Submenu(cls, p).Tag(count(n), kTagCount).Hint(cls == "Other cars" ? "Cars the menu could not sort yet." : "By make.");
             }
             if (total) page.Submenu("Cars by class", byClass).Tag(count(total), kTagCount).Hint("Super, sports, muscle, classics, SUVs, vans...");
+        }
+        {
+            // Police & military: the police / service versions (a plain model on its police preset), then the army's.
+            shvi::ui::Page& pm = menu.AddPage("Police & military");
+            pm.Section("Police and service");
+            for (int i = 0; i < static_cast<int>(std::size(kPoliceCars)); ++i)
+                pm.Button(kPoliceCars[i].name, [this, i] { SpawnPoliceVersion(i); }).Hint("Each spawn takes the next version (livery, lightbar).");
+            std::size_t army = 0;
+            for (const Car& c : cars_) army += (c.type == 0 && std::string("Military") == CarClass(c.ClassName(), c.make)) ? 1 : 0;
+            if (army) {
+                shvi::ui::Page& mil = menu.AddPage("Military");
+                mil.Searchable();
+                FillVehicles(mil, [](const Car& c) { return c.type == 0 && std::string("Military") == CarClass(c.ClassName(), c.make); }, false);
+                pm.Section("Military");
+                pm.Submenu("Military vehicles", mil).Tag(count(army), kTagCount);
+            }
+            page.Submenu("Police & military", pm).Tag(count(std::size(kPoliceCars) + army), kTagCount).Hint("Police, service and army vehicles.");
         }
         std::vector<std::string> kinds;
         for (const VehicleKind& k : Kinds()) kinds.push_back(k.name);
@@ -4567,6 +4860,86 @@ private:
     bool restored_ = false;                // the restore has run (or was skipped) this session
     std::uint32_t pedSince_ = 0;           // when the player first had a character, for the restore's delay
     std::unordered_map<std::uint32_t, std::string> weaponImages_;  // SetImageDir
+    // ---------------------------------------------------------------- plugins: other mods Chiev VI opens
+    // Modmee Character Editor (by Modmee, GPL-3.0-or-later; built on Z-ROX by KLVS and Z-ROX) runs as its own mod on
+    // VISE. Chiev VI's build of it has no F5: it is opened from here, through a small shared block in this process
+    // ("Local\ChievVI_Modmee", written by Modmee every tick). Nothing leaves the game.
+    struct ModmeeShared {
+        std::uint32_t magic, version;
+        volatile LONG openRequest, open, inUse, alive;
+    };
+    ModmeeShared* modmee_ = nullptr;
+    std::uint32_t modmeeLooked_ = 0;
+    bool menuClose_ = false;
+    ModmeeShared* Modmee() {
+        if (modmee_) return modmee_;
+        const std::uint32_t now = clock_();
+        if (modmeeLooked_ && now - modmeeLooked_ < 2000) return nullptr;
+        modmeeLooked_ = now | 1u;
+        HANDLE h = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, L"Local\\ChievVI_Modmee");
+        if (!h) return nullptr;
+        auto* m = static_cast<ModmeeShared*>(MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ModmeeShared)));
+        if (!m || m->magic != 0x4D4D4843u) {
+            if (m) UnmapViewOfFile(m);
+            CloseHandle(h);
+            return nullptr;
+        }
+        modmee_ = m;  // kept for the life of the game
+        Log("trainer: plugins: Modmee Character Editor found");
+        return m;
+    }
+    bool ModmeeRunning() {
+        ModmeeShared* m = Modmee();
+        return m && GetTickCount() - static_cast<DWORD>(m->alive) < 5000;
+    }
+    bool ModmeeInUse() {
+        ModmeeShared* m = Modmee();
+        return ModmeeRunning() && (m->inUse || m->open);
+    }
+    static std::wstring GameDir() {
+        wchar_t p[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, p, MAX_PATH);
+        std::wstring s(p);
+        const auto cut = s.find_last_of(L"\\/");
+        return cut == std::wstring::npos ? s : s.substr(0, cut + 1);
+    }
+    bool ModmeeInstalled() const { return GetFileAttributesW((GameDir() + L"plugins\\lucia_mandy.asi").c_str()) != INVALID_FILE_ATTRIBUTES; }
+    std::string ModmeeStatus() {
+        if (ModmeeRunning()) return ModmeeInUse() ? "IN USE" : "READY";
+        return ModmeeInstalled() ? "RESTART" : "NOT INSTALLED";
+    }
+    void OpenModmee() {
+        if (!ModmeeRunning()) {
+            // 2026-12-08: Modmee comes with Chiev-VI-Setup.exe (a box to tick), not from inside the game
+            Notify(ModmeeInstalled() ? "Modmee is installed but not running yet: close the game and start it again."
+                                     : "Modmee is not installed. Close the game, run Chiev-VI-Setup.exe again, tick "
+                                       "\"Also install Modmee Character Editor\", press Install, then start the game.");
+            return;
+        }
+        if (Valid(swap_.story) || swap_.waitSpawn || Valid(swap_.target) || swap_.backAt) {
+            Show("The Character Editor is for your story character (Jason or Lucia): go back to yourself first.");
+            return;
+        }
+        InterlockedExchange(&modmee_->openRequest, 1);
+        menuClose_ = true;  // the editor takes the keys: the menu steps aside
+        Log("trainer: plugins: Modmee Character Editor opened from the menu");
+    }
+public:
+    bool TakeMenuClose() { const bool c = menuClose_; menuClose_ = false; return c; }
+    void SetShviDir(std::string d) { shviDir_ = std::move(d); }
+private:
+    std::string shviDir_;
+    void BuildPluginsPage(shvi::ui::Page& p) {
+        p.Section("Modmee Character Editor");
+        p.Button("Open the Character Editor", [this] { OpenModmee(); }).Icon("icons/appearance")
+            .TagFn([this] { return ModmeeStatus(); })
+            .Hint("Body size, every body slider, drag on the body, a person's whole look. Your story character only. "
+                  "Not installed? Run Chiev-VI-Setup.exe again and tick Modmee.");
+        p.Button("Credits: Modmee, with Z-ROX by KLVS and Z-ROX", [] {}).Dim()
+            .Hint("Modmee Character Editor by Modmee (GPL-3.0-or-later), built on Z-ROX by KLVS and Z-ROX. Runs on VISE by letilav0 (MIT).");
+    }
+    Ref take_{};                          // Take control of the second character: the ped
+    std::uint32_t takeAt_ = 0, takeCheck_ = 0;
     shvi::ui::Page* favPage_ = nullptr;  // in the current menu (BuildMenu sets it)
     shvi::ui::Page* becomeWho_ = nullptr;  // Become someone, in the current menu (BuildMenu sets it)
     std::vector<std::pair<shvi::ui::Page*, std::size_t>> becomeGroups_;  // its group pages
@@ -4593,6 +4966,7 @@ public:
                 settings.menuSize = static_cast<float>(pct) / 100.0f;
             else if (std::sscanf(line, "keyboard %d", &v) == 1 && v >= 0 && v <= 2) settings.keyboard = v;
             else if (std::sscanf(line, "type_search %d", &v) == 1) settings.typeSearch = v != 0;
+            else if (std::sscanf(line, "controller %d", &v) == 1 && v >= 0 && v <= 1) settings.pad = v;
             else if (std::sscanf(line, "spawn_on_road %d", &v) == 1) settings.spawnOnRoad = v != 0;
             else if (std::sscanf(line, "own_spawned %d", &v) == 1) settings.ownSpawned = v != 0;
             else if (std::sscanf(line, "get_in %d", &v) == 1) settings.getIn = v != 0;
@@ -4719,6 +5093,7 @@ public:
                      static_cast<int>(settings.menuSize * 100.0f + 0.5f), settings.keyboard, settings.typeSearch ? 1 : 0,
                      settings.spawnOnRoad ? 1 : 0, settings.ownSpawned ? 1 : 0, settings.getIn ? 1 : 0, settings.language.c_str());
         std::fprintf(f, "remember_mods %d\n", settings.rememberMods ? 1 : 0);
+        std::fprintf(f, "controller %d\n", settings.pad);
         std::fprintf(f, "# menu_key: a second key that opens the menu besides F4: F1 F2 F3 F6 F7 F11 F12 Insert Home End\n"
                         "# PageUp PageDown Pause (larp uses F5, F8, F9 and F10). none: F4 only.\nmenu_key %s\n",
                      settings.menuKey ? MenuKeyName(settings.menuKey) : "none");
@@ -5045,6 +5420,16 @@ private:
             ks_.stageSince = now;
             return;
         }
+        if (ks_.stage == 3) {  // the answer was unreadable: the car is looked for at the spot, never asked for twice
+            const Ref v = FindKeroCar(c);
+            if (Valid(v)) {
+                Log("trainer: spawner: found the new car at the spot");
+                FinishKeroSpawn(c, v, now);
+            } else if (now - ks_.stageSince > 2500) {
+                KeroFail("it didn't appear at the spot. Try again or another spot.", false);
+            }
+            return;
+        }
         // stage 2: the task
         std::int32_t done = 0;
         if (shvi::api()->script_task_is_completed(ks_.task, &done) != SHVI_OK || !done) {
@@ -5054,28 +5439,46 @@ private:
             }
             return;
         }
+        // The runtime moves objects: the task is read where its pin's strong handle says it is now (Kerosene's
+        // resolveStrong), not at the address the native returned (that copy finished with no vehicle in it).
+        std::uint64_t at = 0;
+        if (exists_("VI_PIN_OBJECT")) at = shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("VI_PIN_OBJECT"), ks_.pin);
+        if (!at) at = ks_.task;
         std::uint64_t q[7] = {};
-        const bool read = guarded::Copy(q, static_cast<std::uintptr_t>(ks_.task), sizeof(q));
+        bool read = guarded::Copy(q, static_cast<std::uintptr_t>(at), sizeof(q));
+        if (read && ((q[2] >> 16) & 0xFF) != 5) {  // the object the handle names isn't done yet: next tick
+            if (now - ks_.stageSince > 10000) KeroFail("the game didn't finish it within 10 s", false);
+            return;
+        }
         shvi::api()->script_object_unpin(ks_.pin);
         const Ref v{read ? q[5] : 0, read ? q[6] : 0};
         if (!read || q[4] || !Valid(v) || !A::DOES_ENTITY_EXIST(v)) {
             {
                 char b[200];
-                std::snprintf(b, sizeof(b), "trainer: spawner: task %s status %llu error 0x%llX entity %llX:%llX",
+                std::snprintf(b, sizeof(b), "trainer: spawner: task %s status %llu error 0x%llX entity %llX:%llX (at %s)",
                               read ? "read" : "unreadable", static_cast<unsigned long long>((q[2] >> 16) & 0xFF),
                               static_cast<unsigned long long>(q[4]), static_cast<unsigned long long>(q[5]),
-                              static_cast<unsigned long long>(q[6]));
+                              static_cast<unsigned long long>(q[6]), at == ks_.task ? "returned address" : "pinned handle");
                 Log(b);
             }
-            if (++ks_.tries < 3) {  // refused: once more on a later tick (the game refuses some ticks)
-                Log("trainer: spawner: the game refused the vehicle, asking again");
-                if (StartCreateTask()) ks_.stageSince = now;
-                return;
-            }
-            KeroFail("the game refused it", true);
+            // The task's answer can't always be read, but the car is usually made (asking again made two or three of
+            // them, seen in game 2026-12-08): look for it at the spot instead of asking again.
+            ks_.stage = 3;
+            ks_.stageSince = now;
             return;
         }
         FinishKeroSpawn(c, v, now);
+    }
+    // The new car of this model at the spawn spot, or an empty Ref.
+    Ref FindKeroCar(const Ctx& c) const {
+        Ref best{};
+        float bestD = 8.f * 8.f;
+        for (const Ref& v : Nearby(c, SHVI_ENTITY_VEHICLE, 40.0f, false)) {
+            if (ModelOf(v) != ks_.model || std::any_of(spawned_.begin(), spawned_.end(), [&](const Ref& o) { return Same(o, v); })) continue;
+            const float d = Dist2(A::GET_ENTITY_COORDS(v, false), ks_.pos);
+            if (d < bestD) { bestD = d; best = v; }
+        }
+        return best;
     }
     bool StartCreateTask() {
         // Kerosene's cells (ViceHook's block): model +0x00, -1 at +0x1C, position +0x20, heading +0x30, flags 0x10100 at
@@ -5617,7 +6020,45 @@ private:
         Ref borrowed{};            // the ped you leave when going back: deleted once control is back
         Ref leftover{};            // that ped after the switch back, until it is gone
         int leftoverTries = 0;
+        std::uint32_t leftoverStart = 0;
+        bool leftoverCalm = false;
+        std::uint32_t leftoverSince = 0;  // first tick the leftover waited for a script that may own people
+        std::uint32_t leftoverNext = 0;   // next delete try
+        std::uint64_t task = 0, pin = 0;  // Kerosene's ped create task, while it runs
+        bool taskDone = false, loading = false;  // loading: the model is streamed in before the task is asked
+        std::uint32_t loadUntil = 0, lookLog = 0, taskDoneAt = 0;
     } swap_;
+    // Kerosene's ped create (spawn.cpp vspawn::ped, MIT): VI_CREATE_PED_ASYNC as a script task, the same way the car
+    // spawner makes cars. The old route was refused here ("may not own entities", status -2, 2026-12-08). Cells:
+    // model, position, heading, true, false, true, (unread), per-call 0, -15793149, true, {0, 0}; the core adds the token.
+    static constexpr std::uint64_t kPedTaskType = 0x50C400F33D4A0D55ull;  // Task<Ped>
+    // 1 started, 0 not now (this tick's script can't own people: try again next tick), -1 failed.
+    int StartPedTask(ModelKey key, const Vec3& at, float heading) {
+        std::uint64_t cells[13] = {key, PackXY(at), shvi_f2u(at.z), shvi_f2u(heading), 1, 0, 1, 0, 0, 0xFF0F0003ull, 1, 0, 0};
+        const shvi_api* a = shvi::api();
+        std::uint64_t task = 0;
+        int rc = a->script_native_task(shvi::sdk::EngineHash("VI_CREATE_PED_ASYNC"), kPedTaskType, cells, 13, &task);
+        if (rc == SHVI_E_NOT_READY) return 0;
+        if (rc == SHVI_OK && task) rc = a->script_object_pin(task, &swap_.pin);
+        char b[120];
+        std::snprintf(b, sizeof(b), "trainer: become: ped create task -> status %d, task 0x%llX", rc, static_cast<unsigned long long>(task));
+        Log(b);
+        if (rc != SHVI_OK || !task) return -1;
+        swap_.task = task;
+        swap_.taskDone = false;
+        return 1;
+    }
+    // The new ped of this model at the spot (the task's answer can't be read; the car spawner does the same).
+    Ref FindNewPed(const Ctx& c) const {
+        Ref best{};
+        float bestD = 15.f * 15.f;
+        for (const Ref& p : Nearby(c, SHVI_ENTITY_PED, 40.0f, true)) {
+            if (Same(p, c.ped) || Same(p, swap_.story) || ModelOf(p) != swap_.model) continue;
+            const float d = Dist2(A::GET_ENTITY_COORDS(p, false), swap_.pos);
+            if (d < bestD) { bestD = d; best = p; }
+        }
+        return best;
+    }
     // The ped you were stayed next to you and fought you, and the next switch faulted and the game closed:
     // delete it (mission entity first, then DELETE_PED, then DELETE_ENTITY), else hide it far below.
     void RemoveLeftover() {
@@ -5628,17 +6069,48 @@ private:
             return;
         }
         if (Same(swap_.leftover, ctx_.ped)) { swap_.leftover = Ref{}; return; }
+        // A hard limit: after 60 s it stays hidden and is let go, whatever the tries below did (the old count never
+        // ran out and blocked every new switch for 5 minutes, 2026-12-08).
+        if (!swap_.leftoverStart) swap_.leftoverStart = clock_();
+        if (clock_() - swap_.leftoverStart > 60000) {
+            HideStory(swap_.leftover, true);
+            Log("trainer: become: the ped you were is still there after 60 s (" + std::to_string(swap_.leftoverTries) + " tries); it stays hidden where it was");
+            swap_.leftover = Ref{};
+            return;
+        }
+        // At once, before any delete: it can't move, push or react (it shoved you and attacked for the 5 s the
+        // deletes took, 2026-12-08). Freezing and events are safe from any script.
+        if (!swap_.leftoverCalm) {
+            swap_.leftoverCalm = true;
+            A::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(swap_.leftover, true);
+            A::FREEZE_ENTITY_POSITION(swap_.leftover, true);
+            A::SET_ENTITY_COLLISION(swap_.leftover, false, false, false);
+            // Gone from sight at once: invisible, frozen, no collision, can't be hurt. Never killed: a body on the
+            // ground looked like you had killed her, and it could be looted (2026-12-08).
+            HideStory(swap_.leftover, true);
+        }
+        // A ped made by the script that may own people is deleted from that script only (from another it couldn't be,
+        // was hidden 60 m under the map, and the game crashed 40 s later, 2026-12-08). Up to 10 s for such a tick.
+        if (exists_("VI_SCRIPT_CAN_OWN") && shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_SCRIPT_CAN_OWN")) != 1) {
+            if (!swap_.leftoverSince) swap_.leftoverSince = clock_();
+            if (clock_() - swap_.leftoverSince < 10000) return;
+        }
+        // One try every half second: the game removes a ped a frame or two after it's asked, and six tries in a
+        // quarter of a second gave up before the first had worked (2026-12-08). The ped is calmed first: hidden, it
+        // still punched you.
+        const std::uint32_t now = clock_();
+        if (now < swap_.leftoverNext) return;
+        swap_.leftoverNext = now + 500;
         Ref e = swap_.leftover;
         const int t = ++swap_.leftoverTries;
-        if (t == 1) A::SET_ENTITY_AS_MISSION_ENTITY(e, true, true);
-        if (t <= 3) A::DELETE_PED(shvi_p2u(&e));
-        else if (t <= 6) A::DELETE_ENTITY(shvi_p2u(&e));
+        if (t == 1) A::CLEAR_PED_TASKS(e, false, false);  // (SET_ENTITY_AS_MISSION_ENTITY faulted on a ped we made)
+        if (t > 5) swap_.leftoverNext = now + 3000;  // after the first 2.5 s: one more try every 3 s, for a minute
+        if (t <= 3 || (t > 5 && t % 2 == 0)) A::DELETE_PED(shvi_p2u(&e));
+        else if (t <= 25) A::DELETE_ENTITY(shvi_p2u(&e));
         else {
-            A::CLEAR_PED_TASKS_IMMEDIATELY(swap_.leftover, false, false);
+            // Still there after a minute: it stays hidden (invisible, frozen, no collision, can't be hurt), never killed.
             HideStory(swap_.leftover, true);
-            const Vec3 c = A::GET_ENTITY_COORDS(ctx_.ped, true);
-            A::SET_ENTITY_COORDS_NO_OFFSET(swap_.leftover, V(c.x, c.y, c.z - 60.0f), true, true, false, -1.0f);
-            Log("trainer: become: the ped you were could not be deleted; hidden far below");
+            Log("trainer: become: the ped you were could not be deleted in a minute; it stays hidden where it was");
             swap_.leftover = Ref{};
         }
     }
@@ -5649,13 +6121,22 @@ private:
         A::SET_ENTITY_INVINCIBLE(p, h);
     }
     bool SwapReady() {
+        if (ModmeeInUse()) {  // its look or body changes are on your character: switching with them on closed the game
+            Notify("Become someone is off while Modmee is in use. Turn its look off and close its editor first.");
+            return false;
+        }
         if (!exists_("_CHANGE_PLAYER_TO_PED") || !exists_("GET_PLAYER_INDEX")) { Notify("This build lacks the player switch native."); return false; }
-        if (swap_.waitSpawn || Valid(swap_.target) || swap_.backAt || Valid(swap_.leftover)) { Notify("A switch is already under way."); return false; }
+        if (Valid(swap_.leftover)) {  // still being removed: it stays hidden, the new switch goes ahead
+            HideStory(swap_.leftover, true);
+            Log("trainer: become: a new switch while the ped you were was being removed; it stays hidden");
+            swap_.leftover = Ref{};
+        }
+        if (swap_.waitSpawn || Valid(swap_.target) || swap_.backAt) { Notify("A switch is already under way."); return false; }
         if (ctx_.inVehicle) { Notify("Get out of the vehicle first."); return false; }
         if (Valid(swap_.story) && !Same(ctx_.ped, swap_.story)) {
             // While you are someone else the game refuses every ped creation (90 tries in a row), and the game
             // closed seconds after them: go back first, then pick the next one.
-            Notify("Go back to your story character first: Beta test > Back to my story character.");
+            Notify("Go back to your story character first: Appearance > Become someone > Back to my story character.");
             return false;
         }
         return true;
@@ -5743,7 +6224,10 @@ private:
         swap_.waitSpawn = true;
         swap_.deadline = clock_() + 15000;
         const Vec3 above = V(swap_.pos.x, swap_.pos.y, swap_.pos.z + 0.5f);
-        SpawnPed(ctx_, key, &above);
+        // The model is loaded first (the car spawner does the same): asked for unloaded, the task made nothing (2026-12-08).
+        shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("REQUEST_MODEL"), key, 0);
+        swap_.loading = true;
+        swap_.loadUntil = clock_() + 8000;
         Log("trainer: become: creating " + Hex(key) + " where you stand");
     }
     void BecomeNearest() {
@@ -5777,6 +6261,9 @@ private:
         const float h = A::GET_ENTITY_HEADING(ctx_.ped);
         // Place the story character first and switch a little later (switching in the same tick closed the game).
         HideStory(swap_.story, false);
+        // While you were someone else the game gave your story character its own tasks (it kept trying to get into a
+        // car after coming back, 2026-12-08): cleared once the switch is done, with the gentle CLEAR_PED_TASKS
+        // (the IMMEDIATELY one here, 300 ms before the switch, closed the game at 13:13:29).
         A::SET_ENTITY_COORDS_NO_OFFSET(swap_.story, at, true, true, false, -1.0f);
         A::SET_ENTITY_HEADING(swap_.story, h);
         swap_.borrowed = ctx_.ped;
@@ -5788,6 +6275,24 @@ private:
     // if the borrowed ped dies.
     void StepSwap() {
         const std::uint32_t now = clock_();
+        if (takeAt_ && now >= takeAt_) {  // Take control of the second character: placed last tick, switched now
+            takeAt_ = 0;
+            if (Valid(take_) && A::DOES_ENTITY_EXIST(take_)) {
+                const bool r = AU::_CHANGE_PLAYER_TO_PED(A::GET_PLAYER_INDEX(), take_, true, false, false);
+                char b[160];
+                std::snprintf(b, sizeof(b), "trainer: story take-over: control to the second character asked, returned %d", r ? 1 : 0);
+                Log(b);
+                takeCheck_ = now + 2000;
+            }
+        }
+        if (takeCheck_ && now >= takeCheck_) {
+            takeCheck_ = 0;
+            const auto me = static_cast<std::uint32_t>(A::VI_GET_PLAYER_CHARACTER_HASH(A::GET_PLAYER_INDEX()));
+            char b[120];
+            std::snprintf(b, sizeof(b), "trainer: story take-over: playing character %08X now", me);
+            Log(b);
+            Notify(me == 0x072B3FF4u ? "You are Jason now." : me == 0xD058819Fu ? "You are Lucia now." : "Switched (see shvi.log).");
+        }
         if (swap_.backAt && now >= swap_.backAt) {
             swap_.backAt = 0;
             swap_.target = swap_.story;
@@ -5798,8 +6303,83 @@ private:
         }
         if (swap_.backAt) return;
         RemoveLeftover();
+        if (swap_.waitSpawn && swap_.loading) {
+            const bool loaded = ModelQuery("HAS_MODEL_LOADED", swap_.model);
+            if (!loaded && now < swap_.loadUntil) {
+                shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("REQUEST_MODEL"), swap_.model, 0);
+                return;
+            }
+            const Vec3 above = V(swap_.pos.x, swap_.pos.y, swap_.pos.z + 0.5f);
+            const int started = StartPedTask(swap_.model, above, swap_.heading);
+            if (started == 0) {  // asked again on the next tick, until a script that can own people runs us
+                if (static_cast<std::int32_t>(now - swap_.loadUntil) < 20000) return;  // up to 20 s after the load window
+                Log("trainer: become: no script that can own people ran in 20 s");
+                Notify("The game didn't let the menu create a person just now. Try again in a moment.");
+                swap_ = Swap{swap_.story};
+                return;
+            }
+            swap_.loading = false;
+            Log(std::string("trainer: become: model ") + (loaded ? "loaded" : "still not loaded after 8 s") + ", the ped was asked for");
+            swap_.deadline = now + 15000;
+            if (started < 0) SpawnPed(ctx_, swap_.model, &above);
+            return;
+        }
+        if (swap_.waitSpawn && swap_.task) {
+            std::int32_t done = 0;
+            if (!swap_.taskDone && shvi::api()->script_task_is_completed(swap_.task, &done) == SHVI_OK && done) {
+                swap_.taskDone = true;
+                swap_.taskDoneAt = now;
+                Log("trainer: become: the create task finished, looking for the ped");
+                shvi::api()->script_object_unpin(swap_.pin);  // only once done (a running task must stay pinned)
+            }
+            if (swap_.taskDone) {
+                const Ref np = FindNewPed(ctx_);
+                if (Valid(np)) {
+                    // Switched from the script that made it (the one that may own people), never from another.
+                    if (exists_("VI_SCRIPT_CAN_OWN") && shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_SCRIPT_CAN_OWN")) != 1) {
+                        if (now - swap_.taskDoneAt < 10000) return;  // the next tick from that script does it
+                        Log("trainer: become: no tick from a script that may own people in 10 s; not switching");
+                        Notify("The person was made but the game didn't give a safe moment to switch. Try again.");
+                        swap_.waitSpawn = false;
+                        swap_.task = 0;
+                        return;
+                    }
+                    Log("trainer: become: found the new ped at the spot");
+                    swap_.task = 0;
+                    TakeOver(np);
+                    return;
+                }
+                // The task finished and nobody of that model is anywhere near after 3 s: the game refused it (cutscene
+                // characters, cs_*, and some special people, seen 2026-12-08). Said at once, not after 15 s of silence.
+                if (now - swap_.taskDoneAt > 3000) {
+                    std::string who = "that person";
+                    for (const auto& m : kPedModels)
+                        if (m.key == swap_.model) who = m.name;
+                    Log("trainer: become: the game made no " + who + " (refused)");
+                    Notify("The game won't create " + who + " here. Cutscene characters usually can't be made outside their scenes: pick another person.");
+                    swap_.waitSpawn = false;
+                    swap_.task = 0;
+                    return;
+                }
+                if (now >= swap_.lookLog) {  // why it isn't found: every person of that model nearby, with the distance
+                    swap_.lookLog = now + 3000;
+                    int n = 0;
+                    float nearest = -1.f;
+                    for (const Ref& q : Nearby(ctx_, SHVI_ENTITY_PED, 200.0f, true))
+                        if (ModelOf(q) == swap_.model) {
+                            ++n;
+                            const float d = std::sqrt(Dist2(A::GET_ENTITY_COORDS(q, false), swap_.pos));
+                            if (nearest < 0 || d < nearest) nearest = d;
+                        }
+                    char b[120];
+                    std::snprintf(b, sizeof(b), "trainer: become: %d ped(s) of that model within 200 m, nearest %.1f m", n, nearest);
+                    Log(b);
+                }
+            }
+        }
         if (swap_.waitSpawn && now > swap_.deadline) {
             swap_.waitSpawn = false;
+            swap_.task = 0;
             Notify("The game did not create that ped (see shvi.log).");
         }
         if (Valid(swap_.target)) {
@@ -5807,12 +6387,16 @@ private:
             if (Same(me, swap_.target)) {
                 if (swap_.toStory) {
                     A::SET_ENTITY_VISIBLE(swap_.story, true);
+                    A::CLEAR_PED_TASKS(swap_.story, false, false);
                     const Ref left = swap_.borrowed;
                     Notify("You're yourself again.");
                     Log("trainer: become: back to the story character");
                     swap_ = Swap{};
                     swap_.leftover = left;  // the ped you were: removed over the next ticks (RemoveLeftover)
                     swap_.leftoverTries = 0;
+                    swap_.leftoverStart = 0;
+                    swap_.leftoverCalm = false;
+                    RemoveLeftover();  // calm it this tick, not the next
                     return;
                 }
                 if (!Same(swap_.story, swap_.target)) HideStory(swap_.story, true);
@@ -5820,7 +6404,7 @@ private:
                 A::SET_ENTITY_HEADING(swap_.target, swap_.heading);
                 A::SET_ENTITY_VISIBLE(swap_.target, true);
                 swap_.showUntil = now + 2000;
-                Notify("You are someone else now. Beta test > Back to my story character undoes it.");
+                Notify("You are someone else now. Appearance > Become someone > Back to my story character undoes it.");
                 Log("trainer: become: control moved, story character hidden");
                 swap_.target = Ref{};
             } else if (now > swap_.deadline) {
@@ -6109,6 +6693,39 @@ private:
                    }
                });
         // The second story character's ped exists all the time, parked off-world (seen in game, run 23).
+        // 2026-12-08: a save stuck as Lucia on a Jason mission (after a switch was saved): the game's own story switch.
+        // VI_SWITCH_PLAYER_CHARACTER_ASYNC's arguments after the character are inferred; 0 / false is tried first.
+        Action(C::Player, "player.storyswitch", "Switch to the other story character (Jason / Lucia)",
+               {"VI_SWITCH_PLAYER_CHARACTER_ASYNC", "VI_GET_PLAYER_CHARACTER_HASH", "GET_PLAYER_INDEX"},
+               [this](Ctx&, Feature&) {
+                   const auto me = static_cast<std::uint32_t>(A::VI_GET_PLAYER_CHARACTER_HASH(A::GET_PLAYER_INDEX()));
+                   if (me != 0x072B3FF4u && me != 0xD058819Fu) {
+                       Notify("Go back to Jason or Lucia first (Appearance > Become someone > Back to my story character).");
+                       return;
+                   }
+                   const std::uint32_t to = me == 0x072B3FF4u ? 0xD058819Fu : 0x072B3FF4u;
+                   const auto r = A::VI_SWITCH_PLAYER_CHARACTER_ASYNC(to, false, false, false, 0, 0);
+                   char b[160];
+                   std::snprintf(b, sizeof(b), "trainer: story switch %08X -> %08X asked of the game (answer 0x%llX)", me, to,
+                                 static_cast<unsigned long long>(r));
+                   Log(b);
+                   Notify(std::string("Switching to ") + (to == 0x072B3FF4u ? "Jason" : "Lucia") +
+                          "... If nothing happens in 10 s, the game refused it here.");
+               });
+        // 2026-12-08: the game refused its own switch (answer 0): control goes into the second character's own ped,
+        // Kerosene's way, without Become someone's bookkeeping (the first character stays where she stands).
+        Action(C::Player, "player.storytake", "Take control of the second character (Jason / Lucia)",
+               {"VI_GET_SECONDARY_PLAYER_PED", "_CHANGE_PLAYER_TO_PED", "GET_PLAYER_INDEX", "SET_ENTITY_COORDS", "VI_GET_PLAYER_CHARACTER_HASH"},
+               [this](Ctx& c, Feature&) {
+                   if (Valid(swap_.story)) { Notify("Go back to your own character first (Become someone)."); return; }
+                   Ref o = A::VI_GET_SECONDARY_PLAYER_PED();
+                   if (!Valid(o) || Same(o, c.ped)) { Notify("The game has no second character right now."); Log("trainer: story take-over: no second character ped"); return; }
+                   A::SET_ENTITY_COORDS(o, Ahead(c), false, false, false, false, -1.0f);
+                   A::SET_ENTITY_VISIBLE(o, true);
+                   take_ = o;
+                   takeAt_ = clock_() + 500;  // switching in the same tick as placing closed the game once
+                   Log("trainer: story take-over: second character placed, switching shortly");
+               });
         Action(C::Player, "player.bringsecond", "Bring the second character here", {"VI_GET_SECONDARY_PLAYER_PED", "SET_ENTITY_COORDS"},
                [this](Ctx& c, Feature&) {
                    Ref o = A::VI_GET_SECONDARY_PLAYER_PED();
@@ -6374,17 +6991,17 @@ private:
         // Animations (see PlayAnim): the list itself is built as pages in BuildMenu under "anim.list".
         static const std::vector<const char*> kAnimNeeds{"TASK_START_SCENARIO_IN_PLACE_HASH", "TASK_START_SCENARIO_AT_POSITION", "CLEAR_PED_TASKS",
                                                          "GET_ENTITY_COORDS", "GET_ENTITY_HEADING", "IS_PED_HUMAN", "IS_PED_DEAD_OR_DYING"};
-        ChoiceList(C::Player, "anim.target", "Play on", {}, {"Me", "Nearest person", "Everyone nearby"}, [](Ctx&, Feature&) {});
-        ChoiceList(C::Player, "anim.method", "Method", {}, {"In place", "At their position"}, [](Ctx&, Feature&) {});
-        { Feature& e = Toggle(C::Player, "anim.enter", "Play the intro (sit down, light up...)", {}, Hold::None, [](Ctx&, Feature&) {});
+        ChoiceList(C::Animations, "anim.target", "Play on", {}, {"Me", "Nearest person", "Everyone nearby"}, [](Ctx&, Feature&) {});
+        ChoiceList(C::Animations, "anim.method", "Method", {}, {"In place", "At their position"}, [](Ctx&, Feature&) {});
+        { Feature& e = Toggle(C::Animations, "anim.enter", "Play the intro (sit down, light up...)", {}, Hold::None, [](Ctx&, Feature&) {});
           e.on = true; }
-        Action(C::Player, "anim.list", "Animations", kAnimNeeds, [](Ctx&, Feature&) {});
-        Action(C::Player, "anim.stop", "Stop animation", kAnimNeeds, [this](Ctx&, Feature&) { StopAnim(); });
-        Action(C::Player, "anim.replay", "Replay the last animation", kAnimNeeds, [this](Ctx&, Feature&) {
+        Action(C::Animations, "anim.list", "Animations", kAnimNeeds, [](Ctx&, Feature&) {});
+        Action(C::Animations, "anim.stop", "Stop animation", kAnimNeeds, [this](Ctx&, Feature&) { StopAnim(); });
+        Action(C::Animations, "anim.replay", "Replay the last animation", kAnimNeeds, [this](Ctx&, Feature&) {
             if (!animLast_) { Notify("Nothing played yet."); return; }
             PlayAnim(animLast_, animLastName_);
         });
-        Action(C::Player, "anim.random", "Random animation", kAnimNeeds, [this](Ctx&, Feature&) {
+        Action(C::Animations, "anim.random", "Random animation", kAnimNeeds, [this](Ctx&, Feature&) {
             int i = 0;
             for (int tries = 0; tries < 50; ++tries) {
                 i = static_cast<int>((ctx_.nowMs * 2654435761u + static_cast<std::uint32_t>(tries) * 40503u) % anims::kCount);
@@ -6417,17 +7034,11 @@ private:
             std::snprintf(b, sizeof(b), "%s is wearing outfit 0x%08X", CharacterName(me), o);
             Notify(b);
         });
-        Feature& oSave = Action(C::Appearance, "player.outfitsave", "Save my current outfit", kOutfitGet, [this](Ctx&, Feature&) {
-            LoadOutfits();
-            const std::uint32_t me = MyCharacter();
-            const std::uint32_t o = static_cast<std::uint32_t>(A::_GET_PERSCHAR_OUTFIT(me));
-            if (!o) { Notify("The game did not say which outfit you wear"); return; }
-            char label[96];
-            std::snprintf(label, sizeof(label), "%s, saved %zu", CharacterName(me), outfits_.size() + 1);
-            if (!AddOutfit(o, label)) { Notify("This outfit is already saved"); return; }
-            RefreshOutfitChoice();
-            Notify(std::string("Outfit saved: ") + label);
-        });
+        // The clothes you have on, read from your wardrobe (the game's outfit hash is 0 unless a mission dressed you).
+        Feature& oSave = Action(C::Appearance, "player.outfitsave", "Save my current outfit",
+                                {"_INVENTORY_GET_INVENTORY_ID_FROM_PED", "INVENTORY_GET_GUID_FROM_ITEMID", "INVENTORY_GET_INVENTORY_ITEM",
+                                 "_INVENTORY_GET_INVENTORY_ITEM_CHILD", "VI_GET_PLAYER_CHARACTER_HASH", "GET_PLAYER_INDEX"},
+                                [this](Ctx&, Feature&) { SaveWornOutfit(); });
         Feature& oScan = Action(C::Appearance, "player.outfitscan", "Collect outfits of story characters", kOutfitGet, [this](Ctx&, Feature&) {
             LoadOutfits();
             int added = 0;
@@ -6450,6 +7061,7 @@ private:
             LoadOutfits();
             const int i = Find("player.outfits")->i;
             if (outfits_.empty() || i < 0 || i >= static_cast<int>(outfits_.size())) { Notify("Save or collect an outfit first"); return; }
+            if (!outfits_[static_cast<std::size_t>(i)].items.empty()) { WearWornOutfit(outfits_[static_cast<std::size_t>(i)]); return; }
             const std::uint32_t me = MyCharacter(), want = outfits_[static_cast<std::size_t>(i)].hash;
             A::_SET_PERSCHAR_OUTFIT(me, want);
             const std::uint32_t now = static_cast<std::uint32_t>(A::_GET_PERSCHAR_OUTFIT(me));
@@ -6755,6 +7367,7 @@ private:
             Toggle(C::World, "world.revealfog", "Reveal the whole map (no fog)", {"VI_MAP_FOG_REVEAL", "VI_MAP_FOG_STATE"},
                    Hold::Interval, [this](Ctx&, Feature& f) { HoldMapFog(f); }).guess = true;
             AddFroRows06();
+        AddBlipRows();
             AddBetaRows09();
         }
 

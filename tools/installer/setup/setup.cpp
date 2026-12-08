@@ -303,6 +303,35 @@ constexpr PayloadFile kPayload[] = {
     {IDR_LANG_ZH, L"lang\\zh.txt"},
 #endif
 };
+// Modmee Character Editor and VISE: under the folder of larp.exe (VISE is loaded by larp through its xinput1_4.dll,
+// Modmee is a VISE plugin). keep: the player's own settings, not replaced when there.
+struct AddonFile {
+    const wchar_t* rel;
+    bool keep;
+};
+constexpr AddonFile kModmee[] = {
+    {L"xinput1_4.dll", false},
+    {L"vise_core.dll", false},
+    {L"vise.ini", true},
+    {L"vise-bundle.json", false},
+    {L"profiles\\1.0.2.1.json", false},
+    {L"profiles\\natives.1.0.2.1.json", false},
+    {L"LICENSE-VISE.txt", false},
+    {L"plugins\\lucia_mandy.asi", false},
+    {L"plugins\\lucia_mandy_core\\lucia_mandy_core.dll", false},
+    {L"plugins\\lucia_mandy_people.txt", true},
+    {L"plugins\\lucia_mandy_shape.txt", true},
+    {L"plugins\\modmee_controls_default.txt", true},
+    {L"plugins\\modmee_controls_default_072b3ff4.txt", true},
+    {L"plugins\\Modmee-LICENSE.txt", false},
+    {L"plugins\\Modmee-NOTICE.md", false},
+    {L"plugins\\Modmee-NOTICE-Z-ROX.md", false},
+};
+#ifdef CHIEV_HAS_MODMEE
+constexpr bool kHasModmee = true;
+#else
+constexpr bool kHasModmee = false;
+#endif
 bool Resource(int id, const void** data, std::size_t* size) {
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
     if (!r) return false;
@@ -539,6 +568,7 @@ enum class Kind { Info, Ok, Note, Error, Head };
 struct Installer {
     std::wstring localAppData, sharedMods;
     bool force = false;
+    bool modmee = false;  // also put Modmee Character Editor (and VISE) next to larp.exe
     void (*sink)(Kind, const std::wstring&, void*) = nullptr;
     void* sinkUser = nullptr;
     int errors = 0;
@@ -668,6 +698,9 @@ struct Installer {
                 core = true;
             }
             if (!core) { Say(Kind::Error, L"shvi_core.dll is in none of this larp's mods folders: press Install"); okAll = false; }
+            if (IsFile(Join(Parent(larp), L"plugins\\lucia_mandy.asi")) && IsFile(Join(Parent(larp), L"vise_core.dll")))
+                Say(Kind::Ok, L"Modmee Character Editor: installed (Appearance > Character Editor in the menu)");
+            else Say(Kind::Info, L"Modmee Character Editor: not installed (tick it, then press Install, to add it)");
         }
         for (const wchar_t* v : {L"SHVI_LOAD_DLLS", L"LARP_LOAD_DLLS"}) {
             if (RegValueSet(HKEY_CURRENT_USER, L"Environment", v) ||
@@ -782,11 +815,43 @@ struct Installer {
                 Say(Kind::Note, L"moved a misplaced " + Leaf(s) + L" out of the way: " + s + L" -> " + to);
             else Say(Kind::Note, L"a misplaced " + Leaf(s) + L" is in " + Parent(s) + L": delete it by hand.");
         }
+        if (modmee) InstallModmee(Parent(larp));
         if (IsDir(Join(dest, L"shvi")))
             Say(Kind::Note, dest + L"\\shvi is a leftover from a manual install (a shvi folder inside shvi). It is not used; you can delete it.");
         const int installErrors = errors;
         Check(game, larp);
         return installErrors == 0;
+    }
+
+    // Modmee Character Editor and VISE -> the folder of larp.exe. An xinput1_4.dll that is not VISE's is kept aside.
+    void InstallModmee(const std::wstring& bin) {
+        if (!kHasModmee) {
+            Say(Kind::Error, L"this installer was built without Modmee Character Editor: get the full Chiev-VI-Setup.exe");
+            return;
+        }
+        const std::wstring proxy = Join(bin, L"xinput1_4.dll");
+        if (IsFile(proxy) && !IsFile(Join(bin, L"vise_core.dll"))) {
+            const std::wstring aside = proxy + L".before-vise";
+            if (MoveFileExW(proxy.c_str(), aside.c_str(), MOVEFILE_REPLACE_EXISTING))
+                Say(Kind::Note, L"another xinput1_4.dll was next to larp.exe: kept as " + aside);
+        }
+        int put = 0;
+        for (int i = 0; i < static_cast<int>(std::size(kModmee)); ++i) {
+            const AddonFile& f = kModmee[i];
+            const std::wstring to = Join(bin, f.rel);
+            if (f.keep && IsFile(to)) { ++put; continue; }  // the player's own settings
+            const void* data = nullptr;
+            std::size_t size = 0;
+            if (!Resource(IDR_MM_FIRST + i, &data, &size)) { Say(Kind::Error, std::wstring(L"this installer is damaged: ") + f.rel + L" is missing in it"); continue; }
+            if (const DWORD e = WriteAll(to, data, size)) {
+                Say(Kind::Error, L"could not write " + to + L": " + ErrorText(e) +
+                                     (e == ERROR_ACCESS_DENIED ? L" (right click the installer > Run as administrator)" : L""));
+                continue;
+            }
+            ++put;
+        }
+        if (put == static_cast<int>(std::size(kModmee)))
+            Say(Kind::Ok, L"Modmee Character Editor (by Modmee, on VISE by letilav0) -> " + bin + L"\\plugins");
     }
 
     bool Uninstall(const std::wstring& gamePicked, const std::wstring& larpPicked) {
@@ -837,7 +902,7 @@ struct Headless {
 };
 int RunHeadless(int argc, wchar_t** argv) {
     std::wstring action = L"install", game, larp, lad, logPath, outPath;
-    bool force = false;
+    bool force = false, modmee = false;
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];
         auto next = [&]() { return i + 1 < argc ? std::wstring(argv[++i]) : std::wstring(); };
@@ -847,6 +912,7 @@ int RunHeadless(int argc, wchar_t** argv) {
         else if (a == L"--localappdata") lad = CleanDir(next());
         else if (a == L"--log") logPath = next();
         else if (a == L"--force") force = true;
+        else if (a == L"--modmee") modmee = true;
         else if (a == L"--out") outPath = next();
     }
     AttachConsole(ATTACH_PARENT_PROCESS);
@@ -856,6 +922,7 @@ int RunHeadless(int argc, wchar_t** argv) {
     Installer ins;
     ins.Init(lad);
     ins.force = force;
+    ins.modmee = modmee;
     ins.sink = &Headless::Sink;
     ins.sinkUser = &h;
     bool ok = false;
@@ -889,7 +956,7 @@ int RunHeadless(int argc, wchar_t** argv) {
 // ------------------------------------------------------------------ the window
 enum : int {
     IDC_GAME = 100, IDC_BROWSE, IDC_STATUS, IDC_LARP, IDC_LARPEXE, IDC_LARPDIR, IDC_LARPSTATUS,
-    IDC_INSTALL, IDC_UNINSTALL, IDC_CHECK, IDC_LOG, IDC_CLOSE, IDC_LINK, IDC_UPDATE
+    IDC_INSTALL, IDC_UNINSTALL, IDC_CHECK, IDC_LOG, IDC_CLOSE, IDC_LINK, IDC_UPDATE, IDC_MODMEE
 };
 constexpr UINT WM_APP_SEARCH = WM_APP + 1;
 constexpr UINT WM_APP_RELEASE = WM_APP + 2;  // lParam: Release* (the check's answer)
@@ -1029,15 +1096,20 @@ LRESULT CALLBACK WndProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
         Make(L"BUTTON", L"Pick larp.exe...", BS_PUSHBUTTON | WS_TABSTOP, 380, 197, 102, 26, IDC_LARPEXE);
         Make(L"BUTTON", L"Pick folder...", BS_PUSHBUTTON | WS_TABSTOP, 490, 197, 94, 26, IDC_LARPDIR);
         g_ui.larpStatus = Make(L"STATIC", L"", SS_PATHELLIPSIS, 16, 228, 568, 18, IDC_LARPSTATUS);
+        // Optional: Modmee Character Editor.
+        HWND mm = Make(L"BUTTON", L"Also install Modmee Character Editor (by Modmee, free, GPL): opens from Appearance in the menu",
+                       BS_AUTOCHECKBOX | WS_TABSTOP, 16, 254, 568, 22, IDC_MODMEE);
+        if (kHasModmee) SendMessageW(mm, BM_SETCHECK, BST_CHECKED, 0);
+        else EnableWindow(mm, FALSE);
         // Step 3: install.
-        Make(L"STATIC", L"3.", 0, 16, 266, 20, 18, -1, 0, g_ui.bold);
-        Make(L"BUTTON", L"Install", BS_DEFPUSHBUTTON | WS_TABSTOP, 40, 258, 150, 34, IDC_INSTALL, 0, g_ui.bold);
-        Make(L"BUTTON", L"Uninstall", BS_PUSHBUTTON | WS_TABSTOP, 200, 258, 110, 34, IDC_UNINSTALL);
-        Make(L"BUTTON", L"Check", BS_PUSHBUTTON | WS_TABSTOP, 320, 258, 110, 34, IDC_CHECK);
-        Make(L"BUTTON", L"Check for updates", BS_PUSHBUTTON | WS_TABSTOP, 440, 258, 144, 34, IDC_UPDATE);
-        g_ui.log = Make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, 16, 304, 568, 170, IDC_LOG, WS_EX_CLIENTEDGE);
-        Make(L"STATIC", L"github.com/Lechefdev/chiev-vi  \x00B7  free and open source (GPL-3.0)  \x00B7  story mode only", 0, 16, 488, 460, 18, IDC_LINK);
-        Make(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, 490, 482, 94, 28, IDC_CLOSE);
+        Make(L"STATIC", L"3.", 0, 16, 292, 20, 18, -1, 0, g_ui.bold);
+        Make(L"BUTTON", L"Install", BS_DEFPUSHBUTTON | WS_TABSTOP, 40, 284, 150, 34, IDC_INSTALL, 0, g_ui.bold);
+        Make(L"BUTTON", L"Uninstall", BS_PUSHBUTTON | WS_TABSTOP, 200, 284, 110, 34, IDC_UNINSTALL);
+        Make(L"BUTTON", L"Check", BS_PUSHBUTTON | WS_TABSTOP, 320, 284, 110, 34, IDC_CHECK);
+        Make(L"BUTTON", L"Check for updates", BS_PUSHBUTTON | WS_TABSTOP, 440, 284, 144, 34, IDC_UPDATE);
+        g_ui.log = Make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, 16, 330, 568, 170, IDC_LOG, WS_EX_CLIENTEDGE);
+        Make(L"STATIC", L"github.com/Lechefdev/chiev-vi  \x00B7  free and open source (GPL-3.0)  \x00B7  story mode only", 0, 16, 514, 460, 18, IDC_LINK);
+        Make(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, 490, 508, 94, 28, IDC_CLOSE);
         g_ui.ins.sink = &AppendLog;
         AppendLog(Kind::Info, L"After installing: close this, start larp as usual, load your story save, press F4.", nullptr);
         AppendLog(Kind::Info, L"Not working? Start the game once, open this installer again and press Check.", nullptr);
@@ -1148,6 +1220,7 @@ LRESULT CALLBACK WndProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (id == IDC_INSTALL) {
             SetWindowTextW(g_ui.log, L"");
             HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+            g_ui.ins.modmee = SendMessageW(GetDlgItem(wnd, IDC_MODMEE), BM_GETCHECK, 0, 0) == BST_CHECKED;
             const bool ok = g_ui.ins.Install(Text(g_ui.game), Text(g_ui.larp));
             SetCursor(old);
             if (ok)
@@ -1203,7 +1276,7 @@ int RunWindow(HINSTANCE inst, int show, bool updated) {
     HDC dc = GetDC(nullptr);
     const int dpi = GetDeviceCaps(dc, LOGPIXELSY);
     ReleaseDC(nullptr, dc);
-    RECT r{0, 0, MulDiv(600, dpi, 96), MulDiv(524, dpi, 96)};
+    RECT r{0, 0, MulDiv(600, dpi, 96), MulDiv(550, dpi, 96)};
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&r, style, FALSE);
     const int w = r.right - r.left, h = r.bottom - r.top;

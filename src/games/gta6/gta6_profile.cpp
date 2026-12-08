@@ -52,6 +52,8 @@
 #include "games/gta6/vi_vehicle_items.h"
 #include "games/gta6/vi_map_fog.h"
 #include "games/gta6/vi_kerosene.h"
+#include "games/gta6/vi_sky.h"
+#include "games/gta6/vi_rainbo.h"
 #include "games/gta6/vi_menyoo.h"
 #include "games/gta6/vi_combat_hooks.h"
 #include "games/gta6/vi_native_task.h"
@@ -1780,6 +1782,7 @@ public:
 };
 Gta6Controls g_controls;
 void UiDisableTypingControls() { gta6::DisableControls(g_disableControlAction, 0, gta6::kTypingControls); }
+void UiDisablePadControls() { gta6::DisableControls(g_disableControlAction, 0, gta6::kPadMenuControls); }
 
 // The lock the native handlers take (vi_native_lock.h), read from their code when the table is bound. After
 // a handler faults the thread still holds it; RestoreNativeLock releases it back to the depth before the call.
@@ -2279,6 +2282,49 @@ std::int32_t MetapedDress(std::uint64_t lo, std::uint64_t hi, std::uint64_t item
 }
 std::int32_t MapFogState() { return t_tickThread ? mapfog::StateBits() : mapfog::kNotGameThread; }
 
+// VI_PIN_OBJECT(pin) -> where the pinned object is now (0: none). The script runtime moves objects, so the address a
+// native returned goes stale; the strong handle the pin holds follows the object (Kerosene 0.9 spawn.cpp,
+// resolveStrong): current heap at TLS +0x1470, its handle slots at +0x1610 and their stride at +0x161C.
+std::uint64_t SehPinObjectAt(std::uintptr_t tls, std::uint32_t handle) {
+    __try {
+        const std::uintptr_t heap = *reinterpret_cast<const std::uintptr_t*>(tls + 0x1470);
+        if (!heap) return 0;
+        const std::uintptr_t slots = *reinterpret_cast<const std::uintptr_t*>(heap + 0x1610);
+        const std::uint32_t stride = *reinterpret_cast<const std::uint32_t*>(heap + 0x161C);
+        if (!slots || !stride) return 0;
+        return *reinterpret_cast<const std::uint64_t*>(slots + std::uint64_t((handle >> 4) & 0xFFFFFF) * stride) & 0x00FFFFFFFFFFFFFFull;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+// 1 when this tick's script instance may own entities; else 0, and an extra tick is asked from one that may. A player
+// switch into a ped made under another script's ownership closed the game (2026-12-08): the switch waits for this.
+std::int32_t ScriptCanOwn() {
+    if (!t_tickThread) return -3;
+    if (SehOwnerMayCreate()) return 1;
+    g_wantOwnerTick.store(true, std::memory_order_relaxed);
+    return 0;
+}
+std::int32_t RainbomizerSet(std::int32_t traffic, std::int32_t people) {
+    return t_tickThread ? gta6::rainbo::Set(traffic != 0, people != 0) : gta6::rainbo::kNotGameThread;
+}
+std::int32_t SkyColorSet(std::int32_t on, float r, float g, float b) {
+    return t_tickThread ? gta6::sky::Set(on != 0, r, g, b) : gta6::sky::kNotGameThread;
+}
+std::uint64_t PinObjectAt(std::uint64_t pin) {
+    if (!t_tickThread || pin == 0 || pin > ScriptPins::kSlots) return 0;
+    const std::uintptr_t tls = EngineTlsBlock();
+    if (!tls) return 0;
+    std::uint32_t handle = 0;
+    {
+        std::lock_guard lock(g_pins.mu);
+        const std::uint32_t i = static_cast<std::uint32_t>(pin - 1);
+        if (!g_pins.used[i]) return 0;
+        handle = g_pins.holders[i].w[0];
+    }
+    return handle ? SehPinObjectAt(tls, handle) : 0;
+}
+
 // Menyoo DX12 ports (vi_menyoo.h): mission controls read the title's TLS, so all of them run from a plugin tick.
 namespace mport = gta6::menyoo;
 std::int32_t MissionUiAction(std::int32_t action) {
@@ -2573,6 +2619,17 @@ public:
         if (type < 0) {
             SHVI_LOG("native task: no closed Task type 0x%016llX in program native", static_cast<unsigned long long>(taskType));
             return SHVI_E_UNSUPPORTED;
+        }
+        // A ped create (Task<Ped>) on a thread whose script instance may not own entities finishes at once with no ped
+        // (every try of a session failed that way, 2026-12-08, while the same call worked from another script): put off
+        // like the old ped wrapper, with an extra tick asked from a script that can own them; the caller repeats.
+        if (taskType == 0x50C400F33D4A0D55ull && !SehOwnerMayCreate()) {
+            static std::atomic<int> said{0};
+            if (said.fetch_add(1) < 4)
+                SHVI_LOG("native task: ped create put off: the script instance on this thread may not own entities; "
+                         "an extra tick follows the next script_call that has one");
+            g_wantOwnerTick.store(true, std::memory_order_relaxed);
+            return SHVI_E_NOT_READY;
         }
         auto bytes = nt::Build(argc, static_cast<std::uint32_t>(type), rva, tp.obfuscated);
         std::uint32_t offset = 0;
@@ -3083,8 +3140,14 @@ private:
             const int can = kero::Install(exe.image.begin, exe.image.size, entityResolve_);
             if (can & 1) engine_.Bind<std::int32_t(std::int32_t)>(EngineHash("VI_FIRST_PERSON"), &FirstPersonSet);
             if (can & 2) engine_.Bind<std::int32_t(float)>(EngineHash("VI_SNOW_LEVEL"), &SnowLevelSet);
+            if (gta6::sky::Install(exe.image.begin, exe.image.size))
+                engine_.Bind<std::int32_t(std::int32_t, float, float, float)>(EngineHash("VI_SKY_COLOR"), &SkyColorSet);
+            if (gta6::rainbo::Install(exe.image.begin, exe.image.size))
+                engine_.Bind<std::int32_t(std::int32_t, std::int32_t)>(EngineHash("VI_RAINBOMIZER"), &RainbomizerSet);
             if (can & 4) {
                 engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint64_t, std::int32_t)>(EngineHash("VI_METAPED_LIST"), &MetapedList);
+                engine_.Bind<std::uint64_t(std::uint64_t)>(EngineHash("VI_PIN_OBJECT"), &PinObjectAt);
+                engine_.Bind<std::int32_t()>(EngineHash("VI_SCRIPT_CAN_OWN"), &ScriptCanOwn);
                 engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint64_t, std::int32_t)>(EngineHash("VI_METAPED_REMOVE"), &MetapedRemove);
             }
             if (can & 8)
@@ -3147,6 +3210,7 @@ private:
             g_disableControlAction = reinterpret_cast<rage::ViNativeHandler>(dca.fn);
             engine_.Bind<void()>(EngineHash("UI_DISABLE_MENU_CONTROLS"), &draw::DisableMenuControls);
             engine_.Bind<void()>(EngineHash("UI_DISABLE_TYPING_CONTROLS"), &UiDisableTypingControls);
+            engine_.Bind<void()>(EngineHash("UI_DISABLE_PAD_CONTROLS"), &UiDisablePadControls);
         }
         logUi();
     }

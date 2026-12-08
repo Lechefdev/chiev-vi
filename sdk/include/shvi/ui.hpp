@@ -19,6 +19,7 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
@@ -173,6 +174,10 @@ struct Style {
     Color sheen{255, 255, 255, 34}, edgeTop{255, 255, 255, 96}, edgeBottom{255, 255, 255, 22};
     Color shadow{0, 0, 0, 70}, pillLeft{255, 45, 149, 220}, pillRight{255, 140, 66, 220}, glow{255, 45, 149, 60};
     Color ocean{45, 226, 214, 255}, ocean2{30, 150, 255, 255};
+    // Dock (glass only): a rail of category icons on the panel's left, the page's sections as tabs over one list.
+    bool dock = false;   // pages' sections as tabs
+    bool rail = false;   // with dock: the root's icons in a rail on the left, in place of the root list (2026-12-08: off)
+    float railWidth = 0.030f;  // screen widths
 };
 
 // GTA VI's own settings screen (Pause > Settings), measured on a 3840x2160 capture: a full-height purple
@@ -337,10 +342,11 @@ inline Style ViceGlassStyle(std::string name, std::string tag = "MOD MENU") {
     s.text = {238, 236, 248, 255}; s.textDim = {150, 146, 172, 255}; s.subText = {205, 200, 225, 255};
     s.hint = {180, 176, 200, 255}; s.accent = s.sunset1; s.highlight = s.pillLeft;
     s.switchOn = s.ocean; s.switchOff = {255, 255, 255, 38};
+    s.dock = false;  // 2026-12-08: tabs and the icon rail tried, then taken off at the user's request
     return s;
 }
 
-enum class Action { None, Open, Up, Down, Left, Right, Select, Back };
+enum class Action { None, Open, Up, Down, Left, Right, Select, Back, TabPrev, TabNext, Rail };
 
 class Page;
 
@@ -453,6 +459,12 @@ public:
         return *this;
     }
     bool IsSearchable() const { return searchable_; }
+    // Flat: the dock lists the whole page under its headings, no tabs (a catalog). Searchable pages are flat too.
+    Page& Flat(bool on = true) {
+        flat_ = on;
+        return *this;
+    }
+    bool IsFlat() const { return flat_ || searchable_; }
     const std::string& Filter() const { return filter_; }
     void SetFilter(std::string f) {
         if (!searchable_) return;
@@ -562,7 +574,7 @@ private:
     }
     std::string title_;
     std::vector<Item> items_;
-    bool searchable_ = false, filtered_ = false;
+    bool searchable_ = false, filtered_ = false, flat_ = false;
     std::string filter_;
     std::vector<Item> all_;  // every row of a searchable page, once a filter was set
 };
@@ -674,12 +686,33 @@ public:
     // True while a searchable page is open: typed keys belong to the menu, not the game.
     bool Searching() const { return open_ && Current().IsSearchable(); }
 
+    // Dock (the icon rail): the root list is not shown. Opening shows the rail's page; Back from it (or Rail) puts the
+    // cursor on the rail, where Up / Down pick a page (its contents shown) and Enter / Right open it.
+    void SetDock(bool on) { dock_ = on; }
+    // Tabs: TabPrev / TabNext jump between the sections of the page (the dock's tabs).
+    void SetTabs(bool on) { tabs_ = on; }
+    bool Dock() const { return dock_; }
+    bool OnRail() const { return dock_ && open_ && stack_.size() == 1; }
     void Handle(Action a) {
         if (a == Action::Open) {
             open_ = !open_;
+            if (open_ && dock_ && stack_.size() == 1) EnterRoot();
             return;
         }
         if (!open_ || a == Action::None) return;
+        if (a == Action::Rail) {  // back to the start: the rail, or the main menu
+            stack_.resize(1);
+            return;
+        }
+        if (OnRail()) {
+            if (a == Action::TabPrev) a = Action::Up;
+            if (a == Action::TabNext) a = Action::Down;
+            if (a == Action::Right) a = Action::Select;
+            if (a == Action::Left) return;
+        } else if (a == Action::TabPrev || a == Action::TabNext) {
+            if ((dock_ || tabs_) && !Current().IsFlat()) JumpSection(a == Action::TabPrev ? -1 : +1);
+            return;
+        }
         Frame& f = stack_.back();
         if (a == Action::Back && f.page->IsSearchable() && !f.page->Filter().empty()) {  // Backspace erases first
             auto* p = const_cast<Page*>(f.page);
@@ -1181,11 +1214,48 @@ public:
     DrawList LayoutGlass(const Style& st) const {
         DrawList out;
         if (!open_) return out;
-        const Page& p = Current();
+        // On the rail the panel shows the page under the rail's cursor, with no row lit.
+        const bool onRail = st.dock && st.rail && stack_.size() == 1;
+        const Page* pp = &Current();
+        if (onRail) {
+            const auto& roots = pages_.front()->Items();
+            const int rc = Cursor();
+            if (rc >= 0 && rc < static_cast<int>(roots.size()) && roots[static_cast<std::size_t>(rc)].page)
+                pp = roots[static_cast<std::size_t>(rc)].page;
+        }
+        const Page& p = *pp;
+        const int cur = onRail ? -1 : Cursor();
         const auto& items = p.Items();
         int n = static_cast<int>(items.size());
         int vis = std::max(1, st.maxVisible);
-        int top = ScrollTop(st);
+        // Dock: the page's sections are tabs and only the cursor's section is listed (rows first..last-1).
+        struct Tab { std::string label; int first, end; };
+        std::vector<Tab> tabs;
+        if (st.dock && !p.IsFlat()) {
+            int start = 0;
+            std::string label = Tr("General");
+            for (int i = 0; i <= n; ++i) {
+                const bool head = i < n && items[static_cast<std::size_t>(i)].kind == Item::Section;
+                if (i == n || head) {
+                    bool any = false;
+                    for (int j = start; j < i; ++j) any = any || items[static_cast<std::size_t>(j)].Selectable();
+                    if (any) tabs.push_back({label, start, i});
+                    if (head) { label = items[static_cast<std::size_t>(i)].label; start = i + 1; }
+                }
+            }
+            if (tabs.size() < 2) tabs.clear();
+        }
+        int activeTab = -1, first = 0, last = n;
+        for (int k = 0; k < static_cast<int>(tabs.size()); ++k)
+            if (cur >= tabs[static_cast<std::size_t>(k)].first && cur < tabs[static_cast<std::size_t>(k)].end) activeTab = k;
+        if (activeTab < 0 && !tabs.empty()) activeTab = 0;
+        if (activeTab >= 0) first = tabs[static_cast<std::size_t>(activeTab)].first, last = tabs[static_cast<std::size_t>(activeTab)].end;
+        int top = onRail ? 0 : ScrollTop(st);
+        if (activeTab >= 0) {
+            const int c = onRail ? first : std::clamp(cur, first, last - 1);
+            top = c - first < vis ? first : c - vis + 1;
+            n = last;  // rows past the section are not listed
+        }
         int shown = std::min(vis, n - top);
         const float r = st.rounding, ax = 1.0f / st.aspect;  // ax: a screen-height length as a screen width
 
@@ -1218,6 +1288,38 @@ public:
         const float fy = listTop + static_cast<float>(shown) * st.itemHeight;
         const float bottom = fy + st.footerHeight, H = bottom - st.y;
 
+        // the rail: the root's pages as icons, the open one lit
+        if (st.dock && st.rail) {
+            const auto& roots = pages_.front()->Items();
+            const int active = stack_.front().cursor;
+            const float rw = st.railWidth, gap = 0.004f, rx = x - rw - gap;
+            const float slot = std::min(st.itemHeight * 1.08f, H / std::max(1.0f, static_cast<float>(roots.size()) + 0.4f));
+            const float rh = slot * static_cast<float>(roots.size()) + slot * 0.4f;
+            box(rx, st.y, rw, rh, st.glassTop, st.glassBottom, rect::Vertical, r);
+            for (int i = 0; i < static_cast<int>(roots.size()); ++i) {
+                const Item& it = roots[static_cast<std::size_t>(i)];
+                const float sy = st.y + slot * 0.2f + slot * static_cast<float>(i);
+                const bool on = i == active;
+                if (on) {
+                    if (onRail)
+                        box(rx + 0.0012f, sy + slot * 0.02f, rw - 0.0024f, slot * 0.96f, st.glow, {}, rect::Solid, slot * 0.32f);
+                    box(rx + 0.0025f, sy + slot * 0.06f, rw - 0.005f, slot * 0.88f, st.pillLeft, st.pillRight, rect::Horizontal, slot * 0.3f);
+                    box(rx, sy + slot * 0.2f, 0.0018f, slot * 0.6f, st.ocean, st.ocean2, rect::Vertical);
+                }
+                if (!it.icon.empty()) {
+                    DrawCmd d;
+                    d.kind = DrawCmd::Image;
+                    d.text = it.icon;
+                    const float ih = slot * 0.56f, iw = ih / st.aspect;
+                    d.x = rx + (rw - iw) * 0.5f, d.y = sy + (slot - ih) * 0.5f, d.w = iw, d.h = ih;
+                    d.color = on ? st.textSelected : (stack_.size() > 1 ? st.textDim : st.text);
+                    d.fit = 1;
+                    out.push_back(std::move(d));
+                }
+            }
+            box(rx, st.y, rw, rh, st.edgeTop, st.edgeBottom, rect::Outline, r);
+        }
+
         // soft shadow under the panel, then the tinted glass with its sheen
         for (int k = 3; k >= 1; --k) {
             const float e = 0.0045f * static_cast<float>(k);
@@ -1249,15 +1351,42 @@ public:
         // sub-header: where we are, and the position in the page
         box(x, bodyTop, w, st.subHeight, Color{0, 0, 0, 70});
         auto [k, total] = Position();
+        if (onRail) k = Cursor() + 1, total = static_cast<int>(pages_.front()->Items().size());
         std::string count = std::to_string(k) + " / " + std::to_string(total);
         float countW = TextWidth(count, st.subScale, st.boldFont, st);
         const float xr = x + w - st.padX;
         text(count, xr, mid(bodyTop, st.subHeight, st.subScale), st.subScale, st.boldFont, st.ocean, Align::Right);
-        std::string where = stack_.size() > 1 || st.rootCaption.empty() ? Breadcrumb() : st.rootCaption;
-        text(FitText(where, w - 3 * st.padX - countW, st.subScale, st.boldFont, st), x + st.padX,
-             mid(bodyTop, st.subHeight, st.subScale), st.subScale, st.boldFont, st.subText, Align::Left);
+        if (activeTab >= 0) {
+            // tabs: pills from the left; when they don't fit, the run around the active one
+            const float room = w - 3 * st.padX - countW, ph = st.subHeight * 0.74f, py = bodyTop + (st.subHeight - ph) * 0.5f;
+            std::vector<float> tw;
+            for (const Tab& t : tabs) tw.push_back(TextWidth(t.label, st.subScale, st.boldFont, st) + 2 * st.padX * 0.8f);
+            int a = activeTab, b = activeTab;
+            float used = tw[static_cast<std::size_t>(a)];
+            for (bool grew = true; grew;) {
+                grew = false;
+                if (b + 1 < static_cast<int>(tabs.size()) && used + tw[static_cast<std::size_t>(b + 1)] + 0.002f <= room) used += tw[static_cast<std::size_t>(++b)] + 0.002f, grew = true;
+                if (a > 0 && used + tw[static_cast<std::size_t>(a - 1)] + 0.002f <= room) used += tw[static_cast<std::size_t>(--a)] + 0.002f, grew = true;
+            }
+            float tx = x + st.padX * 0.6f;
+            if (a > 0) text("<", tx, mid(bodyTop, st.subHeight, st.subScale), st.subScale, st.boldFont, st.textDim, Align::Left), tx += st.padX;
+            for (int k = a; k <= b; ++k) {
+                const bool on = k == activeTab;
+                const float wk = tw[static_cast<std::size_t>(k)];
+                if (on) box(tx, py, wk, ph, st.sunset1, st.sunset3, rect::Horizontal, ph * 0.5f);
+                else box(tx, py, wk, ph, Color{255, 255, 255, 22}, {}, rect::Solid, ph * 0.5f);
+                text(tabs[static_cast<std::size_t>(k)].label, tx + wk * 0.5f, mid(py, ph, st.subScale), st.subScale, st.boldFont,
+                     on ? st.textSelected : st.subText, Align::Center);
+                tx += wk + 0.002f;
+            }
+            if (b + 1 < static_cast<int>(tabs.size())) text(">", tx + 0.002f, mid(bodyTop, st.subHeight, st.subScale), st.subScale, st.boldFont, st.textDim, Align::Left);
+        } else {
+            std::string where = stack_.size() > 1 || st.rootCaption.empty() ? Breadcrumb() : st.rootCaption;
+            text(FitText(where, w - 3 * st.padX - countW, st.subScale, st.boldFont, st), x + st.padX,
+                 mid(bodyTop, st.subHeight, st.subScale), st.subScale, st.boldFont, st.subText, Align::Left);
+        }
 
-        const bool scroll = n > vis;
+        const bool scroll = n - first > vis;
         const float scrollW = scroll ? 0.0022f : 0.0f;
         const float rowW = w - (scroll ? scrollW + 0.003f : 0.0f);
         const float xv = x + rowW - st.padX;
@@ -1275,7 +1404,7 @@ public:
                          Color{255, 255, 255, 0}, rect::Horizontal);
                 continue;
             }
-            bool sel = idx == Cursor();
+            bool sel = idx == cur;
             if (sel) {  // a glow, then the pill
                 const float mx = 0.0035f, my = st.itemHeight * 0.09f, pr = (st.itemHeight - 2 * my) * 0.5f;
                 box(x + mx - 0.002f * ax * 2, ry + my - 0.002f, rowW - 2 * mx + 0.004f * ax * 2, st.itemHeight - 2 * my + 0.004f,
@@ -1325,8 +1454,9 @@ public:
         if (scroll) {
             float trackH = fy - listTop - 0.006f, tx = x + w - scrollW - 0.0025f;
             box(tx, listTop + 0.003f, scrollW, trackH, Color{255, 255, 255, 26}, {}, rect::Solid, 0.004f);
-            float thumbH = std::max(trackH * static_cast<float>(vis) / static_cast<float>(n), st.itemHeight * 0.5f);
-            float thumbY = listTop + 0.003f + (trackH - thumbH) * static_cast<float>(top) / static_cast<float>(std::max(1, n - vis));
+            const int span = n - first;
+            float thumbH = std::max(trackH * static_cast<float>(vis) / static_cast<float>(span), st.itemHeight * 0.5f);
+            float thumbY = listTop + 0.003f + (trackH - thumbH) * static_cast<float>(top - first) / static_cast<float>(std::max(1, span - vis));
             box(tx, thumbY, scrollW, thumbH, st.sunset1, st.sunset3, rect::Vertical, 0.004f);
         }
 
@@ -1334,8 +1464,10 @@ public:
         box(x, fy, w, st.footerHeight, Color{0, 0, 0, 0}, Color{0, 0, 0, 70}, rect::Vertical | rect::Bottom, r);
         box(x + st.padX, fy, w - 2 * st.padX, 0.0012f, Color{255, 255, 255, 0}, Color{255, 255, 255, 50}, rect::Horizontal);
         std::string hint;
-        if (Cursor() >= 0 && Cursor() < n) {
-            const Item& it = items[static_cast<std::size_t>(Cursor())];
+        if (onRail) {
+            hint = Tr("Up / Down  choose      Enter  open");
+        } else if (cur >= 0 && cur < n) {
+            const Item& it = items[static_cast<std::size_t>(cur)];
             hint = it.hint;
             if (hint.empty()) {
                 switch (it.kind) {
@@ -1347,6 +1479,7 @@ public:
                 }
             }
         }
+        if (activeTab >= 0 && !onRail) hint += Tr("      Num 7 / 9  tabs");
         if (!hint.empty())
             text(FitText(hint, w - 2 * st.padX, st.hintScale, st.font, st), x + st.padX, mid(fy, st.footerHeight, st.hintScale),
                  st.hintScale, st.font, st.hint, Align::Left);
@@ -1397,7 +1530,30 @@ private:
         case Item::Button:
             if (it.onSide) it.onSide(dir);
             break;
+        case Item::Submenu:
+            if (dir > 0) Activate(it);
+            break;
         default: break;
+        }
+    }
+    // The first row of the previous / next section of the current page (the tabs of the dock); wraps.
+    void JumpSection(int dir) {
+        Frame& f = stack_.back();
+        const auto& items = f.page->Items();
+        const int n = static_cast<int>(items.size());
+        std::vector<int> starts;  // first index of each section ("before the first heading" counts as one)
+        for (int i = 0; i < n; ++i)
+            if (items[static_cast<std::size_t>(i)].kind == Item::Section || i == 0) starts.push_back(i);
+        if (starts.size() < 2) return;
+        int cur = 0;
+        for (int k = 0; k < static_cast<int>(starts.size()); ++k)
+            if (starts[static_cast<std::size_t>(k)] <= f.cursor) cur = k;
+        const int m = static_cast<int>(starts.size());
+        for (int step = 1; step < m; ++step) {
+            const int k = ((cur + dir * step) % m + m) % m;
+            const int s0 = starts[static_cast<std::size_t>(k)], s1 = k + 1 < m ? starts[static_cast<std::size_t>(k + 1)] : n;
+            for (int i = s0; i < s1; ++i)
+                if (items[static_cast<std::size_t>(i)].Selectable()) { f.cursor = i; f.top = 0; return; }
         }
     }
     void Activate(const Item& it) {
@@ -1411,17 +1567,28 @@ private:
         }
     }
 
+    // Opens the root cursor's page (the dock never shows the root list itself).
+    void EnterRoot() {
+        Frame& f = stack_.back();
+        const auto& items = f.page->Items();
+        if (items.empty()) return;
+        f.cursor = Settle(*f.page, std::clamp(f.cursor, 0, static_cast<int>(items.size()) - 1), +1);
+        const Item& it = items[static_cast<std::size_t>(f.cursor)];
+        if (it.kind == Item::Submenu && it.page) Activate(it);
+    }
+
     std::vector<std::unique_ptr<Page>> pages_;
     std::vector<Frame> stack_;
-    bool open_ = false;
+    bool open_ = false, dock_ = false, tabs_ = false;
 };
 
 // Virtual-key codes (winuser.h values; spelled out so this header needs no <windows.h>).
 // Every platform delivers keys as these codes: on PS5 the runtime maps the pad to them
 // (R3+L1 -> F4, d-pad -> arrows, Cross -> Return, Circle -> Back, see platforms/ps5/README.md).
 namespace vk {
-inline constexpr std::uint32_t Back = 0x08, Return = 0x0D, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28;
-inline constexpr std::uint32_t Numpad0 = 0x60, Numpad2 = 0x62, Numpad3 = 0x63, Numpad4 = 0x64, Numpad5 = 0x65,
+inline constexpr std::uint32_t Back = 0x08, Tab = 0x09, Return = 0x0D, PageUp = 0x21, PageDown = 0x22, Left = 0x25, Up = 0x26,
+                               Right = 0x27, Down = 0x28, Q = 'Q', E = 'E';
+inline constexpr std::uint32_t Numpad0 = 0x60, Numpad1 = 0x61, Numpad7 = 0x67, Numpad2 = 0x62, Numpad3 = 0x63, Numpad4 = 0x64, Numpad5 = 0x65,
                                Numpad6 = 0x66, Numpad8 = 0x68, Numpad9 = 0x69, F4 = 0x73;
 }  // namespace vk
 
@@ -1430,6 +1597,7 @@ struct KeyMap {
     std::vector<std::uint32_t> up{vk::Numpad8, vk::Up}, down{vk::Numpad2, vk::Down};
     std::vector<std::uint32_t> left{vk::Numpad4, vk::Left}, right{vk::Numpad6, vk::Right};
     std::vector<std::uint32_t> select{vk::Numpad5, vk::Return}, back{vk::Numpad0, vk::Back};
+    std::vector<std::uint32_t> tabPrev{vk::Numpad7, vk::PageUp}, tabNext{vk::Numpad9, vk::PageDown}, rail{vk::Numpad1, vk::Tab};
 
     Action Map(std::uint32_t key) const {
         auto has = [key](const std::vector<std::uint32_t>& v) { return std::find(v.begin(), v.end(), key) != v.end(); };
@@ -1440,17 +1608,55 @@ struct KeyMap {
         if (has(right)) return Action::Right;
         if (has(select)) return Action::Select;
         if (has(back)) return Action::Back;
+        if (has(tabPrev)) return Action::TabPrev;
+        if (has(tabNext)) return Action::TabNext;
+        if (has(rail)) return Action::Rail;
         return Action::None;
     }
 };
 
 // Thread-safe: OnKey runs on the game window's thread, Pop on the script fiber.
 // Controller buttons (XInput's bit layout) to menu actions. RB + D-pad left opens and closes the menu;
-// while it is open the D-pad moves (held, it repeats), A selects and B goes back.
+// while it is open the D-pad moves (held, it repeats), A selects, B goes back, LB / RB (tapped) change tab
+// where a page has tabs, and Y goes back to the main menu.
 namespace pad {
 inline constexpr std::uint16_t Up = 0x0001, Down = 0x0002, Left = 0x0004, Right = 0x0008, LB = 0x0100, RB = 0x0200,
                                A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000;
 }
+// Sony pads read as raw HID input reports (no XInput without Steam Input or DS4Windows), turned into the XInput
+// bits above: Cross A, Circle B, Square X, Triangle Y, L1 LB, R1 RB, the D-pad. 0 for a report it doesn't know.
+// DualShock 4 (PS4): USB / short Bluetooth report 0x01 (buttons at 5, 6), full Bluetooth 0x11 (at 7, 8).
+// DualSense (PS5): USB report 0x01 (buttons at 8, 9), Bluetooth 0x31 (at 9, 10), short Bluetooth 0x01 (at 5, 6).
+inline std::uint16_t SonyButtons(const std::uint8_t* r, std::size_t n, bool dualSense) {
+    if (!r || n < 10) return 0;
+    std::size_t b = 0;
+    if (r[0] == 0x11 && !dualSense) b = 7;
+    else if (r[0] == 0x31 && dualSense) b = 9;
+    else if (r[0] == 0x01) b = dualSense && n >= 64 ? 8 : 5;
+    else return 0;
+    if (b + 1 >= n) return 0;
+    const std::uint8_t face = r[b], sh = r[b + 1];
+    std::uint16_t out = 0;
+    switch (face & 0x0F) {  // the hat: 0 up, clockwise to 7 up-left, 8 none
+    case 0: out |= pad::Up; break;
+    case 1: out |= pad::Up | pad::Right; break;
+    case 2: out |= pad::Right; break;
+    case 3: out |= pad::Down | pad::Right; break;
+    case 4: out |= pad::Down; break;
+    case 5: out |= pad::Down | pad::Left; break;
+    case 6: out |= pad::Left; break;
+    case 7: out |= pad::Up | pad::Left; break;
+    default: break;
+    }
+    if (face & 0x10) out |= pad::X;   // Square
+    if (face & 0x20) out |= pad::A;   // Cross
+    if (face & 0x40) out |= pad::B;   // Circle
+    if (face & 0x80) out |= pad::Y;   // Triangle
+    if (sh & 0x01) out |= pad::LB;    // L1
+    if (sh & 0x02) out |= pad::RB;    // R1
+    return out;
+}
+
 class PadInput {
 public:
     static constexpr std::uint32_t kDelayMs = 350, kRepeatMs = 90;
@@ -1459,19 +1665,27 @@ public:
         const std::uint16_t pressed = static_cast<std::uint16_t>(buttons & ~prev_);
         prev_ = buttons;
         const std::uint16_t dirs = static_cast<std::uint16_t>(buttons & (pad::Up | pad::Down | pad::Left | pad::Right));
+        const std::uint16_t released = static_cast<std::uint16_t>(prevHeld_ & ~buttons);
+        prevHeld_ = buttons;
+        if (pressed & pad::RB) rbCombo_ = false;
         if ((buttons & pad::RB) && (pressed & pad::Left)) {
+            rbCombo_ = true;
             out.push_back(Action::Open);
             held_ = dirs;  // the D-pad still down after the combo does nothing until released
             next_ = UINT32_MAX;
             return;
         }
+        if ((buttons & pad::RB) && (pressed & ~pad::RB)) rbCombo_ = true;  // RB was a modifier, not a tap
         if (!menuOpen || (buttons & pad::RB)) {
             held_ = dirs;
             next_ = UINT32_MAX;
             return;
         }
+        if ((released & pad::RB) && !rbCombo_ && menuOpen) out.push_back(Action::TabNext);  // RB tapped alone
         if (pressed & pad::A) out.push_back(Action::Select);
         if (pressed & pad::B) out.push_back(Action::Back);
+        if (pressed & pad::LB) out.push_back(Action::TabPrev);
+        if (pressed & pad::Y) out.push_back(Action::Rail);
         if (dirs != held_) {
             held_ = dirs;
             if (dirs) {
@@ -1492,7 +1706,8 @@ private:
         if (d & pad::Left) return Action::Left;
         return Action::Right;
     }
-    std::uint16_t prev_ = 0, held_ = 0;
+    std::uint16_t prev_ = 0, held_ = 0, prevHeld_ = 0;
+    bool rbCombo_ = false;
     std::uint32_t next_ = UINT32_MAX;
 };
 
@@ -1503,7 +1718,21 @@ public:
     // Signature matches shvi_keyboard_fn: api->keyboard_register(&InputQueue::OnKey, &queue).
     static void OnKey(std::uint32_t key, int isDown, void* user) {
         auto* q = static_cast<InputQueue*>(user);
-        if (!q || !isDown) return;
+        if (!q) return;
+        // The open key counts once per press: Windows repeats a held key ~30 times a second, and each repeat flipped
+        // the menu open and shut (chiev-vi#4: the menu flickered for 4 s while F4 was held).
+        const bool isOpenKey = q->map_.Map(key) == Action::Open || (key && key == q->extraOpen_.load(std::memory_order_relaxed));
+        if (isOpenKey) {
+            // A key-up lost while the game was in the background must not leave the key "held" for good: with no
+            // repeat for half a second, the next key-down is a new press.
+            const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            const long long last = q->openLastDown_.load(std::memory_order_relaxed);
+            const bool was = q->openHeld_.exchange(isDown != 0, std::memory_order_relaxed);
+            if (!isDown) return;
+            q->openLastDown_.store(now, std::memory_order_relaxed);
+            if (was && now - last < 500) return;
+        }
+        if (!isDown) return;
         // letters, top-row digits and space also go to the typed-text queue (Menu::Type)
         char ch = 0;
         if (key >= 'A' && key <= 'Z') ch = static_cast<char>(key - 'A' + 'a');
@@ -1524,6 +1753,7 @@ public:
     }
     // Set each frame by the script: true while the open page has a search (Menu::Searching).
     void SetTyping(bool on) { typing_.store(on, std::memory_order_relaxed); }
+
     // Another key that opens and closes the menu (0: none). Safe from any thread.
     void SetExtraOpenKey(std::uint32_t key) { extraOpen_.store(key, std::memory_order_relaxed); }
     // The next typed character, or 0.
@@ -1548,7 +1778,8 @@ private:
     std::mutex mu_;
     std::deque<Action> pending_;
     std::deque<char> chars_;
-    std::atomic<bool> typing_{false};
+    std::atomic<bool> typing_{false}, openHeld_{false};
+    std::atomic<long long> openLastDown_{0};
     std::atomic<std::uint32_t> extraOpen_{0};
 };
 

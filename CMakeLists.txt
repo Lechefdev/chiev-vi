@@ -28,6 +28,10 @@ add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECUR
 add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive-> $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
 # Release debug info, so crash reports and dumps can name functions in the core and helper.
 add_compile_options($<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>)
+# Release: whole-program optimisation, unused code and data dropped, identical functions folded.
+add_compile_options($<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/GL> $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Gw> $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Gy>)
+add_link_options($<$<CONFIG:Release>:/LTCG>)
+set(CMAKE_STATIC_LINKER_FLAGS_RELEASE "${CMAKE_STATIC_LINKER_FLAGS_RELEASE} /LTCG")
 set(SHVI_RELEASE_PDB_LINK "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF>")
 
 # ---------------------------------------------------------------- MinHook (pinned)

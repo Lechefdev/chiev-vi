@@ -20,6 +20,29 @@ while(chiev_version_count LESS 4)
 endwhile()
 string(REPLACE ";" "," CHIEV_VERSION_RC "${chiev_version_parts}")
 configure_file(payload_ids.h.in ${setup_bin}/payload_ids.h @ONLY)
+# Optional: Modmee Character Editor (GPL-3.0, by Modmee; patched for Chiev VI, source in modmee-chiev) and VISE
+# 0.3.1 (MIT, by letilav0), packed when CHIEV_ADDONS_DIR holds addons\modmee and addons\vise. The order matches
+# kModmee in setup.cpp (IDR_MM_FIRST + index).
+set(CHIEV_ADDONS_DIR "" CACHE PATH "Folder with modmee\ and vise\ to pack Modmee into the installer (empty: without it)")
+set(modmee_files
+    vise/xinput1_4.dll vise/vise_core.dll vise/vise.ini vise/vise-bundle.json vise/profiles/1.0.2.1.json
+    vise/profiles/natives.1.0.2.1.json vise/LICENSE-VISE.txt modmee/lucia_mandy.asi modmee/lucia_mandy_core/lucia_mandy_core.dll
+    modmee/lucia_mandy_people.txt modmee/lucia_mandy_shape.txt modmee/modmee_controls_default.txt
+    modmee/modmee_controls_default_072b3ff4.txt modmee/LICENSE modmee/NOTICE.md modmee/NOTICE-Z-ROX.md)
+set(modmee_rc "")
+set(has_modmee OFF)
+if(CHIEV_ADDONS_DIR AND EXISTS "${CHIEV_ADDONS_DIR}/modmee/lucia_mandy.asi")
+  set(has_modmee ON)
+  set(mm_id 220)
+  foreach(f IN LISTS modmee_files)
+    if(NOT EXISTS "${CHIEV_ADDONS_DIR}/${f}")
+      message(FATAL_ERROR "Chiev VI setup: ${CHIEV_ADDONS_DIR}/${f} is missing (Modmee)")
+    endif()
+    string(APPEND modmee_rc "${mm_id} RCDATA \"${CHIEV_ADDONS_DIR}/${f}\"\n")
+    math(EXPR mm_id "${mm_id} + 1")
+  endforeach()
+  message(STATUS "Chiev VI setup: Modmee Character Editor packed from ${CHIEV_ADDONS_DIR}")
+endif()
 set(natives ${PROJECT_SOURCE_DIR}/nativedb/db/1794606036/native_table_full.json)
 # One file per configuration (Visual Studio builds Debug and Release from one tree); rc.exe is file-tracked by
 # MSBuild, so a change in a packed file rebuilds the resources.
@@ -34,7 +57,7 @@ IDR_LANG_ES RCDATA \"${setup_bin}/lang/es.txt\"
 IDR_LANG_FR RCDATA \"${setup_bin}/lang/fr.txt\"
 IDR_LANG_PT RCDATA \"${setup_bin}/lang/pt.txt\"
 IDR_LANG_ZH RCDATA \"${setup_bin}/lang/zh.txt\"
-VS_VERSION_INFO VERSIONINFO
+${modmee_rc}VS_VERSION_INFO VERSIONINFO
 FILEVERSION CHIEV_VERSION_RC
 PRODUCTVERSION CHIEV_VERSION_RC
 FILEOS VOS_NT_WINDOWS32
@@ -64,5 +87,8 @@ add_executable(chiev_vi_setup WIN32 setup.cpp ${setup_bin}/payload_$<CONFIG>.rc 
 set_target_properties(chiev_vi_setup PROPERTIES OUTPUT_NAME Chiev-VI-Setup)
 target_include_directories(chiev_vi_setup PRIVATE ${setup_bin})
 target_compile_definitions(chiev_vi_setup PRIVATE UNICODE _UNICODE)
+if(has_modmee)
+  target_compile_definitions(chiev_vi_setup PRIVATE CHIEV_HAS_MODMEE=1)
+endif()
 target_link_libraries(chiev_vi_setup PRIVATE comctl32 shell32 ole32 advapi32 winhttp bcrypt)
 add_dependencies(chiev_vi_setup shvi_core trainer)

@@ -793,19 +793,19 @@ void TestVehicleCatalogPages() {
     using shvi::ui::Action;
     using shvi::ui::Item;
     const auto& kinds = menu.Root().Items()[0].page->Items();
-    // Favorites, All vehicles, one page per kind present, then the spawning options (four switches, "mark as mine"
-    // and "delete my last spawned vehicle")
-    CHECK(kinds.size() == 10 && kinds[0].label == "Favorites" && kinds[0].Badge() == "0");
-    CHECK(kinds[1].label == "All vehicles" && kinds[2].label == "Planes" && kinds[2].tag == "1");
-    CHECK(kinds[3].kind == Item::Section && kinds[4].kind == Item::Toggle && kinds[5].kind == Item::Toggle &&
-          kinds[6].kind == Item::Toggle && kinds[7].kind == Item::Toggle && kinds[8].kind == Item::Button &&
-          kinds[9].label == "Delete my last spawned vehicle");
+    // Favorites, All vehicles, Police & military, one page per kind present, then the spawning options (four switches,
+    // "mark as mine" and "delete my last spawned vehicle")
+    CHECK(kinds.size() == 11 && kinds[0].label == "Favorites" && kinds[0].Badge() == "0");
+    CHECK(kinds[1].label == "All vehicles" && kinds[2].label == "Police & military" && kinds[3].label == "Planes" && kinds[3].tag == "1");
+    CHECK(kinds[4].kind == Item::Section && kinds[5].kind == Item::Toggle && kinds[6].kind == Item::Toggle &&
+          kinds[7].kind == Item::Toggle && kinds[8].kind == Item::Toggle && kinds[9].kind == Item::Button &&
+          kinds[10].label == "Delete my last spawned vehicle");
     const shvi::ui::Page& favs = *kinds[0].page;
     CHECK(favs.IsSearchable() && favs.Items().size() == 1 && favs.Items()[0].dim);  // "No favourites yet"
     const shvi::ui::Page& all = *kinds[1].page;
     CHECK(all.IsSearchable() && all.Items().size() == 2);  // the make's heading, then the plane
     CHECK(all.Items()[0].label == "Nagasaki" && all.Items()[1].label == "Velum" && all.Items()[1].detail == "Nagasaki  -  Planes");
-    CHECK(all.Items()[1].Badge().empty() && kinds[2].page->Items()[1].detail == "Nagasaki");
+    CHECK(all.Items()[1].Badge().empty() && kinds[3].page->Items()[1].detail == "Nagasaki");
 
     menu.SetOpen(true);
     menu.Handle(Action::Select);  // Vehicles
@@ -1362,7 +1362,7 @@ void TestLookThroughModelWrapper() {
         fx.t.BuildMenu(menu);
         bool who = false;
         for (const auto& it : menu.Root().Items())
-            if (it.page && it.label != "Beta test")  // Beta test has Kerosene's switch, not the model wrapper
+            if (it.page && it.label != "Beta test" && it.label != "Appearance")  // these hold Kerosene's switch, not the model wrapper
                 for (const auto& sub : it.page->Items()) who = who || sub.label == "Become someone";
         CHECK(!who);
     }

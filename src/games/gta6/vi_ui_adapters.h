@@ -37,13 +37,29 @@ inline constexpr std::array<std::uint32_t, 14> kMenuControls{{
 static_assert(Joaat("INPUT_MOVE_LR") == 0x4D8FB4C1u, "the hash scripts pass for INPUT_MOVE_LR");
 // What letter keys do on foot and in a vehicle, held back while the user types into a menu search.
 // Names from GTA V; a name this build lacks disables nothing.
-inline constexpr std::array<std::uint32_t, 22> kTypingControls{{
+// Also held back while the controller drives the menu: LB / RB / Y / X change tab and go to the rail there.
+inline constexpr std::array<std::uint32_t, 29> kTypingControls{{
     Joaat("INPUT_MOVE_LR"),      Joaat("INPUT_MOVE_UD"),         Joaat("INPUT_SPRINT"),       Joaat("INPUT_JUMP"),
     Joaat("INPUT_ENTER"),        Joaat("INPUT_DUCK"),            Joaat("INPUT_COVER"),        Joaat("INPUT_RELOAD"),
     Joaat("INPUT_TALK"),         Joaat("INPUT_CONTEXT"),         Joaat("INPUT_PICKUP"),       Joaat("INPUT_DETONATE"),
     Joaat("INPUT_SPECIAL_ABILITY"), Joaat("INPUT_MAP"),          Joaat("INPUT_VEH_ACCELERATE"), Joaat("INPUT_VEH_BRAKE"),
     Joaat("INPUT_VEH_MOVE_LR"),  Joaat("INPUT_VEH_EXIT"),        Joaat("INPUT_VEH_HORN"),     Joaat("INPUT_VEH_HANDBRAKE"),
     Joaat("INPUT_VEH_HEADLIGHT"), Joaat("INPUT_LOOK_BEHIND"),
+    Joaat("INPUT_SELECT_WEAPON"), Joaat("INPUT_VEH_RADIO_WHEEL"), Joaat("INPUT_VEH_SELECT_NEXT_WEAPON"),
+    Joaat("INPUT_FRONTEND_LB"),   Joaat("INPUT_FRONTEND_RB"),     Joaat("INPUT_FRONTEND_Y"),   Joaat("INPUT_FRONTEND_X"),
+}};
+
+// Settings > Controller "Keep driving": only the buttons the menu uses (D-pad, A, B, X, Y, LB, RB) are held back;
+// the sticks and triggers still walk, steer, accelerate and brake. Names from GTA V; a name this build lacks
+// disables nothing.
+inline constexpr std::array<std::uint32_t, 22> kPadMenuControls{{
+    Joaat("INPUT_SPRINT"),        Joaat("INPUT_JUMP"),            Joaat("INPUT_RELOAD"),       Joaat("INPUT_MELEE_ATTACK_LIGHT"),
+    Joaat("INPUT_ENTER"),         Joaat("INPUT_COVER"),           Joaat("INPUT_CONTEXT"),      Joaat("INPUT_SELECT_WEAPON"),
+    Joaat("INPUT_VEH_EXIT"),      Joaat("INPUT_VEH_HANDBRAKE"),   Joaat("INPUT_VEH_HEADLIGHT"), Joaat("INPUT_VEH_CIN_CAM"),
+    Joaat("INPUT_VEH_DUCK"),      Joaat("INPUT_VEH_RADIO_WHEEL"), Joaat("INPUT_VEH_SELECT_NEXT_WEAPON"),
+    Joaat("INPUT_VEH_NEXT_RADIO"), Joaat("INPUT_VEH_PREV_RADIO"),
+    Joaat("INPUT_FRONTEND_LB"),   Joaat("INPUT_FRONTEND_RB"),     Joaat("INPUT_FRONTEND_Y"),   Joaat("INPUT_FRONTEND_X"),
+    Joaat("INPUT_VEH_HORN"),
 }};
 
 // What the mouse drives through larp (look, LMB = right trigger, RMB = left trigger, wheel), held back while a

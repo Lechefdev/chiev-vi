@@ -38,6 +38,7 @@ inline constexpr std::uint64_t UI_DRAW_TEXT = sdk::EngineHash("UI_DRAW_TEXT");
 inline constexpr std::uint64_t UI_DRAW_RECT_EX = sdk::EngineHash("UI_DRAW_RECT_EX");
 inline constexpr std::uint64_t UI_DISABLE_MENU_CONTROLS = sdk::EngineHash("UI_DISABLE_MENU_CONTROLS");
 inline constexpr std::uint64_t UI_DISABLE_TYPING_CONTROLS = sdk::EngineHash("UI_DISABLE_TYPING_CONTROLS");
+inline constexpr std::uint64_t UI_DISABLE_PAD_CONTROLS = sdk::EngineHash("UI_DISABLE_PAD_CONTROLS");
 inline constexpr std::uint64_t UI_DRAW_IMAGE = sdk::EngineHash("UI_DRAW_IMAGE");
 inline constexpr std::uint64_t UI_MOUSE = sdk::EngineHash("UI_MOUSE");
 }  // namespace engine
@@ -117,6 +118,13 @@ inline Pointer Mouse(bool want) {
 inline void DisableTypingControls() {
     static const bool has = native_exists(engine::UI_DISABLE_TYPING_CONTROLS);
     if (has) invoke<void>(engine::UI_DISABLE_TYPING_CONTROLS);
+}
+// While a controller drives the menu and the player keeps driving: only the menu's buttons are held back.
+// Older hosts: the typing set (the character stops).
+inline void DisablePadControls() {
+    static const bool has = native_exists(engine::UI_DISABLE_PAD_CONTROLS);
+    if (has) invoke<void>(engine::UI_DISABLE_PAD_CONTROLS);
+    else DisableTypingControls();
 }
 
 }  // namespace shvi::vi

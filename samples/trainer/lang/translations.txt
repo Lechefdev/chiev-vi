@@ -692,3 +692,31 @@ BODY AND GYM|CORPS ET SALLE DE SPORT|CUERPO Y GIMNASIO|CORPO E ACADEMIA|身体�
 Body and gym|Corps et salle de sport|Cuerpo y gimnasio|Corpo e academia|身体与健身|الجسم والنادي الرياضي
 Rain, snow and storms|Pluie, neige et orages|Lluvia, nieve y tormentas|Chuva, neve e tempestades|雨、雪和风暴|المطر والثلج والعواصف
 Nothing left to take off.|Plus rien à enlever.|No queda nada que quitar.|Não há mais nada para tirar.|没有可以脱的了。|لم يبقَ شيء لخلعه.
+Map blips|Points sur la carte|Marcadores del mapa|Marcadores do mapa|地图标记|علامات الخريطة
+Map blips on nearby people|Points sur la carte pour les gens proches|Marcadores para la gente cercana|Marcadores nas pessoas próximas|附近行人的地图标记|علامات للأشخاص القريبين
+Map blips on nearby vehicles|Points sur la carte pour les véhicules proches|Marcadores para los vehículos cercanos|Marcadores nos veículos próximos|附近车辆的地图标记|علامات للمركبات القريبة
+Blip colour|Couleur des points|Color de los marcadores|Cor dos marcadores|标记颜色|لون العلامات
+Sky|Ciel|Cielo|Céu|天空|السماء
+Sky colour|Couleur du ciel|Color del cielo|Cor do céu|天空颜色|لون السماء
+Sunset red|Rouge couchant|Rojo atardecer|Vermelho pôr do sol|夕阳红|أحمر الغروب
+Deep blue|Bleu profond|Azul profundo|Azul profundo|深蓝|أزرق داكن
+Toxic green|Vert toxique|Verde tóxico|Verde tóxico|毒绿|أخضر سام
+Gold|Or|Dorado|Dourado|金色|ذهبي
+Grey|Gris|Gris|Cinza|灰色|رمادي
+Sky colour is not available (shvi.log says why).|La couleur du ciel n'est pas disponible (shvi.log dit pourquoi).|El color del cielo no está disponible (shvi.log dice por qué).|A cor do céu não está disponível (o shvi.log diz por quê).|天空颜色不可用（原因见 shvi.log）。|لون السماء غير متاح (السبب في shvi.log).
+Rainbomizer|Rainbomizer|Rainbomizer|Rainbomizer|Rainbomizer|Rainbomizer
+Random traffic|Circulation aléatoire|Tráfico aleatorio|Trânsito aleatório|随机车流|حركة مرور عشوائية
+Random people|Passants aléatoires|Gente aleatoria|Pessoas aleatórias|随机行人|أشخاص عشوائيون
+Rainbomizer is not available (shvi.log says why).|Le Rainbomizer n'est pas disponible (shvi.log dit pourquoi).|El Rainbomizer no está disponible (shvi.log dice por qué).|O Rainbomizer não está disponível (o shvi.log diz por quê).|Rainbomizer 不可用（原因见 shvi.log）。|Rainbomizer غير متاح (السبب في shvi.log).
+ANIMATIONS|ANIMATIONS|ANIMACIONES|ANIMAÇÕES|动作|الحركات
+Sit, smoke, dance and more: on you or the people near you|S'asseoir, fumer, danser et plus : sur toi ou les gens proches|Sentarse, fumar, bailar y más: en ti o en la gente cercana|Sentar, fumar, dançar e mais: em você ou nas pessoas próximas|坐下、抽烟、跳舞等：用于你或附近的人|الجلوس، التدخين، الرقص والمزيد: عليك أو على من حولك
+Police & military|Police et armée|Policía y ejército|Polícia e exército|警察与军队|الشرطة والجيش
+Police, service and army vehicles.|Véhicules de police, de service et de l'armée.|Vehículos de policía, de servicio y del ejército.|Veículos de polícia, de serviço e do exército.|警察、公共服务和军用车辆。|مركبات الشرطة والخدمة والجيش.
+Police and service|Police et services|Policía y servicios|Polícia e serviços|警察与公共服务|الشرطة والخدمات
+Military|Armée|Ejército|Exército|军队|الجيش
+Military vehicles|Véhicules militaires|Vehículos militares|Veículos militares|军用车辆|المركبات العسكرية
+Each spawn takes the next version (livery, lightbar).|Chaque apparition prend la version suivante (livrée, gyrophares).|Cada aparición toma la siguiente versión (librea, luces).|Cada geração pega a próxima versão (pintura, giroflex).|每次生成使用下一个版本（涂装、警灯）。|كل استدعاء يأخذ النسخة التالية (الطلاء، الأضواء).
+Police / service version|Version police / service|Versión policía / servicio|Versão polícia / serviço|警用/公共服务版本|نسخة الشرطة / الخدمة
+Spawn it|Le faire apparaître|Generarlo|Gerar|生成|استدعِها
+Police and service version|Version police et service|Versión policía y servicio|Versão polícia e serviço|警用与公共服务版本|نسخة الشرطة والخدمة
+Factory versions|Versions d'usine|Versiones de fábrica|Versões de fábrica|出厂版本|نسخ المصنع

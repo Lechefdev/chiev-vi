@@ -184,6 +184,9 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
   first person, snow, clothes in place, police car versions and the full weather list.
 - [first-person-native](https://github.com/ChuangHoward902/first-person-native) (MIT): the first-person camera findings Kerosene builds on.
 - [Menyoo](https://github.com/MAFINS/MenyooSP): ideas only for newer options (no code taken).
+- [Modmee Character Editor](https://github.com/Modmee/modmee-character-editor) by Modmee (GPL-3.0-or-later): installed and opened from
+  Chiev VI's Plugins page. Built on research and data from Z-ROX: credit **KLVS and Z-ROX**. Body slider names from SixNG
+  (holdmysocks) / OpenVI (TheoBIET). It runs on [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT).
 - gta6-mod-sdk, ViceX / Draco7z, gta6master and ViceHook: engine findings, credited in [NOTICE](NOTICE).
 - [larp](https://github.com/larpcity/larp) and VIctory: the layers that run the game on PC.
 
