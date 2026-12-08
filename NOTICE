@@ -73,10 +73,11 @@ Other credits
   Modmee Character Editor 0.18.1 (Modmee, https://github.com/Modmee/modmee-character-editor,
   GPL-3.0-or-later): shipped as a separate mod that Chiev VI installs and
   opens (Plugins, and Appearance > Character Editor (By Modmee)). Chiev VI's
-  build of it is Modmee's own source with three changes, marked "Chiev VI":
+  build of it is Modmee's own source with four changes, marked "Chiev VI":
   no F5 key (the Chiev VI menu opens it through a shared block in the game's
-  process), its "Become someone" pages off (Chiev VI has its own), and its
-  in-use state shared so Chiev VI's Become someone waits while it is used.
+  process), its "Become someone" pages off (Chiev VI has its own), its
+  in-use state shared so Chiev VI's Become someone waits while it is used,
+  and Chiev VI's colours. That source is in third_party/modmee.
   Modmee is built on research and data from Z-ROX: credit KLVS and Z-ROX
   (GPL-3.0-or-later; its attribution notice, section 7(b), ships with it as
   NOTICE-Z-ROX.md and applies here too). Its body slider names come from
