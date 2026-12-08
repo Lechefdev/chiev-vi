@@ -5,10 +5,15 @@
 //   <larp.exe folder>\mods\shvi_core.dll  the core. larp loads every DLL in <larp root>\mods, <exe dir>\mods and
 //                                         %LOCALAPPDATA%\larp\mods (the first file of a name wins), so a copy already
 //                                         in one of the others is replaced by the new one too.
-// Nothing is downloaded or sent anywhere: the program has no network code.
+// It goes online for one thing only, when the user presses "Check for updates": it asks GitHub for the latest
+// release of Lechefdev/chiev-vi and, if that is newer and the user says yes, downloads its Chiev-VI-Setup.exe,
+// checks the SHA-256 published with the release, puts it in place of this program and starts it. Nothing about
+// the PC is sent, and nothing runs in the background. The menu and the core in the game never go online.
 //
-// Without arguments it opens a window. For tests it also runs without one:
+// Without arguments (or with only --updated, after an update) it opens a window. For tests it also runs without one:
 //   Chiev-VI-Setup.exe --action install|uninstall|check --game DIR --larp EXE_OR_DIR [--localappdata DIR] [--log FILE] [--force]
+//   Chiev-VI-Setup.exe --action update-check              (asks GitHub for the latest version)
+//   Chiev-VI-Setup.exe --action update-fetch --out FILE   (downloads the latest Setup.exe and checks its SHA-256)
 // (exit code 0 when everything is fine, 1 otherwise).
 #ifndef UNICODE
 #define UNICODE
@@ -22,10 +27,16 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <tlhelp32.h>
+#include <winhttp.h>
+#include <bcrypt.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <cwctype>
 #include <string>
 #include <vector>
@@ -300,6 +311,226 @@ bool Resource(int id, const void** data, std::size_t* size) {
     *data = LockResource(g);
     *size = SizeofResource(nullptr, r);
     return *data != nullptr && *size > 0;
+}
+
+// ------------------------------------------------------------------ updates (only when the user asks)
+constexpr wchar_t kLatestUrl[] = L"https://api.github.com/repos/Lechefdev/chiev-vi/releases/latest";
+constexpr char kDownloadPrefix[] = "https://github.com/Lechefdev/chiev-vi/releases/download/";
+constexpr char kSetupAsset[] = "Chiev-VI-Setup.exe";
+
+// An HTTPS GET (redirects followed: GitHub sends downloads on to its file host). The HTTP status, 0 when it failed.
+int HttpsGet(const std::wstring& url, std::string& body, std::size_t limit, std::wstring* err) {
+    body.clear();
+    URL_COMPONENTS uc{sizeof(uc)};
+    wchar_t host[256] = {}, path[2048] = {};
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = static_cast<DWORD>(std::size(host));
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = static_cast<DWORD>(std::size(path));
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc) || uc.nScheme != INTERNET_SCHEME_HTTPS) { *err = L"not an https address"; return 0; }
+    HINTERNET s = WinHttpOpen(L"Chiev-VI-Setup/" CHIEV_VERSION_W, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                              WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) s = WinHttpOpen(L"Chiev-VI-Setup/" CHIEV_VERSION_W, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET c = s ? WinHttpConnect(s, host, uc.nPort, 0) : nullptr;
+    HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
+    int status = 0;
+    if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json, application/octet-stream\r\n", static_cast<DWORD>(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(r, nullptr)) {
+        DWORD code = 0, size = sizeof(code);
+        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &size, WINHTTP_NO_HEADER_INDEX);
+        status = static_cast<int>(code);
+        for (;;) {
+            DWORD avail = 0;
+            if (!WinHttpQueryDataAvailable(r, &avail)) { status = 0; break; }
+            if (!avail) break;
+            if (body.size() + avail > limit) { *err = L"the answer is too large"; status = 0; break; }
+            const std::size_t at = body.size();
+            body.resize(at + avail);
+            DWORD got = 0;
+            if (!WinHttpReadData(r, body.data() + at, avail, &got)) { status = 0; break; }
+            body.resize(at + got);
+        }
+    }
+    if (!status && err->empty()) {
+        const DWORD e = GetLastError();
+        *err = e ? L"no connection to " + std::wstring(host) + L" (" + std::to_wstring(e) + L")" : L"no answer from " + std::wstring(host);
+    }
+    if (r) WinHttpCloseHandle(r);
+    if (c) WinHttpCloseHandle(c);
+    if (s) WinHttpCloseHandle(s);
+    return status;
+}
+
+// The string value of the first "key" at or after `from` in a JSON text (escapes decoded; \u only for ASCII).
+// npos in *at when there is none.
+std::string JsonString(const std::string& json, const char* key, std::size_t from, std::size_t* at = nullptr) {
+    const std::string k = std::string("\"") + key + "\"";
+    for (std::size_t p = json.find(k, from); p != std::string::npos; p = json.find(k, p + 1)) {
+        std::size_t i = p + k.size();
+        while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n')) ++i;
+        if (i >= json.size() || json[i] != ':') continue;
+        ++i;
+        while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n')) ++i;
+        if (i >= json.size() || json[i] != '"') continue;
+        std::string out;
+        for (++i; i < json.size() && json[i] != '"'; ++i) {
+            if (json[i] != '\\' || i + 1 >= json.size()) { out += json[i]; continue; }
+            const char e = json[++i];
+            if (e == 'n') out += '\n';
+            else if (e == 't') out += '\t';
+            else if (e == 'r') out += '\r';
+            else if (e == 'u' && i + 4 < json.size()) {
+                const unsigned v = std::strtoul(json.substr(i + 1, 4).c_str(), nullptr, 16);
+                out += v < 0x80 ? static_cast<char>(v) : '?';
+                i += 4;
+            } else out += e;
+        }
+        if (at) *at = p;
+        return out;
+    }
+    if (at) *at = std::string::npos;
+    return {};
+}
+bool IsHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+std::string UpperHex(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return s;
+}
+// The SHA-256 the release notes give for a file: "`Chiev-VI-Setup.exe`: `B746...`". Empty when there is none.
+std::string NotesHash(const std::string& notes, const char* file) {
+    for (std::size_t p = notes.find(file); p != std::string::npos; p = notes.find(file, p + 1)) {
+        std::size_t i = p + std::strlen(file);
+        while (i < notes.size() && std::strchr("`*: \t", notes[i])) ++i;
+        std::size_t n = 0;
+        while (i + n < notes.size() && IsHex(notes[i + n])) ++n;
+        if (n == 64) return UpperHex(notes.substr(i, 64));
+    }
+    return {};
+}
+// "v0.5.1" or "0.5" -> {0, 5, 1}.
+std::vector<int> VersionParts(const std::string& v) {
+    std::vector<int> out;
+    std::size_t i = (!v.empty() && (v[0] == 'v' || v[0] == 'V')) ? 1 : 0;
+    while (i < v.size() && std::isdigit(static_cast<unsigned char>(v[i]))) {
+        int n = 0;
+        while (i < v.size() && std::isdigit(static_cast<unsigned char>(v[i]))) n = n * 10 + (v[i++] - '0');
+        out.push_back(n);
+        if (i < v.size() && v[i] == '.') ++i;
+        else break;
+    }
+    return out;
+}
+bool NewerVersion(const std::string& latest, const std::string& mine) {
+    std::vector<int> a = VersionParts(latest), b = VersionParts(mine);
+    if (a.empty()) return false;
+    const std::size_t n = std::max(a.size(), b.size());
+    a.resize(n, 0);
+    b.resize(n, 0);
+    return a > b;
+}
+std::string Sha256Hex(const std::string& data) {
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE h = nullptr;
+    unsigned char digest[32] = {};
+    bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0 &&
+              BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0) >= 0 &&
+              BCryptHashData(h, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())), static_cast<ULONG>(data.size()), 0) >= 0 &&
+              BCryptFinishHash(h, digest, sizeof(digest), 0) >= 0;
+    if (h) BCryptDestroyHash(h);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    if (!ok) return {};
+    std::string out;
+    char b[3];
+    for (unsigned char d : digest) {
+        std::snprintf(b, sizeof(b), "%02X", d);
+        out += b;
+    }
+    return out;
+}
+
+struct Release {
+    std::string version;   // "0.5.2"
+    std::string url;       // the Setup.exe download
+    std::string sha256;    // upper-case hex, from the release notes (or GitHub's own digest of the file)
+    std::wstring error;    // why the check failed
+    bool newer = false;    // newer than this installer
+};
+Release LatestRelease() {
+    Release rel;
+    std::string json;
+    const int status = HttpsGet(kLatestUrl, json, 4u << 20, &rel.error);
+    if (status != 200) {
+        if (status) rel.error = L"GitHub answered " + std::to_wstring(status) + (status == 403 ? L" (too many checks: try again in an hour)" : L"");
+        return rel;
+    }
+    std::string tag = JsonString(json, "tag_name", 0);
+    rel.version = !tag.empty() && (tag[0] == 'v' || tag[0] == 'V') ? tag.substr(1) : tag;
+    if (VersionParts(tag).empty()) { rel.error = L"the latest release has no version number"; return rel; }
+    rel.newer = NewerVersion(tag, Narrow(CHIEV_VERSION_W));
+    // The Setup.exe asset; GitHub's "digest" of an asset comes before its download address in the same object.
+    std::size_t prev = 0, at = 0;
+    for (std::size_t from = 0;; from = at + 1) {
+        const std::string u = JsonString(json, "browser_download_url", from, &at);
+        if (at == std::string::npos) break;
+        if (u.size() > std::strlen(kSetupAsset) && u.compare(u.size() - std::strlen(kSetupAsset), std::string::npos, kSetupAsset) == 0 &&
+            u.rfind(kDownloadPrefix, 0) == 0) {
+            rel.url = u;
+            std::size_t d = 0;
+            const std::string digest = JsonString(json, "digest", prev, &d);
+            if (d != std::string::npos && d < at && digest.rfind("sha256:", 0) == 0 && digest.size() == 71) rel.sha256 = UpperHex(digest.substr(7));
+            break;
+        }
+        prev = at + 1;
+    }
+    const std::string notesHash = NotesHash(JsonString(json, "body", 0), kSetupAsset);
+    if (!notesHash.empty()) rel.sha256 = notesHash;
+    if (rel.url.empty()) rel.error = L"the latest release has no Chiev-VI-Setup.exe";
+    else if (rel.sha256.empty()) rel.error = L"the latest release gives no SHA-256 for Chiev-VI-Setup.exe, so it can't be checked";
+    return rel;
+}
+// Downloads the release's Setup.exe and checks it against the published SHA-256.
+bool FetchSetup(const Release& rel, std::string& bytes, std::wstring* err) {
+    const int status = HttpsGet(Widen(rel.url), bytes, 64u << 20, err);
+    if (status != 200) {
+        if (status) *err = L"the download answered " + std::to_wstring(status);
+        return false;
+    }
+    if (bytes.size() < 2 || bytes[0] != 'M' || bytes[1] != 'Z') { *err = L"the download is not a program"; return false; }
+    const std::string got = Sha256Hex(bytes);
+    if (got != rel.sha256) {
+        *err = L"the download's SHA-256 (" + Widen(got) + L") is not the one published (" + Widen(rel.sha256) + L"): not installed";
+        return false;
+    }
+    return true;
+}
+std::wstring SelfPath() {
+    wchar_t buf[MAX_PATH * 4] = {};
+    const DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+    return n && n < std::size(buf) ? std::wstring(buf, n) : std::wstring();
+}
+// Puts the new Setup.exe where this one is (a running program can be renamed, not overwritten: this one becomes
+// .old and is deleted on the next start). Where that folder can't be written, the new one goes to %TEMP%.
+// Returns the program to start, empty on failure.
+std::wstring PlaceSetup(const std::string& bytes, const std::string& version, std::wstring* err) {
+    const std::wstring self = SelfPath();
+    if (!self.empty()) {
+        const std::wstring fresh = self + L".new", old = self + L".old";
+        DeleteFileW(fresh.c_str());
+        DeleteFileW(old.c_str());
+        if (!WriteInPlace(fresh, bytes.data(), bytes.size(), CREATE_NEW)) {
+            if (MoveFileExW(self.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                if (MoveFileExW(fresh.c_str(), self.c_str(), MOVEFILE_WRITE_THROUGH)) return self;
+                MoveFileExW(old.c_str(), self.c_str(), MOVEFILE_REPLACE_EXISTING);  // put this one back
+            }
+            DeleteFileW(fresh.c_str());
+        }
+    }
+    wchar_t tmp[MAX_PATH + 1] = {};
+    GetTempPathW(MAX_PATH, tmp);
+    const std::wstring alt = Join(tmp, L"Chiev-VI-Setup-v" + Widen(version) + L".exe");
+    DeleteFileW(alt.c_str());
+    if (const DWORD e = WriteInPlace(alt, bytes.data(), bytes.size(), CREATE_NEW)) { *err = L"could not save it: " + ErrorText(e); return {}; }
+    return alt;
 }
 
 // ------------------------------------------------------------------ the installer itself
@@ -605,7 +836,7 @@ struct Headless {
     }
 };
 int RunHeadless(int argc, wchar_t** argv) {
-    std::wstring action = L"install", game, larp, lad, logPath;
+    std::wstring action = L"install", game, larp, lad, logPath, outPath;
     bool force = false;
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];
@@ -616,6 +847,7 @@ int RunHeadless(int argc, wchar_t** argv) {
         else if (a == L"--localappdata") lad = CleanDir(next());
         else if (a == L"--log") logPath = next();
         else if (a == L"--force") force = true;
+        else if (a == L"--out") outPath = next();
     }
     AttachConsole(ATTACH_PARENT_PROCESS);
     Headless h;
@@ -627,7 +859,27 @@ int RunHeadless(int argc, wchar_t** argv) {
     ins.sink = &Headless::Sink;
     ins.sinkUser = &h;
     bool ok = false;
-    if (action == L"uninstall") ok = ins.Uninstall(game, larp);
+    if (action == L"update-check" || action == L"update-fetch") {
+        const Release rel = LatestRelease();
+        ok = rel.error.empty();
+        if (!ok) Headless::Sink(Kind::Error, rel.error, &h);
+        else {
+            Headless::Sink(Kind::Ok, L"latest release: " + Widen(rel.version) + (rel.newer ? L" (newer than " : L" (this is ") + CHIEV_VERSION_W L")", &h);
+            Headless::Sink(Kind::Info, L"  " + Widen(rel.url) + L"\r\n  SHA-256 " + Widen(rel.sha256), &h);
+        }
+        if (ok && action == L"update-fetch") {
+            std::string bytes;
+            std::wstring err;
+            ok = FetchSetup(rel, bytes, &err) && !outPath.empty();
+            if (ok) {
+                const DWORD e = WriteAll(outPath, bytes.data(), bytes.size());
+                ok = e == 0;
+                if (!ok) err = ErrorText(e);
+            }
+            Headless::Sink(ok ? Kind::Ok : Kind::Error,
+                           ok ? L"downloaded, SHA-256 matches: " + outPath : (err.empty() ? std::wstring(L"give --out FILE") : err), &h);
+        }
+    } else if (action == L"uninstall") ok = ins.Uninstall(game, larp);
     else if (action == L"check") ok = ins.Check(game.empty() ? ins.KnownGame() : game, larp);
     else ok = ins.Install(game, larp);
     if (h.log != INVALID_HANDLE_VALUE) CloseHandle(h.log);
@@ -637,19 +889,44 @@ int RunHeadless(int argc, wchar_t** argv) {
 // ------------------------------------------------------------------ the window
 enum : int {
     IDC_GAME = 100, IDC_BROWSE, IDC_STATUS, IDC_LARP, IDC_LARPEXE, IDC_LARPDIR, IDC_LARPSTATUS,
-    IDC_INSTALL, IDC_UNINSTALL, IDC_CHECK, IDC_LOG, IDC_CLOSE, IDC_LINK
+    IDC_INSTALL, IDC_UNINSTALL, IDC_CHECK, IDC_LOG, IDC_CLOSE, IDC_LINK, IDC_UPDATE
 };
 constexpr UINT WM_APP_SEARCH = WM_APP + 1;
+constexpr UINT WM_APP_RELEASE = WM_APP + 2;  // lParam: Release* (the check's answer)
+constexpr UINT WM_APP_FETCHED = WM_APP + 3;  // lParam: Fetch* (the download's result)
+
+struct Fetch {
+    Release rel;
+    std::string bytes;
+    std::wstring error;
+    bool ok = false;
+};
 
 struct Ui {
     HWND wnd = nullptr, game = nullptr, status = nullptr, larp = nullptr, larpStatus = nullptr, log = nullptr;
     HFONT font = nullptr, bold = nullptr, big = nullptr;
     int dpi = 96;
     bool gameOk = false, larpOk = false;
+    bool updated = false;  // started by the update of an older installer
     Installer ins;
     int S(int v) const { return MulDiv(v, dpi, 96); }
 };
 Ui g_ui;
+
+// The network part runs on its own thread so the window keeps answering; the result comes back as a message.
+DWORD WINAPI CheckThread(LPVOID wnd) {
+    PostMessageW(static_cast<HWND>(wnd), WM_APP_RELEASE, 0, reinterpret_cast<LPARAM>(new Release(LatestRelease())));
+    return 0;
+}
+DWORD WINAPI FetchThread(LPVOID p) {
+    auto* f = static_cast<Fetch*>(p);
+    f->ok = FetchSetup(f->rel, f->bytes, &f->error);
+    PostMessageW(g_ui.wnd, WM_APP_FETCHED, 0, reinterpret_cast<LPARAM>(f));
+    return 0;
+}
+void RunThread(LPTHREAD_START_ROUTINE fn, void* arg) {
+    if (HANDLE t = CreateThread(nullptr, 0, fn, arg, 0, nullptr)) CloseHandle(t);
+}
 
 void AppendLog(Kind k, const std::wstring& t, void*) {
     const wchar_t* tag = k == Kind::Ok ? L"\x2714  " : k == Kind::Note ? L"\x2139  " : k == Kind::Error ? L"\x2716  " : L"";
@@ -739,7 +1016,7 @@ LRESULT CALLBACK WndProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
         Make(L"STATIC", L"Chiev VI " CHIEV_VERSION_W, 0, 16, 12, 560, 34, -1, 0, g_ui.big);
         Make(L"STATIC",
              L"Free mod menu for GTA VI story mode, for larp 1.1.8 or newer. Point this installer at your game and at your larp; "
-             L"it puts the menu in the right places. Nothing is downloaded or sent anywhere.",
+             L"it puts the menu in the right places. It only goes online when you press Check for updates.",
              0, 16, 50, 568, 36, -1);
         // Step 1: the game.
         Make(L"STATIC", L"1.  Your game folder (the one with game_scarlett_master.exe in it):", 0, 16, 96, 568, 18, -1, 0, g_ui.bold);
@@ -757,13 +1034,63 @@ LRESULT CALLBACK WndProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
         Make(L"BUTTON", L"Install", BS_DEFPUSHBUTTON | WS_TABSTOP, 40, 258, 150, 34, IDC_INSTALL, 0, g_ui.bold);
         Make(L"BUTTON", L"Uninstall", BS_PUSHBUTTON | WS_TABSTOP, 200, 258, 110, 34, IDC_UNINSTALL);
         Make(L"BUTTON", L"Check", BS_PUSHBUTTON | WS_TABSTOP, 320, 258, 110, 34, IDC_CHECK);
+        Make(L"BUTTON", L"Check for updates", BS_PUSHBUTTON | WS_TABSTOP, 440, 258, 144, 34, IDC_UPDATE);
         g_ui.log = Make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, 16, 304, 568, 170, IDC_LOG, WS_EX_CLIENTEDGE);
         Make(L"STATIC", L"github.com/Lechefdev/chiev-vi  \x00B7  free and open source (GPL-3.0)  \x00B7  story mode only", 0, 16, 488, 460, 18, IDC_LINK);
         Make(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, 490, 482, 94, 28, IDC_CLOSE);
         g_ui.ins.sink = &AppendLog;
         AppendLog(Kind::Info, L"After installing: close this, start larp as usual, load your story save, press F4.", nullptr);
         AppendLog(Kind::Info, L"Not working? Start the game once, open this installer again and press Check.", nullptr);
+        if (g_ui.updated)
+            AppendLog(Kind::Ok, L"Updated to Chiev VI " CHIEV_VERSION_W L". Close the game if it runs, then press Install to put this version in it.", nullptr);
         PostMessageW(wnd, WM_APP_SEARCH, 0, 0);
+        return 0;
+    }
+    case WM_APP_RELEASE: {
+        std::unique_ptr<Release> rel(reinterpret_cast<Release*>(lp));
+        if (!rel->error.empty()) {
+            AppendLog(Kind::Error, L"Could not check for updates: " + rel->error, nullptr);
+            EnableWindow(GetDlgItem(wnd, IDC_UPDATE), TRUE);
+            return 0;
+        }
+        if (!rel->newer) {
+            AppendLog(Kind::Ok, L"You have the latest version (" CHIEV_VERSION_W L"; GitHub's latest is " + Widen(rel->version) + L").", nullptr);
+            EnableWindow(GetDlgItem(wnd, IDC_UPDATE), TRUE);
+            return 0;
+        }
+        AppendLog(Kind::Note, L"Chiev VI " + Widen(rel->version) + L" is out (you have " CHIEV_VERSION_W L").", nullptr);
+        const std::wstring ask = L"Chiev VI " + Widen(rel->version) + L" is out (you have " CHIEV_VERSION_W L").\n\n"
+                                 L"Download it from GitHub and restart this installer with it?\n"
+                                 L"The file is checked against the SHA-256 published with the release.";
+        if (MessageBoxW(wnd, ask.c_str(), kTitle, MB_YESNO | MB_ICONQUESTION) != IDYES) {
+            EnableWindow(GetDlgItem(wnd, IDC_UPDATE), TRUE);
+            return 0;
+        }
+        AppendLog(Kind::Info, L"Downloading Chiev-VI-Setup.exe " + Widen(rel->version) + L" ...", nullptr);
+        auto* f = new Fetch;
+        f->rel = *rel;
+        RunThread(FetchThread, f);
+        return 0;
+    }
+    case WM_APP_FETCHED: {
+        std::unique_ptr<Fetch> f(reinterpret_cast<Fetch*>(lp));
+        EnableWindow(GetDlgItem(wnd, IDC_UPDATE), TRUE);
+        if (!f->ok) {
+            AppendLog(Kind::Error, L"Update stopped: " + f->error, nullptr);
+            return 0;
+        }
+        AppendLog(Kind::Ok, L"Downloaded; its SHA-256 matches the release.", nullptr);
+        std::wstring err;
+        const std::wstring exe = PlaceSetup(f->bytes, f->rel.version, &err);
+        if (exe.empty()) {
+            AppendLog(Kind::Error, L"Update stopped: " + err, nullptr);
+            return 0;
+        }
+        if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), L"--updated", nullptr, SW_SHOWNORMAL)) <= 32) {
+            AppendLog(Kind::Error, L"The new installer is saved but could not start: open it yourself: " + exe, nullptr);
+            return 0;
+        }
+        DestroyWindow(wnd);
         return 0;
     }
     case WM_APP_SEARCH: {
@@ -840,6 +1167,10 @@ LRESULT CALLBACK WndProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
             std::wstring g = Text(g_ui.game);
             if (!IsGameDir(g)) g = g_ui.ins.KnownGame();
             g_ui.ins.Check(g, Text(g_ui.larp));
+        } else if (id == IDC_UPDATE) {
+            EnableWindow(GetDlgItem(wnd, IDC_UPDATE), FALSE);
+            AppendLog(Kind::Head, L"Asking GitHub for the latest Chiev VI release ...", nullptr);
+            RunThread(CheckThread, wnd);
         } else if (id == IDC_CLOSE) {
             DestroyWindow(wnd);
         }
@@ -852,7 +1183,11 @@ LRESULT CALLBACK WndProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(wnd, msg, wp, lp);
 }
 
-int RunWindow(HINSTANCE inst, int show) {
+int RunWindow(HINSTANCE inst, int show, bool updated) {
+    g_ui.updated = updated;
+    // What an update left: the old installer, renamed. It may still be closing, so try for a moment.
+    const std::wstring old = SelfPath() + L".old";
+    for (int i = 0; i < 20 && IsFile(old) && !DeleteFileW(old.c_str()); ++i) Sleep(100);
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&icc);
     g_ui.ins.Init(L"");
@@ -891,7 +1226,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    const int rc = argv && argc > 1 ? RunHeadless(argc, argv) : RunWindow(inst, show);
+    const bool updated = argv && argc == 2 && std::wstring(argv[1]) == L"--updated";
+    const int rc = argv && argc > 1 && !updated ? RunHeadless(argc, argv) : RunWindow(inst, show, updated);
     if (argv) LocalFree(argv);
     CoUninitialize();
     return rc;

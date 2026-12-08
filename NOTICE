@@ -61,10 +61,20 @@ Other credits
   and that created peds start invisible (samples/trainer/trainer.hpp); the
   1,424 scenario animations and their groups, with how to play them
   (samples/trainer/trainer_animations.inc, Kerosene's licence in its header).
+  Also from Kerosene: the vehicle spawner (footprint from the model size,
+  free-spot box test, create task, seat, delete the old car), first person
+  (camera request and call-site patch), the snow level, removing and dressing
+  clothes in place (src/games/gta6/vi_kerosene.h), police car versions by
+  preset, weather and rain/snow timecycle settings, and the 166 weather types
+  (samples/trainer/trainer_weather_types.inc, Kerosene's licence in its header).
+  first-person-native (ChuangHoward902, MIT): the first-person camera findings
+  Kerosene's first person builds on.
+  Menyoo: ideas only for newer options; no code taken.
   ViceHook (0x000NULL): the idea of ticking inside a game script, which the
   extra creation ticks follow (src/games/gta6/gta6_profile.cpp).
   VIctoryTrainer: credited in FRO Trainer.
-  larp, Darner and VIctory: the layers that run the title on PC. Chiev VI
+  larp and VIctory: the layers that run the title on PC (Darner support is
+  no longer maintained). Chiev VI
   ships none of their code except the loader patches above.
 
 Trademarks belong to their owners. Chiev VI is not affiliated with or

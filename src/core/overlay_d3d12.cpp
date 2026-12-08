@@ -77,6 +77,7 @@ struct ImageTex {
     D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
     std::uint32_t w = 0, h = 0;
     bool failed = false;
+    bool loggedFull = false;           // "no room" logged once
     imgdec::Pixels pending;            // decoded, waiting for an upload slot
 };
 
@@ -404,13 +405,14 @@ void PrepareImages(Chain& c, const draw::Frame& frame) {
         if (t.res || t.failed) continue;
         if (t.pending.rgba.empty()) {
             switch (imgdec::Request(it.text, &t.pending)) {
-                case imgdec::State::Failed: t.failed = true; continue;
+                case imgdec::State::Failed: t.failed = true; SHVI_LOG("overlay: picture %s could not be decoded", it.text.c_str()); continue;
                 case imgdec::State::Pending: continue;
                 case imgdec::State::Ready: break;
             }
         }
         if (uploads >= kImageUploadsPerFrame || t.pending.rgba.empty()) continue;
         if (UploadImage(c, t)) ++uploads;
+        else if (!t.loggedFull) { t.loggedFull = true; SHVI_LOG("overlay: no room on the GPU for picture %s (%zu cached)", it.text.c_str(), c.images.size()); }
     }
     // pictures nobody drew for a while and that never uploaded: forget them (keeps the map small)
     if (c.images.size() > kMaxImages * 2) {

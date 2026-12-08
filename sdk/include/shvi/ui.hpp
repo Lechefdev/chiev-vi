@@ -366,9 +366,24 @@ struct Item {
     std::function<std::string()> tagFn;    // a badge worked out when drawn (overrides `tag`); empty = none
     bool tagIcon = false;                  // the badge is a symbol (a heart) in the accent colour, without a pill
     std::string image;                     // a picture shown beside the menu while selected (vi_ui.hpp UI_DRAW_IMAGE path)
+    std::string icon;                      // a small picture before the label (an SVG or PNG, tinted like the text)
     std::string Badge() const { return tagFn ? tagFn() : tag; }
     bool Selectable() const { return kind != Section; }
 };
+
+// Draws an item's icon at x, centred on cy in a row rowH tall; returns how far the label moves right.
+inline float PushIcon(DrawList& out, const Item& it, float x, float cy, float rowH, const Style& st, Color c) {
+    if (it.icon.empty()) return 0.0f;
+    const float h = rowH * 0.58f, w = h / st.aspect;
+    DrawCmd d;
+    d.kind = DrawCmd::Image;
+    d.text = it.icon;
+    d.x = x, d.y = cy - h * 0.5f, d.w = w, d.h = h;
+    d.color = c;
+    d.fit = 1;
+    out.push_back(std::move(d));
+    return w + st.padX * 0.55f;
+}
 
 class Page {
 public:
@@ -403,6 +418,10 @@ public:
     }
     Page& Image(std::string relative) {
         if (!items_.empty()) items_.back().image = std::move(relative);
+        return *this;
+    }
+    Page& Icon(std::string relative) {
+        if (!items_.empty()) items_.back().icon = std::move(relative);
         return *this;
     }
     Page& OnSide(std::function<void(int)> fn) {
@@ -932,7 +951,7 @@ public:
                 text(badge, bx + padx, mid(cy - th * 0.5f, th, st.tagScale), st.tagScale, font::Condensed, tc, Align::Left);
                 right = bx - st.padX * 0.6f;
             }
-            const float labelX = x0 + st.padX;
+            const float labelX = x0 + st.padX + PushIcon(out, it, x0 + st.padX, cy, pitch, st, tc);
             text(FitText(it.label, right - labelX, st.itemScale, st.font, st), labelX, ty, st.itemScale, st.font, tc, Align::Left);
         }
 
@@ -1103,7 +1122,8 @@ public:
                 text(badge, bx + padx, mid(tyy, th, st.tagScale), st.tagScale, st.boldFont, st.textSelected, Align::Left);
                 right = bx - st.padX * 0.6f;
             }
-            const float labelX = st.x + st.padX + (sel ? 0.002f : 0.0f);
+            const float labelX = st.x + st.padX + (sel ? 0.002f : 0.0f) +
+                                 PushIcon(out, it, st.x + st.padX + (sel ? 0.002f : 0.0f), ry + st.itemHeight * 0.5f, st.itemHeight, st, tc);
             text(FitText(it.label, right - labelX, st.itemScale, sel ? st.boldFont : st.font, st), labelX, ty, st.itemScale,
                  sel ? st.boldFont : st.font, tc, Align::Left);
         }
@@ -1297,7 +1317,8 @@ public:
                 text(it.tag, bx + padx, mid(tyy, th, st.tagScale), st.tagScale, st.boldFont, st.textSelected, Align::Left);
                 right = bx - st.padX * 0.6f;
             }
-            const float labelX = x + st.padX + (sel ? 0.0025f : 0.0f);
+            const float labelX = x + st.padX + (sel ? 0.0025f : 0.0f) +
+                                 PushIcon(out, it, x + st.padX + (sel ? 0.0025f : 0.0f), ry + st.itemHeight * 0.5f, st.itemHeight, st, tc);
             text(FitText(it.label, right - labelX, st.itemScale, sel ? st.boldFont : st.font, st), labelX, ty, st.itemScale,
                  sel ? st.boldFont : st.font, tc, Align::Left);
         }

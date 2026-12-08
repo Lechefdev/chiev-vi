@@ -1,6 +1,6 @@
 # Chiev-VI-Setup.exe: the installer for people who have never installed a mod. The core, the menu, the native table
 # and the languages are built into it as resources; see setup.cpp.
-set(CHIEV_VERSION "0.5.1" CACHE STRING "Chiev VI version shown by the installer")
+set(CHIEV_VERSION "0.6.0" CACHE STRING "Chiev VI version shown by the installer")
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 set(setup_bin ${CMAKE_CURRENT_BINARY_DIR})
@@ -64,5 +64,5 @@ add_executable(chiev_vi_setup WIN32 setup.cpp ${setup_bin}/payload_$<CONFIG>.rc 
 set_target_properties(chiev_vi_setup PROPERTIES OUTPUT_NAME Chiev-VI-Setup)
 target_include_directories(chiev_vi_setup PRIVATE ${setup_bin})
 target_compile_definitions(chiev_vi_setup PRIVATE UNICODE _UNICODE)
-target_link_libraries(chiev_vi_setup PRIVATE comctl32 shell32 ole32 advapi32)
+target_link_libraries(chiev_vi_setup PRIVATE comctl32 shell32 ole32 advapi32 winhttp bcrypt)
 add_dependencies(chiev_vi_setup shvi_core trainer)

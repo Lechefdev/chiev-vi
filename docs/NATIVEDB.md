@@ -12,8 +12,8 @@ loader bound the full table in the running game. A first set of natives was then
 |---|---|
 | Natives | 6,829 (all handlers in the exe; 6,800 are called by the shipped scripts) |
 | With hash, RVA, cell counts, typed parameters and return type | 6,829 |
-| With a name | 2,053 |
-| Unnamed, with a ranked candidate name | 2,813 |
+| With a name | 2,258 (2,079 ours, 147 from the scout catalog, 32 from vi-natives: section 4) |
+| Unnamed, with a ranked candidate name | 2,714 |
 
 ## 1. Files
 
@@ -40,6 +40,13 @@ The `vi` object of an entry:
 | `candidates` | Ranked candidate names for an unnamed native (never used as its name) |
 | `call_sites`, `programs` | How often the shipped scripts call it |
 | `ref_gta5db`, `ref_rdr3db` | The hash of the same-named native in those databases |
+| `scout` | What the scout catalog says about this native (402 natives): its `name`, its `confidence` (high or low), its typed `signature`, `cells_agree` (its cell counts equal ours) and, where we also hold a name, `name_agrees` |
+| `vi_natives` | For a native named from the vi-natives catalog: its `name`, its `confidence` there and `cells_agree` (its cell counts equal ours) |
+| `param_name_source` | Per parameter, `scout` where the name was taken from the scout signature because ours was a placeholder (`any0`, `i1`, ...); the types are always ours |
+| `pointer_access` | Per parameter, how the wrapper's machine code uses the memory a pointer argument points to: `read`, `written` or both, with the byte range (467 natives; from scout's `native-modref.tsv`). `null` = not a bounded pointer access |
+| `task_type` | For an async native, the type the scripts ask it to build, read from the type token they pass last and named by the calling program's type table, e.g. ``System.Threading.Tasks.Task`1<RSGS.Core.Ped>`` (18 natives) |
+| `async_callers` | Named C# async methods whose compiled state machine calls this native directly (`methods` = how many distinct method names; `top` = the six on most classes, each with one class as example). A lead for naming, not a name |
+| `hash_args` | Per parameter that receives 32-bit hash constants in the shipped scripts: how many distinct constants, how many uses, and the six commonest with their count and, where a string with that hash is known, its name (931 natives) |
 
 ## 2. Hashes
 
@@ -130,12 +137,72 @@ ordering.
 | `inferred-high` | 29 | No guide name. The only candidate that fits the bracket and the signature, by a wide margin |
 | `inferred-medium` | 194 | As above with a smaller margin, or a reviewed name whose behaviour is only partly read |
 | `guide` | 550 | A guide name with a community-invented spelling (leading `_`): it has no sort key, so the layout can't check it |
+| `scout-high` | 147 | No name of ours. The descriptive name the scout catalog gives it with its own confidence `high`, written with a leading `_`. Cell counts agree with ours; we have not read the code |
+| `vi-natives` | 32 | No name of ours. The name the vi-natives catalog gives it, where its page there gives evidence for the name. Cell counts agree with ours; we have not read the code |
 | `guide-order-conflict` | 53 | A guide name that sorts outside its neighbours: the name is wrong, or the function is named differently |
-| `unnamed` | 4,776 | `_0x<hash>` |
+| `unnamed` | 4,571 | `_0x<hash>` |
 
 The guide is the third-party decompiled script dump. We never take it on its word. A guide name is
 `corroborated` only when the layout agrees. The two classes that the layout cannot confirm carry that
 label. Candidate names come from the GTA V registration list and the GTA V and RDR2 NativeDBs.
+
+### A second source: scout
+
+scout (github.com/voidstar0/scout, MIT) is an independent toolchain for the same script VM: an archive
+extractor, a decompiler, and a catalog of 402 natives named from reading the wrappers and their callers.
+`analysis/nativedb/scout_merge.py` compares it with this database and `build_db.py` merges the result.
+
+- **Census.** scout's own pass over the 746 script programs resolves 6,786 called natives. For all 6,786
+  the cells in, the cells out and the number of call sites equal ours. It cannot read the id of 14 called
+  wrappers that we resolve. Two tools written separately agree on every count they both have.
+- **Catalog.** All 402 entries have our cell counts. 54 carry the name we hold, 160 a different one, 188
+  were unnamed here. scout's names are descriptive, like our `VI_` names: `SET_ENTITY_REASON_FLAG_4` is
+  what it calls `SET_ENTITY_INVINCIBLE`. So a different name is often the same finding in other words, and
+  it never replaces a name of ours. `coverage.md` lists all 160, commonest first; the rows where the
+  subject differs (our conversation natives are anim-scene natives in scout, `TASK_FLEE_PED` is
+  `TASK_MOVE_TO_PED`, the waypoint-recording natives are a generic keyed asset) are the ones to read in IDA.
+- **New names.** 147 unnamed natives take the scout name (`scout-high`). The other 41 stay unnamed with
+  the scout name as a candidate: 38 are scout's own `low`, 3 would repeat a name already in use.
+- **Parameter names.** 495 placeholder names on 231 natives are replaced by scout's where both sides cut
+  the cells into the same parameters. Types stay ours, so no wrapper in `natives_full.hpp` changes shape.
+
+scout is a guide like the script dump: nothing of it is taken as fact without a count of ours to hold it
+against, and what could not be checked says so in its confidence.
+
+### A third source: vi-natives
+
+vi-natives (github.com/ragetools/vi-natives) is a community catalog with one page per native: hash, name,
+confidence and the evidence behind the name. It names every native. Many of those names are estimates
+with no evidence on the page.
+
+- **New names.** 32 unnamed natives take the vi-natives name (`vi-natives`). Each one is called by a sample or a
+  mod, so the name replaces a hex id in code that people read. Each has evidence on its page there and
+  our cell counts. `coverage.md` lists them.
+- **What stays ours.** Namespaces, parameter names and types do not change, so no wrapper in
+  `natives_full.hpp` changes shape. A wrapper keeps its namespace and only its name changes.
+- **Not from the pipeline.** These names were applied to the generated files by hand. Add them to
+  `reviews.json` before the next `build_db.py` run, or the run puts the hex ids back.
+
+### Names from the scripts' own type names
+
+The script programs keep the C# type names of their classes (132,861 are verified by hash in scout's
+catalog), and the compiler-generated async state machines keep the method they came from:
+`RSGS.Core.Resources.Model+<RequestAsync>d__13` is `Model.RequestAsync`. Plain methods keep no name.
+`analysis/nativedb/scout_types.py` lists, for every named type, the natives each of its methods calls;
+`scout_tasktypes.py` names the type token an async native receives. Three patterns gave names
+(27 in `reviews.json`, 2026-12-03), each first proven on natives we had already named:
+
+| Pattern | Proof on known names | New names |
+|---|---|---|
+| `IResource` slots 2, 3, 4 = request, loaded, release | `Model`: `IS_MODEL_VALID` + `REQUEST_MODEL`, `HAS_MODEL_LOADED`, `SET_MODEL_AS_NO_LONGER_NEEDED`; `Graphics+Texture`: the streamed-TXD three | `VI_REQUEST_PED_PROFILE`, `VI_HAS_PED_PROFILE_LOADED`, `VI_RELEASE_PED_PROFILE`; `VI_DOES_TEXT_BLOCK_EXIST`, `TEXT_BLOCK_REQUEST`, `TEXT_BLOCK_IS_LOADED`, `TEXT_BLOCK_DELETE` (the RDR2 spellings: the three handlers lie in that sort order); `VI_RELEASE_PROP_SET`; `SET_STREAMED_TXD_AS_NO_LONGER_NEEDED` moves from `guide-order-conflict` to `inferred-high` |
+| Struct slots 1, 2, 3 = `ToString`, `GetHashCode`, `Equals`; slot 0 of a one-handle class = its cleanup | `GamerHandle`: `NETWORK_HASH_FROM_GAMER_HANDLE`, `NETWORK_ARE_HANDLES_THE_SAME`; `ArcadeGamePauseStateToken`: `SET_GAME_PAUSED` | `VI_TEXT_LABEL_TO_STRING`; `VI_RELEASE_AUDIO_OBJECT`, `_AUDIO_OBJECT_SET`, `_SOUND`, `_SOUND_SET`, `_MIXER_SCENE`, `_MIXER_SCENE_SET` |
+| Async method name + `Task<T>` token + layout bracket | `VI_CREATE_VEHICLE_ASYNC` is called from `VehicleMethods+<CreateAsync>` with `Task<Vehicle>`, `VI_CREATE_PED_ASYNC` with `Task<Ped>`, `VI_CREATE_OBJECT_ASYNC` from `PropMethods+<CreateAsync>` with `Task<Prop>` | `VI_REQUEST_MODEL_ASYNC`, `VI_SWITCH_PLAYER_CHARACTER_ASYNC`, `VI_CREATE_PED_INSIDE_VEHICLE_ASYNC`, `VI_CREATE_PED_FROM_MODEL_ASYNC`, `VI_CREATE_PED_ASYNC_V2` to `_V4`, `VI_CREATE_OBJECT_ASYNC_V2`, `VI_CREATE_PROP_ASYNC`, `VI_REQUEST_PED_OUTFIT_ASYNC`, `VI_REQUEST_PTFX_ASSET_ASYNC` |
+
+These names say what the script layer uses a native for. No handler was read in IDA for them, so the
+`_V2`..`_V4` creators carry a neutral suffix (what tells the overloads apart is unknown) and the
+argument names are placeholders except where the evidence line says otherwise. The method stops here:
+outside the `Native` program (0x48391B87), which is the scripts' binding layer, natives are called from
+mission code, where a class name is context and not a name. That context is kept in `vi.async_callers`.
 
 ### Inferred names
 
@@ -216,6 +283,8 @@ programs (`../extracted/*`), the census from `shvi_nativedb census`, and the ref
 | 4 | `py -I sigs.py` | `sigs.json`: per-handler cell accesses and call parameters | 10 s |
 | 5 | `py -I typing_stage.py` | `typed.json`: typed signatures | 10 s |
 | 6 | `py -I cands.py` | `cands.json`: candidate names with sort keys and reference signatures | 5 s |
+| 6b | `py -I scout_merge.py` (after `sc-rpf extract`, `sc-modref` and `sc-xref` over the scripts; commands in `../analysis/nativedb/README.md`) | `scout.json`: catalog, pointer access, census and hash constants per native. Optional: without it step 7 builds the database as before | 10 s |
+| 6c | `py -I scout_types.py <source dir> > all.types.tsv`, `py -I scout_callers.py all.types.tsv`, `py -I scout_tasktypes.py <raw dir>` (after `sc-decompiler --source` and `--raw --type-table --isolated` over the scripts) | `script_methods.json`, `task_types.json`. Optional | 5 min |
 | 7 | `py -I build_db.py` | The database, the table, the header, `coverage.md` | 1 min |
 | 8 | `py -I validate.py` | `validation.md` | 15 min |
 | 9 | `py -I gen_trainer_data.py` | `samples/trainer/trainer_data.inc` | 1 min |
@@ -264,7 +333,8 @@ native.
 - **Giving weapons** goes through the inventory. `_GIVE_WEAPON_COLLECTION_TO_PED(ped, collection, 0x066532DD)`
   is the common call (610 sites; `0x066532DD` is `LoadOut`). A single item is
   `VI_GIVE_ITEM_TO_PED_ASYNC(ped, 48-byte block, cancellation token, task type)` (`0x4A87F20`, 231
-  sites): item hash `+0x10`, count `+0x18`, `-1` `+0x1C`, reason hash `0xE4DF46D5` `+0x24`, flag `+0x28`.
+  sites): item hash `+0x10`, count mode `+0x18` (0 = times the standard amount, 1 = as given, 2 = the engine's
+  own amount, which scripts pass), count `+0x1C` (`-1` with mode 2), reason hash `0xE4DF46D5` `+0x24`, flag `+0x28`.
 - **Wanted level** comes from a wanted score (player info `+24360`, level `+24364`). Scripts raise
   it with `VI_RAISE_PLAYER_WANTED_LEVEL(ped, level)` (`0x3E91DB0`). Nothing sets it downwards except the
   clear native.

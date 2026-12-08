@@ -4,11 +4,42 @@
 
 #include <windows.h>
 
+#include <cstdio>
+#include <cstring>
+
 namespace shvi {
 namespace {
 
+struct FaultInfo {
+    DWORD code = 0;
+    std::uintptr_t address = 0;
+    std::uintptr_t target = 0;
+};
+
+int RecordFault(EXCEPTION_POINTERS* ep, FaultInfo* out) {
+    out->code = ep->ExceptionRecord->ExceptionCode;
+    out->address = reinterpret_cast<std::uintptr_t>(ep->ExceptionRecord->ExceptionAddress);
+    if (ep->ExceptionRecord->NumberParameters >= 2) out->target = ep->ExceptionRecord->ExceptionInformation[1];
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// The module and offset of an address, as "name+0x1234".
+void DescribeAddress(std::uintptr_t address, char* out, std::size_t size) {
+    HMODULE module = nullptr;
+    char path[MAX_PATH] = {};
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(address), &module) &&
+        GetModuleFileNameA(module, path, MAX_PATH)) {
+        const char* name = std::strrchr(path, '\\');
+        std::snprintf(out, size, "%s+0x%llX", name ? name + 1 : path,
+                      static_cast<unsigned long long>(address - reinterpret_cast<std::uintptr_t>(module)));
+        return;
+    }
+    std::snprintf(out, size, "0x%llX", static_cast<unsigned long long>(address));
+}
+
 // No C++ objects in here: __try can't coexist with unwinding in one frame.
-bool CallTargetSeh(const NativeTarget* t, rage::NativeCallContext* ctx, rage::VectorFixupFn fix) {
+bool CallTargetSeh(const NativeTarget* t, rage::NativeCallContext* ctx, rage::VectorFixupFn fix, FaultInfo* fault) {
     __try {
         if (t->handler) {
             t->handler(ctx);
@@ -17,7 +48,7 @@ bool CallTargetSeh(const NativeTarget* t, rage::NativeCallContext* ctx, rage::Ve
             t->thunk(t->fn, ctx);  // writes script-layout results itself
         }
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __except (RecordFault(GetExceptionInformation(), fault)) {
         return false;
     }
 }
@@ -58,10 +89,16 @@ std::uint64_t* Invoker::CallImpl(bool gated) {
         ++unresolved_;
         return ret_;
     }
-    if (!CallTargetSeh(&t, &ctx_, fixup_)) {
+    const std::uint32_t mark = recovery_.mark ? recovery_.mark() : 0;
+    FaultInfo fault;
+    if (!CallTargetSeh(&t, &ctx_, fixup_, &fault)) {
         ++faults_;
+        if (recovery_.restore) recovery_.restore(mark);
         std::memset(ret_, 0, sizeof(ret_));
-        SHVI_LOG("invoker: native 0x%016llX faulted (bad arguments?)", hash_);
+        char where[MAX_PATH + 32];
+        DescribeAddress(fault.address, where, sizeof(where));
+        SHVI_LOG("invoker: native 0x%016llX faulted: exception 0x%08lX at %s, data address 0x%llX", hash_, fault.code,
+                 where, static_cast<unsigned long long>(fault.target));
         return ret_;
     }
     lastFailed_ = false;

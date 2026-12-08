@@ -685,3 +685,10 @@ Max brakes|Freins au max|Frenos al máximo|Freios no máximo|刹车升满|الم
 Max gearbox|Boîte de vitesses au max|Caja de cambios al máximo|Câmbio no máximo|变速箱升满|علبة التروس بأقصى ترقية
 Max suspension|Suspension au max|Suspensión al máximo|Suspensão no máximo|悬挂升满|التعليق بأقصى ترقية
 Tyre smoke and lights|Fumée des pneus et phares|Humo de neumáticos y luces|Fumaça dos pneus e luzes|轮胎烟雾与车灯|دخان الإطارات والأضواء
+POLICE|POLICE|POLICÍA|POLÍCIA|警察|الشرطة
+Never wanted, wanted level, the police|Jamais recherché, niveau de recherche, la police|Nunca buscado, nivel de búsqueda, la policía|Nunca procurado, nível de procurado, a polícia|永不通缉、通缉等级、警察|بلا مطاردة، مستوى المطاردة، الشرطة
+Health, abilities, movement|Santé, capacités, déplacement|Salud, habilidades, movimiento|Vida, habilidades, movimento|生命、能力、移动|الصحة، القدرات، الحركة
+BODY AND GYM|CORPS ET SALLE DE SPORT|CUERPO Y GIMNASIO|CORPO E ACADEMIA|身体与健身|الجسم والنادي الرياضي
+Body and gym|Corps et salle de sport|Cuerpo y gimnasio|Corpo e academia|身体与健身|الجسم والنادي الرياضي
+Rain, snow and storms|Pluie, neige et orages|Lluvia, nieve y tormentas|Chuva, neve e tempestades|雨、雪和风暴|المطر والثلج والعواصف
+Nothing left to take off.|Plus rien à enlever.|No queda nada que quitar.|Não há mais nada para tirar.|没有可以脱的了。|لم يبقَ شيء لخلعه.

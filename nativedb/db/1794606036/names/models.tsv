@@ -87301,7 +87301,7 @@ mall_interior.awc	0x5FCCD0F99C506020	-	toc	-	words	audio.rpf
 mallard	0xF9C61F0E90752BED	vehicle	keys_vehicle,script	-	rpf,words	-
 mallard/lights	0x43B9422D3997F26C	-	toc	-	words	packs.rpf
 malvada.awc	0xE3B4DDA3C613691D	-	toc	-	words	audio.rpf
-mambagt	0x7BC49229355A3150	vehicle	keys_vehicle,script	VI_GET_SCRIPT_PROP_BY_NAME,_0x3B4DC664B99D2889,_0x8A3BB2FCB3507760,_0xA84D8DCE8C50DBB3	rpf,words	-
+mambagt	0x7BC49229355A3150	vehicle	keys_vehicle,script	VI_GET_SCRIPT_PROP_BY_NAME,_0x3B4DC664B99D2889,_SET_ENTITY_COORDS_NO_OFFSET_DEFERRED,_0xA84D8DCE8C50DBB3	rpf,words	-
 mambagt/lights	0x7D4F0DEE8F812A75	-	toc	-	words	packs.rpf
 mammatus	0x67A1CBFE0ADDFD54	vehicle	code_ps5,keys_vehicle	-	rpf,words	-
 mammatus.awc	0xA5F5EA4E4C8348DD	-	toc	-	words	audio.rpf
@@ -90652,7 +90652,7 @@ playa_rosa.awc	0x12289BEC8A996199	-	toc	-	words	audio.rpf
 player	0xB8B90D9A5F67EBB4	-	toc	-	ida_ps5,ida_xbox,rpf,words	anim.rpf
 player_one	0x0D55AC9A19F4487A	-	code_ps5	-	words	-
 player_right_position	0x60B91CF2881716EB	-	toc	-	words	data.rpf
-player_story000_00	0x6B13B6B43F959856	ped	code_ps5,code_xbox,group,script,toc	VI_IS_PED_USABLE,_0x015459341C6A1F83	words	packs.rpf
+player_story000_00	0x6B13B6B43F959856	ped	code_ps5,code_xbox,group,script,toc	VI_IS_PED_USABLE,_REMOVE_OUTFIT_COLLECTION_ITEM	words	packs.rpf
 player_story000_00_basebottomssports_fr1_001_compression_hw_long_alt_00	0xA67F54AE6C1DC6C6	-	toc	-	words	packs.rpf
 player_story000_00_basebottomssports_fr1_001_compression_hw_long_full	0x5696FA1AC1D6244F	-	toc	-	words	packs.rpf
 player_story000_00_basetopssports_fr1_000_compression_cc_un_non_cull_00	0xBC4764228ABF05F2	-	toc	-	words	packs.rpf

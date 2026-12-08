@@ -719,6 +719,54 @@ void TestMenuSizeIsKept() {
     std::remove(file.c_str());
 }
 
+void TestRememberMods() {
+    const std::string file = (std::filesystem::temp_directory_path() / "fro_trainer_mods_test.txt").string();
+    std::remove(file.c_str());
+    {
+        Fixture fx;
+        for (const char* id : trainer::Trainer::kRememberIds) {  // every kept id is a real toggle
+            trainer::Feature* f = fx.t.Find(id);
+            CHECK(f && f->kind == trainer::Kind::Toggle && f->cat != trainer::Category::Beta);
+        }
+        fx.t.SetModsFile(file);
+        CHECK(fx.t.Set("player.god", true));
+        CHECK(fx.t.Set("weapon.infclip", true));
+        CHECK(fx.t.Set("player.freeze", true));  // not kept: freezing at start would be a trap
+        CHECK(fx.t.Set("weapon.infclip", false));
+        fx.Frame(6000);  // the restore runs (nothing saved before), the file stays as it is
+        fx.t.Set("player.freeze", false);
+    }
+    {
+        Fixture fx;
+        fx.t.SetModsFile(file);
+        CHECK(fx.t.SavedMods().size() == 1 && fx.t.SavedMods()[0] == "player.god");
+        CHECK(!fx.t.Find("player.god")->on);
+        fx.Frame(1000);
+        CHECK(!fx.t.Find("player.god")->on);  // not before 5 s in the game
+        fx.Frame(4500);
+        CHECK(fx.t.Find("player.god")->on);
+        CHECK(!fx.t.Find("weapon.infclip")->on && !fx.t.Find("player.freeze")->on);
+        CHECK(fx.t.Set("player.god", false));  // switched off: forgotten
+    }
+    {
+        Fixture fx;
+        fx.t.SetModsFile(file);
+        CHECK(fx.t.SavedMods().empty());
+    }
+    {
+        Fixture fx;  // Remember my mods off: nothing comes back
+        std::FILE* f = std::fopen(file.c_str(), "w");
+        std::fputs("player.god\nplayer.freeze\n", f);
+        std::fclose(f);
+        fx.t.SetModsFile(file);
+        CHECK(fx.t.SavedMods().size() == 1);  // a toggle that isn't kept is ignored in the file too
+        fx.t.settings.rememberMods = false;
+        fx.Frame(6000);
+        CHECK(!fx.t.Find("player.god")->on);
+    }
+    std::remove(file.c_str());
+}
+
 void TestVehicleCatalogPages() {
     // a one-model catalog (a plane): All vehicles and Planes, each searchable, Enter spawns it
     Fixture fx;
@@ -1370,6 +1418,7 @@ int main() {
     TestMenuSizeIsKept();
     TestFirstPerson();
     TestFirstPersonEntry();
+    TestRememberMods();
     TestVehicleCatalogPages();
     TestStatusLine();
     TestWeaponGiveThroughWrapper();

@@ -10,6 +10,7 @@
 #include "core/probes.h"
 #include "games/gta6/gta6_mode.h"
 #include "core/invoker.h"
+#include "core/log.h"
 #include "core/joaat.h"
 #include "core/online_guard.h"
 #include "core/pattern.h"
@@ -17,6 +18,7 @@
 #include "shvi/shvi.hpp"
 #include "games/gta6/vi_script.h"
 #include "games/gta6/vi_vehicle_experiment.h"
+#include "games/gta6/vi_native_task.h"
 #include "core/game_ready.h"
 #include "games/gta6/vi_ecs.h"
 #include "games/gta6/vi_thread_context.h"
@@ -26,6 +28,7 @@
 #include "core/trampoline.h"
 #include "engine/draw.h"
 #include "core/host_info.h"
+#include "core/title_finder.h"
 #include "shvi/natives_vi.hpp"
 #include "shvi/vi_ui.hpp"
 #include "shvi/ui.hpp"
@@ -230,6 +233,24 @@ TEST(invoker_unresolved_fault_and_gate) {
     CHECK(inv.Invoke<int>(1, 1, 1) == 2);
 }
 
+TEST(invoker_fault_log_names_code_and_place) {
+    wchar_t dir[MAX_PATH];
+    GetTempPathW(MAX_PATH, dir);
+    const std::wstring path = std::wstring(dir) + L"shvi_invoker_fault_test.log";
+    shvi::log::Init(path);
+    Invoker inv = MakeInvoker();
+    CHECK(inv.Invoke<int>(5) == 0 && inv.FaultCount() == 1);
+    std::string text;
+    if (FILE* f = _wfsopen(path.c_str(), L"r", _SH_DENYNO)) {
+        char buf[1024];
+        while (std::fgets(buf, sizeof(buf), f)) text += buf;
+        std::fclose(f);
+    }
+    CHECK(text.find("faulted: exception 0xC0000005 at ") != std::string::npos);
+    CHECK(text.find(".exe+0x") != std::string::npos);
+    CHECK(text.find("data address 0x0") != std::string::npos);
+}
+
 TEST(invoker_crossmap) {
     Crossmap cm;
     std::size_t bad = 0;
@@ -350,7 +371,131 @@ TEST(invoker_has_mapped_and_abi_1_5) {
     CHECK(SHVI_API_HAS(&a, native_exists));
     CHECK(offsetof(shvi_api, script_function_call) == offsetof(shvi_api, native_exists) + sizeof(void*));  // 1.6 follows
     CHECK(offsetof(shvi_api, script_object_pin) == offsetof(shvi_api, script_function_call) + sizeof(void*));  // 1.7 follows
-    CHECK(SHVI_ABI_MINOR >= 7 && sizeof(shvi_api) == offsetof(shvi_api, script_object_unpin) + sizeof(void*));
+    CHECK(offsetof(shvi_api, hud_subtitle_show) == offsetof(shvi_api, script_object_unpin) + sizeof(void*));  // 1.8 follows
+    CHECK(offsetof(shvi_api, script_owner_tick) == offsetof(shvi_api, script_task_is_completed) + sizeof(void*));  // 1.10 follows
+    CHECK(SHVI_ABI_MINOR >= 10 && sizeof(shvi_api) == offsetof(shvi_api, script_owner_tick) + sizeof(void*));
+    CHECK(offsetof(shvi_api, script_context_enter) == offsetof(shvi_api, hud_help_clear) + sizeof(void*));  // 1.9 follows
+    CHECK(offsetof(shvi_api, script_native_task) == offsetof(shvi_api, script_context_leave) + sizeof(void*));  // also 1.9
+    CHECK(offsetof(shvi_api, script_task_is_completed) == offsetof(shvi_api, script_native_task) + sizeof(void*));
+    {
+        shvi_api old{};
+        old.size = offsetof(shvi_api, script_native_task);  // a host without native tasks
+        shvi::api() = &old;
+        std::uint64_t task = 1, arg = 0;
+        CHECK(shvi::script_native_task(1, 2, &arg, 1, &task) == SHVI_E_UNSUPPORTED);
+        shvi::NativeTask t(1, 2, &arg, 1);
+        CHECK(!t.Started() && t.Result() == SHVI_E_UNSUPPORTED && !t.Done() && !t.Wait(100));
+        bool done = true;
+        CHECK(shvi::script_task_is_completed(1, &done) == SHVI_E_UNSUPPORTED && !done);
+    }
+    {
+        static int pins, unpins, waits;
+        static bool finished;
+        pins = unpins = waits = 0;
+        finished = false;
+        shvi_api fake{};
+        fake.size = sizeof(shvi_api);
+        fake.script_native_task = [](std::uint64_t, std::uint64_t, const std::uint64_t*, std::uint32_t,
+                                     std::uint64_t* task) {
+            *task = 0x1234;
+            return SHVI_OK;
+        };
+        fake.script_object_pin = [](std::uint64_t, std::uint64_t* pin) { *pin = 7; ++pins; return SHVI_OK; };
+        fake.script_object_unpin = [](std::uint64_t pin) { unpins += pin == 7; return SHVI_OK; };
+        fake.script_task_is_completed = [](std::uint64_t task, std::int32_t* done) {
+            *done = task == 0x1234 && finished;
+            return SHVI_OK;
+        };
+        fake.script_wait = [](std::uint32_t) { finished = ++waits == 3; };
+        shvi::api() = &fake;
+        std::uint64_t arg = 0;
+        {
+            shvi::NativeTask t(1, 2, &arg, 1);
+            CHECK(t.Started() && t.Result() == SHVI_OK && pins == 1);
+            CHECK(!t.Done() && t.Wait(1000) && t.Done() && waits == 3);
+        }
+        CHECK(unpins == 1);
+        finished = false;
+        waits = -100;
+        {
+            shvi::NativeTask t(1, 2, &arg, 1);
+            CHECK(!t.Wait(0, 50) && waits == -100);  // a zero timeout checks once and does not wait
+        }
+        CHECK(unpins == 2);
+    }
+    {
+        struct alignas(8) Fake {
+            std::uint8_t head[0x08];
+            std::uint32_t count;
+            std::uint32_t pad0;
+            std::uint32_t stride;
+            std::uint8_t pad1[0x14];
+            std::uint32_t data[2 * 4];
+        } arr{};
+        static_assert(offsetof(Fake, count) == shvi::ScriptArray::kCount);
+        static_assert(offsetof(Fake, stride) == shvi::ScriptArray::kStride);
+        static_assert(offsetof(Fake, data) == shvi::ScriptArray::kData);
+        arr.count = 2;
+        arr.stride = 16;
+        for (std::uint32_t i = 0; i < 8; ++i) arr.data[i] = 0x100 + i;
+        shvi::ScriptArray kits(reinterpret_cast<std::uint64_t>(&arr));
+        std::uint32_t kit[4] = {};
+        CHECK(kits.Ok() && kits.Count() == 2 && kits.Stride() == 16);
+        CHECK(kits.Read(1, &kit) && kit[0] == 0x104 && kit[3] == 0x107);
+        CHECK(!kits.Read(2, &kit));
+        std::uint32_t big[5] = {};
+        CHECK(!kits.Read(0, &big));
+        arr.count = shvi::ScriptArray::kMaxCount + 1;
+        CHECK(!shvi::ScriptArray(reinterpret_cast<std::uint64_t>(&arr)).Ok());
+        CHECK(!shvi::ScriptArray(0).Ok() && shvi::ScriptArray(0).Count() == 0);
+        CHECK(!shvi::ScriptArray(0x10).Ok());  // faulting read
+    }
+    {
+        shvi_api old{};
+        old.size = offsetof(shvi_api, script_context_enter);  // a 1.8 host
+        shvi::api() = &old;
+        CHECK(!SHVI_API_HAS(&old, script_context_leave));
+        shvi::ScriptContext ctx(0x17CA1D94u);
+        CHECK(!ctx.Ok());
+    }
+    {
+        // No api yet, or a host whose size covers 1.9 but leaves the entries null: no context, no task, no crash.
+        shvi::api() = nullptr;
+        CHECK(!shvi::ScriptContext(0x17CA1D94u).Ok());
+        shvi_api empty{};
+        empty.size = sizeof(shvi_api);
+        shvi::api() = &empty;
+        CHECK(!shvi::ScriptContext(0x17CA1D94u).Ok());
+        std::uint64_t task = 1, arg = 0;
+        bool done = true;
+        CHECK(shvi::script_native_task(1, 2, &arg, 1, &task) == SHVI_E_UNSUPPORTED);
+        CHECK(shvi::script_task_is_completed(1, &done) == SHVI_E_UNSUPPORTED && !done);
+    }
+    {
+        // The context leaves through the api it entered with.
+        static int enters, leaves;
+        enters = leaves = 0;
+        shvi_api fake{};
+        fake.size = sizeof(shvi_api);
+        fake.script_context_enter = [](std::uint32_t program) { return ++enters, program == 7 ? SHVI_OK : SHVI_E_NOT_READY; };
+        fake.script_context_leave = [] { return ++leaves, SHVI_OK; };
+        shvi::api() = &fake;
+        {
+            shvi::ScriptContext ok(7), missing(8);
+            CHECK(ok.Ok() && !missing.Ok() && enters == 2);
+            shvi::api() = nullptr;
+        }
+        CHECK(leaves == 1);
+    }
+    CHECK(!shvi::sdk::ReadMemory(&a, 0x8, 1) && !shvi::sdk::ReadMemory(nullptr, 0x20000, 1));
+    {
+        shvi_api old{};
+        old.size = offsetof(shvi_api, hud_subtitle_show);  // a 1.7 host
+        shvi::api() = &old;
+        CHECK(!SHVI_API_HAS(&old, hud_help_show));
+        CHECK(shvi::hud_help_show("x") == SHVI_E_UNSUPPORTED);
+        CHECK(shvi::hud_subtitle_clear() == SHVI_E_UNSUPPORTED);
+    }
     {
         shvi_api old{};
         old.size = offsetof(shvi_api, script_function_call);  // a 1.5 host
@@ -1325,6 +1470,18 @@ TEST(vi_thread_view_follows_the_engine_constructor_and_frame_push) {
     CHECK(v.LooksValid() && v.FrameCount() == 2);
     CHECK(v.CurrentProgram() == reinterpret_cast<std::uintptr_t>(progA));  // skips the engine frame
     CHECK(v.CurrentPcOffset() == 0x24u);
+    // script context: a pushed frame makes progB the current program; putting +0x48 back undoes it
+    const std::uintptr_t before = get(T + th::kFrame);
+    CHECK(vs::PushProgramFrame(T, reinterpret_cast<std::uintptr_t>(progB)) == before);
+    CHECK(v.LooksValid() && v.FrameCount() == 3 && v.CurrentProgram() == reinterpret_cast<std::uintptr_t>(progB));
+    CHECK(v.CurrentPcOffset() == 0u);
+    put(T + th::kFrame, before);
+    CHECK(v.CurrentProgram() == reinterpret_cast<std::uintptr_t>(progA));
+    CHECK(vs::PushProgramFrame(T, 0) == 0 && get(T + th::kFrame) == before);
+    // a full frame area is refused
+    put(T + th::kFrame, frames + th::kFrameSize * (th::kStoryFrames - 1));
+    CHECK(vs::PushProgramFrame(T, reinterpret_cast<std::uintptr_t>(progB)) == 0);
+    put(T + th::kFrame, before);
     // layout validator catches a broken thread
     put(T + th::kStackTop, stack + 8 * th::kStoryStackSlots + 8);
     CHECK(!v.LooksValid());
@@ -1634,6 +1791,11 @@ TEST(pe_image_file_imports_exports) {
     CHECK(di.Load(std::wstring(sys) + L"\\dinput8.dll", nullptr));
     auto dx = di.ExportNames();
     CHECK(std::find(dx.begin(), dx.end(), "DirectInput8Create") != dx.end());
+    pe::ImageFile xi;
+    CHECK(xi.Load(std::wstring(sys) + L"\\xinput1_4.dll", nullptr));
+    auto xe = xi.Exports();
+    CHECK(std::any_of(xe.begin(), xe.end(), [](const auto& x) { return x.name == "XInputGetState" && x.ordinal == 2; }));
+    CHECK(std::any_of(xe.begin(), xe.end(), [](const auto& x) { return x.name.empty() && x.ordinal == 100; }));
 }
 
 // ------------------------------------------------------------------ SDK (C++ wrapper over the C ABI)
@@ -2113,6 +2275,75 @@ TEST(victory_title_info_rejects_bad) {
     CHECK(ValidateTitleInfo(&bigger) == SHVI_OK);
 }
 
+// ------------------------------------------------------------------ title finder
+static std::uint8_t* ReadWholeFile(const std::wstring& path, DWORD* size) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return nullptr;
+    DWORD got = 0;
+    *size = GetFileSize(h, nullptr);
+    auto* buf = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, *size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    if (buf && !(ReadFile(h, buf, *size, &got, nullptr) && got == *size)) {
+        VirtualFree(buf, 0, MEM_RELEASE);
+        buf = nullptr;
+    }
+    CloseHandle(h);
+    return buf;
+}
+
+constexpr std::uint64_t kBoundSlot = 0x00007FF712345678ull;
+
+// A runner's raw read of the exe sits below the real image, even with bound-looking values at
+// the slot RVAs. This exe's sections are 0x200-aligned in the file, so only the image has the
+// import descriptor at its RVA.
+TEST(title_finder_skips_raw_copy_for_bound_image) {
+    wchar_t self[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+    auto file = title::ReadTitleFile(std::wstring(self, n));
+    CHECK(file && !file->slots.empty() && file->importRva != 0);
+    if (!file) return;
+    DWORD size = 0;
+    std::uint8_t* raw = ReadWholeFile(file->path, &size);
+    CHECK(raw != nullptr);
+    if (!raw) return;
+    for (const auto& s : file->slots)
+        if (s.rva + sizeof(kBoundSlot) <= size) std::memcpy(raw + s.rva, &kBoundSlot, sizeof(kBoundSlot));
+    auto image = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    CHECK(reinterpret_cast<std::uintptr_t>(raw) < image);  // the scan reaches the raw copy first
+    CHECK(title::FindRunningTitle(*file) == image);
+    VirtualFree(raw, 0, MEM_RELEASE);
+}
+
+// An image whose imports are unbound, or bound except for the last descriptor, does not count.
+TEST(title_finder_needs_every_descriptor_bound) {
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    std::wstring path = std::wstring(sys) + L"\\findstr.exe";
+    auto file = title::ReadTitleFile(path);
+    CHECK(file && file->slots.size() >= 2 && file->importRva != 0);
+    if (!file || file->slots.size() < 2) return;
+
+    // An image the loader mapped without binding, and a writable copy of it to bind by hand.
+    HMODULE mapped = LoadLibraryExW(path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    CHECK(mapped != nullptr);
+    if (!mapped) return;
+    auto* copy = static_cast<std::uint8_t*>(
+        VirtualAlloc(nullptr, file->sizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    for (std::uint32_t off = 0; off < file->sizeOfImage; off += 0x1000)
+        ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<std::uint8_t*>(mapped) + off, copy + off,
+                          (std::min)(0x1000u, file->sizeOfImage - off), nullptr);
+    CHECK(title::FindRunningTitle(*file) == 0);
+
+    for (std::size_t i = 0; i + 1 < file->slots.size(); ++i)
+        std::memcpy(copy + file->slots[i].rva, &kBoundSlot, sizeof(kBoundSlot));
+    CHECK(title::FindRunningTitle(*file) == 0);  // the last descriptor's last slot is still unbound
+
+    std::memcpy(copy + file->slots.back().rva, &kBoundSlot, sizeof(kBoundSlot));
+    CHECK(title::FindRunningTitle(*file) == reinterpret_cast<std::uintptr_t>(copy));
+
+    VirtualFree(copy, 0, MEM_RELEASE);
+    FreeLibrary(mapped);
+}
+
 TEST(experimental_vehicle_wrapper_uses_closed_type_and_preserves_call_abi) {
     namespace ve = shvi::gta6::vehicle_experiment;
     auto built = ve::Build(ve::kPedWrapper.data(), ve::kPedWrapper.size());
@@ -2184,6 +2415,42 @@ TEST(experimental_vehicle_task_keeps_generic_token_distinct_from_base_class) {
     CHECK(!ve::ValidTaskType(0xAFBu, 0x8000002Fu, 0x8000002Eu));
 }
 
+TEST(native_task_wrapper_matches_the_games_own_wrapper) {
+    namespace nt = shvi::gta6::native_task;
+    // native.func_0044C5 as captured from build 1794606036.
+    const std::uint8_t donor[] = {0x37, 0xAB, 0x25, 0xE8, 0x21, 0x85, 0x5E, 0x33, 0x47, 0x05, 0x7F, 0xA7,
+                                  0xB6, 0x1F, 0xCD, 0x25, 0xE7, 0x2F, 0x99, 0xEE, 0xB5, 0x8D, 0xE6};
+    auto built = nt::Build(2, nt::kDonorType, nt::kDonorNative, true);
+    CHECK(built && built->size() == sizeof(donor) && std::equal(built->begin(), built->end(), donor));
+    auto outfit = nt::Build(4, 0xADF, 0x3E829C0, true);
+    CHECK(outfit.has_value());
+    if (!outfit) return;
+    auto call = shvi::gta6::script::DecodeAt(outfit->data(), outfit->size(), 13, true,
+                                           shvi::gta6::script::kXboxKeys, 0x3315);
+    CHECK(call && call->caseId == 139 && (call->a & 0xFFFFFFFFu) == 0x3E829C0u);
+    CHECK(call && ((call->a >> 32) & 0xFF) == 5 && ((call->a >> 40) & 0xFF) == 1);
+    auto type = shvi::gta6::script::DecodeAt(outfit->data(), outfit->size(), 7, true,
+                                           shvi::gta6::script::kXboxKeys, 0x3315);
+    CHECK(type && type->caseId == 47 && type->a == 0xADF);
+    CHECK(!nt::Build(0, 1, 1, true) && !nt::Build(16, 1, 1, true));
+    // more than 4 cells: the block copy (case 8) would leave the rest unset, so the cell loop (case 7) is used
+    auto give = nt::Build(9, 0x8C4, 0x4A87F20, true);
+    CHECK(give.has_value());
+    if (!give) return;
+    auto load = shvi::gta6::script::DecodeAt(give->data(), give->size(), 3, true, shvi::gta6::script::kXboxKeys, 0x3315);
+    CHECK(load && load->caseId == 7 && load->a == 0x0900);
+    auto give4 = nt::Build(4, 0x8C4, 0x4A87F20, true);
+    auto load4 = give4 ? shvi::gta6::script::DecodeAt(give4->data(), give4->size(), 3, true, shvi::gta6::script::kXboxKeys, 0x3315) : std::nullopt;
+    CHECK(load4 && load4->caseId == 8 && load4->a == 0x0400);
+    // gamemodes at 0x2A129B awaits a task with the same instruction: case 138, method 0, built-in Task
+    const auto done = nt::BuildIsCompleted(true);
+    const std::uint8_t gamemodesCall[] = {0xE2, 0x48, 0x85, 0xB2};
+    CHECK(done.size() == 3 + 4 + 4 + 2);
+    CHECK(done.size() >= 11 && std::equal(gamemodesCall, gamemodesCall + 4, done.begin() + 7));
+    auto method = shvi::gta6::script::DecodeAt(done.data(), done.size(), 7, true, shvi::gta6::script::kXboxKeys, 0x3315);
+    CHECK(method && method->caseId == 138 && method->a == 0x2E00);
+}
+
 int main() {
     for (auto& t : Tests()) {
         int before = g_failed;
@@ -2192,4 +2459,75 @@ int main() {
     }
     printf("\n%zu tests, %d checks, %d failed\n", Tests().size(), g_checks, g_failed);
     return g_failed ? 1 : 0;
+}
+
+// ---- GTA VI native lock (games/gta6/vi_native_lock.h) and the invoker's fault recovery ----
+#include "games/gta6/vi_native_lock.h"
+
+namespace {
+namespace nl = shvi::gta6::native_lock;
+
+// A handler as the game builds it: prologue, lea reg,[rip+lock], mov rcx,reg, call acquire, call work,
+// epilogue, jmp release. All addresses are absolute; the code is placed at `va`.
+std::vector<std::uint8_t> LockHandler(std::uintptr_t va, std::uintptr_t lock, std::uintptr_t acquire, std::uintptr_t work,
+                                      std::uintptr_t release, bool r14 = false) {
+    std::vector<std::uint8_t> f = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE, 0x78, 0x30};
+    auto rel = [&](std::uintptr_t target) {
+        std::int32_t d = static_cast<std::int32_t>(static_cast<std::intptr_t>(target) - static_cast<std::intptr_t>(va + f.size() + 4));
+        for (int i = 0; i < 4; ++i) f.push_back(static_cast<std::uint8_t>(static_cast<std::uint32_t>(d) >> (8 * i)));
+    };
+    if (r14) f.insert(f.end(), {0x4C, 0x8D, 0x35}); else f.insert(f.end(), {0x48, 0x8D, 0x3D});  // lea r14 / rdi, [rip+..]
+    rel(lock);
+    if (r14) f.insert(f.end(), {0x4C, 0x89, 0xF1}); else f.insert(f.end(), {0x48, 0x89, 0xF9});  // mov rcx, reg
+    f.push_back(0xE8); rel(acquire);
+    f.push_back(0xE8); rel(work);
+    f.insert(f.end(), {0x48, 0x89, 0xF9, 0x48, 0x83, 0xC4, 0x28, 0x5F, 0x5E});
+    f.push_back(0xE9); rel(release);
+    return f;
+}
+}  // namespace
+
+TEST(native_lock_is_read_from_handler_code) {
+    const std::uintptr_t lock = 0x14AAD44E0, acquire = 0x140004B40, release = 0x144D9DAB0;
+    std::vector<nl::Site> sites;
+    for (int i = 0; i < 6; ++i) {
+        const std::uintptr_t va = 0x143CD0000 + 0x400 * i;
+        auto f = LockHandler(va, lock, acquire, 0x143000000 + 0x1000 * i, release, i % 2 == 1);
+        auto s = nl::ParseHandler(f.data(), f.size(), va);
+        CHECK(s && s->lock == lock && s->acquire == acquire);
+        if (s) sites.push_back(*s);
+    }
+    nl::Lock l = nl::Agree(sites);
+    CHECK(l.Valid() && l.lock == lock && l.acquire == acquire && l.release == release);
+
+    CHECK(!nl::Agree({sites.begin(), sites.begin() + 3}).Valid());  // too few handlers to trust
+    auto odd = sites;
+    odd[2].lock += 8;                                              // one handler names another lock
+    CHECK(!nl::Agree(odd).Valid());
+    auto shared = sites;                                           // a second target as common as the release
+    for (auto& s : shared) s.targets.push_back(0x141234560);
+    CHECK(!nl::Agree(shared).Valid());
+
+    std::uint8_t plain[] = {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0xC3};
+    CHECK(!nl::ParseHandler(plain, sizeof plain, 0x140001000));
+
+    // the lock's state: owner thread in the high dword of the first qword, recursion count at +16
+    std::uint8_t state[24] = {};
+    const std::uint32_t me = 0x1234, count = 2;
+    std::memcpy(state + 4, &me, 4);
+    std::memcpy(state + 16, &count, 4);
+    CHECK(nl::Depth(state, me) == 2 && nl::Depth(state, me + 1) == 0 && nl::Owner(state) == me);
+}
+
+namespace {
+std::uint32_t g_markValue = 7, g_restored = 0, g_marks = 0;
+}
+TEST(invoker_restores_after_a_fault_only) {
+    Invoker inv = MakeInvoker();
+    inv.SetFaultRecovery({[]() -> std::uint32_t { ++g_marks; return g_markValue; }, [](std::uint32_t m) { g_restored = m; }});
+    g_restored = 0; g_marks = 0;
+    CHECK(inv.Invoke<int>(1, 2, 3) == 5 && !inv.LastCallFailed());
+    CHECK(g_marks == 1 && g_restored == 0);                          // a good call marks, nothing to restore
+    CHECK(inv.Invoke<int>(5) == 0 && inv.LastCallFailed());          // native 5 faults (SEH caught)
+    CHECK(g_marks == 2 && g_restored == 7);
 }

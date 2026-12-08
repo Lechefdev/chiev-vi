@@ -4,12 +4,12 @@
 
 <p align="center">
   <b>A free, open-source story-mode trainer (mod menu) for <a href="https://github.com/modpapi/scripthook-vi">ScriptHook VI</a>.</b><br>
-  For an Xbox Series title run on Windows by larp 1.1.8 or newer (also Darner and VIctory). You supply your own legally obtained copy of the title.
+  For an Xbox Series title run on Windows by larp 1.1.8 or newer (tested up to 1.2.4). You supply your own legally obtained copy of the title.
   Keyboard (numpad) and controller. Menu in English, French, Spanish, Portuguese, Chinese and Arabic.
 </p>
 
 <p align="center">
-  <img alt="status" src="https://img.shields.io/badge/status-v0.5.1%20early%20access-orange">
+  <img alt="status" src="https://img.shields.io/badge/status-v0.6.0%20early%20access-orange">
   <img alt="scope" src="https://img.shields.io/badge/scope-story%20mode%20only-green">
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
   <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen">
@@ -41,28 +41,29 @@
 | --- | --- |
 | **Spawn vehicle** | Every vehicle in the game: all vehicles, cars by class (super, sports, muscle, classics, SUVs, vans, emergency, military…), by type, with search and favourites. A spawned vehicle lands on its wheels and is yours: not stolen, no tracker. |
 | **Weapons** | Weapons sorted by type (pistols, SMGs, rifles, shotguns, snipers, heavy, launchers, thrown, melee…), given straight to your hands and loaded. Give every weapon, empty your weapon slots, refill or keep all ammo full, raise one ammo type. |
-| **Player** | Invincible, heal, keep vitals full, no ragdoll; wanted level (clear, never, set, max, off); special ability charge and keep charged; infinite stamina and breath; move rate, jump, freeze, no collision, invisible; cash and bank; emotes, handcuffs, criminal record lock; fun guns (gravity gun and more), bullet time. |
+| **Player** | Invincible, heal, keep vitals full, no ragdoll; special ability charge and keep charged; infinite stamina and breath; move rate, jump, freeze, no collision, invisible; cash and bank; emotes, handcuffs; super punch, launch; fun guns (gravity gun and more), bullet time. |
+| **Police** | Never wanted, clear, set or max wanted level, six stars, police ignore you, ghost mode, criminal record lock. |
 | **Appearance** | Read, save and wear outfits; collect outfits of the story characters; wardrobe (about 10,000 clothing items), tattoos, bags, undress. |
-| **Gym** | Set your gym levels. |
+| **Body and gym** | Skill ranks, gym levels and body shape. |
 | **Vehicle** | Repair, auto repair, indestructible, wash; engine power, top speed, boost, burnout, set on wheels; tyres; lights; doors and locks; tuning (max upgrade), siren, neon and lights, gravity, stunts, autopilot. |
 | **Teleport** | Map waypoint, places, saved positions, coordinates, steps, no-clip. |
-| **Time and weather** | Hour and minute, presets, freeze clock, game speed up to x2, follow the PC clock; weather type, hold, random. |
-| **World** | Traffic and pedestrian density; no random police, trains or boats; clear area; nearby people and vehicles; explosions; sea level; night and thermal vision. |
+| **Time and weather** | Hour and minute, presets, freeze clock, game speed up to x2, follow the PC clock; all 166 weather types, keep the weather, rain, snow, lightning and wind. |
+| **World** | Traffic and pedestrian density; no random police, trains or boats; clear area (mission people spared); nearby people and vehicles; explosions; sea level; night and thermal vision. The Misc page has the game's own first-person view. |
 | **Settings** | Language, menu size, keyboard handling, status line. |
-| **Beta test** | New options not confirmed in the game yet: become any person (and go back), 1,424 animations (on you, the nearest person or everyone nearby), spawn people, control the nearest person (freeze, hands up, attack you, launch), riot, freeze traffic, ghost mode, speedometer, undo teleport, save and load your weapons. |
+| **Beta test** | New options not confirmed in the game yet: police and service versions of cars, undress where you stand, become any person (and go back), 1,424 animations (on you, the nearest person or everyone nearby), spawn people, control the nearest person (freeze, hands up, attack you, launch), riot, freeze traffic, ghost mode, speedometer, undo teleport, save and load your weapons. |
 
-Options not yet confirmed in the game are marked **EXP** and may do nothing. Every option shows its
+Each page has a small icon in the main menu. Options not yet confirmed in the game are marked **EXP** and may do nothing. Every option shows its
 result at the bottom left of the screen.
 
 ## What you need
 
 - **Windows 10 or 11, 64-bit.**
 - **Your own legally obtained copy of the title**, the Xbox Series build 1.0.2.1, run on PC by
-  **[larp](https://github.com/larpcity/larp) 1.1.8 or newer** (tested on 1.1.8 to 1.2.3).
+  **[larp](https://github.com/larpcity/larp) 1.1.8 or newer** (tested on 1.1.8 to 1.2.4).
   The ready-made `larp.exe` works: no patch, no building.
 - **A keyboard with a numpad, or a controller.**
 
-Darner and VIctory: see [Other layers](#other-layers-darner-victory-older-larp).
+Older larp or VIctory: see [Other layers](#other-layers-older-larp-victory).
 
 ## Install
 
@@ -76,7 +77,7 @@ Windows, DirectX and game version first, and its **Check** button tells you what
 Windows may show "Windows protected your PC" because the file isn't signed: click **More info**, then **Run anyway**
 (or build it yourself, below).
 
-**Rather use the zip?** Unzip `Chiev-VI-v0.5.1.zip` and double-click `Install-Chiev-VI.cmd`. It finds your game
+**Rather use the zip?** Unzip `Chiev-VI-v0.6.0.zip` and double-click `Install-Chiev-VI.cmd`. It finds your game
 folder on its own and does the same thing. `Install-Chiev-VI.cmd check` says what is installed, and
 `Uninstall-Chiev-VI.cmd` takes it out again.
 
@@ -101,17 +102,13 @@ On larp, **F10** is larp's own menu and **F9** its FPS overlay: use the numpad f
 **Uninstall:** run `Chiev-VI-Setup.exe` and press **Uninstall** (or `Uninstall-Chiev-VI.cmd`). Your settings and
 logs stay in `<game>\shvi`.
 
-### Other layers (Darner, VIctory, older larp)
+### Other layers (older larp, VIctory)
 
-- **Darner:** Chiev VI's core also starts from Darner's mods folder (`%LOCALAPPDATA%\darner\mods`);
-  `Install-Chiev-VI.cmd` puts it there when it finds Darner. This way is new and not confirmed in the game on
-  Darner yet. The patched way still works: build Darner with [`hosts/darner/shvi-loader.patch`](hosts/darner)
-  and start it with `SHVI_LOAD_DLLS=<game>\shvi\shvi_core.dll`.
-- **larp older than 1.1.8:** build it with [`hosts/larp/shvi-loader.patch`](hosts/larp) and set
-  `SHVI_LOAD_DLLS` the same way. Better: update larp.
+- **larp older than 1.1.8:** build it with [`hosts/larp/shvi-loader.patch`](hosts/larp) and start it with
+  `SHVI_LOAD_DLLS=<game>\shvi\shvi_core.dll`. Better: update larp.
 - **VIctory:** apply [`hosts/victory/load_host_dlls.patch`](hosts/victory), which adds `VICTORY_LOAD_DLLS`.
 
-With `SHVI_LOAD_DLLS` (or `LARP_LOAD_DLLS` / `DARNER_LOAD_DLLS`) set, the mods-folder copy stays off, so the two
+With `SHVI_LOAD_DLLS` (or `LARP_LOAD_DLLS`) set, the mods-folder copy stays off, so the two
 ways never start twice. Use one or the other.
 
 ## Controls
@@ -167,6 +164,8 @@ languages.
   character before picking someone else. The person you were can't be deleted: it is hidden under the ground.
 - **Cash and bank:** the money is added, but the amount on screen only updates after your next purchase.
 - **Spawning a person** can take a few seconds: the game only allows it at certain moments.
+- **Vehicle spawner:** the new way (from Kerosene) is refused by the game for now, so the menu uses the old one
+  after a short try. Vehicles still spawn.
 
 Found another one? [Open an issue](../../issues/new). Say which option, what you expected and what happened,
 and attach `<game>\shvi\shvi.log` from that run. Never attach game files, saves, screenshots or recordings.
@@ -181,9 +180,12 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
 - [ScriptHook VI](https://github.com/modpapi/scripthook-vi): the hook, the SDK and the trainer this menu is built on.
 - [FRO Trainer](https://github.com/fraustiz/fro-trainer): where ScriptHook VI's trainer started, and most of v0.4's new options.
 - [Menyoo DX12](https://github.com/joeplenty) (via FRO Trainer): the wardrobe, tattoo, bag and place catalogues.
-- [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT): how to become another person, and the 1,424 animations.
+- [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT): becoming another person, the 1,424 animations, the car spawner,
+  first person, snow, clothes in place, police car versions and the full weather list.
+- [first-person-native](https://github.com/ChuangHoward902/first-person-native) (MIT): the first-person camera findings Kerosene builds on.
+- [Menyoo](https://github.com/MAFINS/MenyooSP): ideas only for newer options (no code taken).
 - gta6-mod-sdk, ViceX / Draco7z, gta6master and ViceHook: engine findings, credited in [NOTICE](NOTICE).
-- [Darner](https://github.com/tyr0nsur/Darner), [larp](https://github.com/larpcity/larp) and [VIctory](https://github.com/Marvisak/VIctory): the layers that run the game on PC.
+- [larp](https://github.com/larpcity/larp) and VIctory: the layers that run the game on PC.
 
 Chiev VI is free software under the **GNU General Public License v3.0 or later**, like ScriptHook VI.
 See [LICENSE](LICENSE). What comes from which project: [NOTICE](NOTICE). Security issues: [SECURITY.md](SECURITY.md).

@@ -5,6 +5,8 @@
 
 #include <windows.h>
 #include <wincodec.h>
+#include <d2d1_3.h>
+#include <shlwapi.h>
 
 #include <condition_variable>
 #include <deque>
@@ -42,11 +44,58 @@ void Release(T*& p) {
     }
 }
 
+// An SVG (menu icons): drawn by Direct2D's SVG renderer (Windows 10 1703+) into a kSvgSide square, straight alpha.
+// The SVG's viewBox is scaled to the square. A failed picture where Direct2D has no SVG support.
+constexpr UINT kSvgSide = 128;
+bool DecodeSvg(IWICImagingFactory* f, const std::wstring& path, Pixels* out) {
+    ID2D1Factory* d2d = nullptr;
+    IStream* file = nullptr;
+    IWICBitmap* bmp = nullptr;
+    ID2D1RenderTarget* rt = nullptr;
+    ID2D1DeviceContext5* dc = nullptr;
+    ID2D1SvgDocument* doc = nullptr;
+    IWICFormatConverter* conv = nullptr;
+    bool ok = false;
+    do {
+        if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void**>(&d2d)))) break;
+        if (FAILED(SHCreateStreamOnFileEx(path.c_str(), STGM_READ | STGM_SHARE_DENY_WRITE, FILE_ATTRIBUTE_NORMAL, FALSE, nullptr, &file))) break;
+        if (FAILED(f->CreateBitmap(kSvgSide, kSvgSide, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bmp))) break;
+        const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(d2d->CreateWicBitmapRenderTarget(bmp, props, &rt))) break;
+        if (FAILED(rt->QueryInterface(__uuidof(ID2D1DeviceContext5), reinterpret_cast<void**>(&dc)))) break;
+        if (FAILED(dc->CreateSvgDocument(file, D2D1::SizeF(static_cast<float>(kSvgSide), static_cast<float>(kSvgSide)), &doc))) break;
+        rt->BeginDraw();
+        rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+        dc->DrawSvgDocument(doc);
+        if (FAILED(rt->EndDraw())) break;
+        if (FAILED(f->CreateFormatConverter(&conv)) ||
+            FAILED(conv->Initialize(bmp, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)))
+            break;
+        out->w = kSvgSide;
+        out->h = kSvgSide;
+        out->rgba.resize(static_cast<std::size_t>(kSvgSide) * kSvgSide * 4);
+        if (FAILED(conv->CopyPixels(nullptr, kSvgSide * 4, static_cast<UINT>(out->rgba.size()), out->rgba.data()))) break;
+        ok = true;
+    } while (false);
+    Release(conv);
+    Release(doc);
+    Release(dc);
+    Release(rt);
+    Release(bmp);
+    Release(file);
+    Release(d2d);
+    if (!ok) *out = Pixels{};
+    return ok;
+}
+
 bool Decode(IWICImagingFactory* f, const std::string& utf8, Pixels* out) {
     int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
     if (n <= 0) return false;
     std::wstring path(static_cast<std::size_t>(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, path.data(), n);
+    path.resize(wcslen(path.c_str()));
+    if (path.size() > 4 && _wcsicmp(path.c_str() + path.size() - 4, L".svg") == 0) return DecodeSvg(f, path, out);
     IWICBitmapDecoder* dec = nullptr;
     IWICBitmapFrameDecode* frame = nullptr;
     IWICBitmapScaler* scaler = nullptr;

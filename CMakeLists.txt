@@ -26,6 +26,9 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
 add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive-> $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+# Release debug info, so crash reports and dumps can name functions in the core and helper.
+add_compile_options($<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>)
+set(SHVI_RELEASE_PDB_LINK "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF>")
 
 # ---------------------------------------------------------------- MinHook (pinned)
 include(FetchContent)
@@ -55,9 +58,11 @@ add_library(shvi_core_lib STATIC
   src/core/denylist.cpp
   src/core/native_table.cpp
   src/core/trampoline.cpp
+  src/core/title_finder.cpp
   src/engine/draw.cpp
   src/core/ui_win.cpp)
 target_include_directories(shvi_core_lib PUBLIC src sdk/include)
+target_link_libraries(shvi_core_lib PUBLIC shell32)
 
 # ---------------------------------------------------------------- Dear ImGui (pinned) + D3D12 overlay (T7.1)
 FetchContent_Declare(imgui
@@ -76,19 +81,30 @@ target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS IM
 target_compile_options(imgui PRIVATE /W0)
 
 add_library(shvi_overlay STATIC src/core/overlay_d3d12.cpp src/core/overlay_vtables.cpp src/core/image_decode.cpp)
-target_link_libraries(shvi_overlay PUBLIC shvi_core_lib minhook imgui d3d12 dxgi d3dcompiler windowscodecs ole32)
+target_link_libraries(shvi_overlay PUBLIC shvi_core_lib minhook imgui d3d12 dxgi d3dcompiler windowscodecs ole32 d2d1 shlwapi)
 
 # ---------------------------------------------------------------- game profiles (static lib)
 add_library(shvi_profiles STATIC
   src/games/gta6/gta6_profile.cpp)
 target_link_libraries(shvi_profiles PUBLIC shvi_core_lib minhook)
 
+# ---------------------------------------------------------------- crash reports
+add_library(shvi_crash_guard STATIC src/crash/crash_guard.cpp)
+target_include_directories(shvi_crash_guard PUBLIC src)
+target_link_libraries(shvi_crash_guard PUBLIC minhook)
+add_executable(shvi_crash WIN32 src/crash/crash_main.cpp)
+target_include_directories(shvi_crash PRIVATE src)
+target_link_libraries(shvi_crash PRIVATE dbghelp psapi shell32)
+
 # ---------------------------------------------------------------- core DLL
 add_library(shvi_core SHARED src/core/core_main.cpp)
-target_link_libraries(shvi_core PRIVATE shvi_profiles shvi_overlay shell32)
+target_link_libraries(shvi_core PRIVATE shvi_profiles shvi_overlay shvi_crash_guard shell32)
+add_dependencies(shvi_core shvi_crash)
+target_link_options(shvi_core PRIVATE "${SHVI_RELEASE_PDB_LINK}")
+target_link_options(shvi_crash PRIVATE "${SHVI_RELEASE_PDB_LINK}")
 
 # ---------------------------------------------------------------- proxy loaders
-set(SHVI_PROXIES dinput8 version CACHE STRING "Proxy DLLs to build (see tools/pick_proxy)")
+set(SHVI_PROXIES dinput8 version xinput1_4 CACHE STRING "Proxy DLLs to build (see tools/pick_proxy)")
 foreach(p IN LISTS SHVI_PROXIES)
   add_library(shvi_proxy_${p} SHARED
     src/loader/proxy_main.cpp
@@ -111,6 +127,8 @@ target_link_libraries(shvi_scan PRIVATE shvi_profiles)
 # Samples are built with the SDK's shvi_add_mod(), exactly like a mod made with the shvi CLI.
 shvi_add_mod(hello_engine SOURCES samples/hello_engine/hello_engine.c NO_INSTALL)
 shvi_add_mod(menu_demo SOURCES samples/menu_demo/menu_demo.cpp NO_INSTALL)
+# ABI 1.9: script contexts, script arrays and native tasks.
+shvi_add_mod(script_tasks SOURCES samples/script_tasks/script_tasks.cpp NO_INSTALL)
 # The trainer: mod-menu logic on the generated NativeDB wrappers (sdk/include/shvi/natives_full.hpp).
 shvi_add_mod(trainer SOURCES samples/trainer/trainer_main.cpp NO_INSTALL)
 # KLBF radio companion: tells KLBF's radio the player's station, without the trainer.
@@ -143,13 +161,24 @@ endif()
 # cmake --install build --config Release --prefix dist
 #   dist/game/dinput8.dll, dist/game/shvi/shvi_core.dll, dist/game/shvi/plugins/hello_engine.asi
 install(TARGETS shvi_proxy_dinput8 RUNTIME DESTINATION game)
-install(TARGETS shvi_core RUNTIME DESTINATION game/shvi)
+install(TARGETS shvi_core shvi_crash RUNTIME DESTINATION game/shvi)
+install(FILES $<TARGET_PDB_FILE:shvi_core> $<TARGET_PDB_FILE:shvi_crash> DESTINATION game/shvi OPTIONAL)
 install(TARGETS hello_engine menu_demo trainer RUNTIME DESTINATION game/shvi/plugins)
+install(FILES $<TARGET_PDB_FILE:hello_engine> $<TARGET_PDB_FILE:menu_demo> $<TARGET_PDB_FILE:trainer> DESTINATION game/shvi/plugins OPTIONAL)
 install(TARGETS shvi_pick_proxy shvi_scan RUNTIME DESTINATION tools)
 install(FILES sdk/include/shvi/shvi.h sdk/include/shvi/shvi.hpp sdk/include/shvi/ui.hpp
               sdk/include/shvi/vi_ui.hpp sdk/include/shvi/natives_vi.hpp DESTINATION sdk/include/shvi)
 # Native table (T2.3): the profile loads <game>\shvi\natives\<PE timestamp>.json.
 install(FILES crossmap/gta6_xbox_1.0.2.1.json DESTINATION game/shvi/natives RENAME 1794606036.json)
+# Runner layout: dist/runner/ goes next to a runner exe that maps the game itself (larp).
+if(TARGET shvi_proxy_xinput1_4)
+  install(TARGETS shvi_proxy_xinput1_4 RUNTIME DESTINATION runner)
+  install(TARGETS shvi_core shvi_crash RUNTIME DESTINATION runner/shvi)
+  install(FILES $<TARGET_PDB_FILE:shvi_core> $<TARGET_PDB_FILE:shvi_crash> DESTINATION runner/shvi OPTIONAL)
+  install(TARGETS hello_engine menu_demo RUNTIME DESTINATION runner/shvi/plugins)
+  install(FILES $<TARGET_PDB_FILE:hello_engine> $<TARGET_PDB_FILE:menu_demo> DESTINATION runner/shvi/plugins OPTIONAL)
+  install(FILES crossmap/gta6_xbox_1.0.2.1.json DESTINATION runner/shvi/natives RENAME 1794606036.json)
+endif()
 
 # ---------------------------------------------------------------- NativeDB pipeline (Phase 4b)
 # Zydis + Zycore (pinned). The commits go into every manifest.json the tool writes.
@@ -216,9 +245,19 @@ endforeach()
 add_test(NAME nativedb_bad_input COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:shvi_nativedb> -DWORK=${SHVI_NDB_WORK}
          -DEXE=$<TARGET_FILE:shvi_nativedb_synth> -DMODE=bad_input -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/nativedb/check.cmake)
 
+add_executable(shvi_crash_test tests/crash_test.cpp)
+target_link_libraries(shvi_crash_test PRIVATE shvi_crash_guard)
+target_link_options(shvi_crash_test PRIVATE "${SHVI_RELEASE_PDB_LINK}")
+add_test(NAME crash_report COMMAND shvi_crash_test $<TARGET_FILE:shvi_crash> ${CMAKE_BINARY_DIR}/crash_test)
+
 add_executable(shvi_proxy_test tests/proxy_test.cpp)
 add_dependencies(shvi_proxy_test shvi_proxy_version)
 add_test(NAME proxy_version_forwards COMMAND shvi_proxy_test $<TARGET_FILE:shvi_proxy_version>)
+if(TARGET shvi_proxy_xinput1_4)
+  add_executable(shvi_proxy_xinput_test tests/proxy_xinput_test.cpp)
+  add_dependencies(shvi_proxy_xinput_test shvi_proxy_xinput1_4)
+  add_test(NAME proxy_xinput1_4_forwards COMMAND shvi_proxy_xinput_test $<TARGET_FILE:shvi_proxy_xinput1_4>)
+endif()
 
 # Optional: check the GTA VI signature set against a real exe that is NOT in this repo.
 #   cmake -B build -DSHVI_GTA6_XBOX_EXE=C:/path/to/game_scarlett_master.exe

@@ -107,7 +107,7 @@ std::string ResolveImage(std::string_view relative) {
     if (hasExt) {
         if (IsFile(base)) out = Narrow(base);
     } else {
-        for (const wchar_t* ext : {L".png", L".jpg", L".jpeg", L".webp"}) {
+        for (const wchar_t* ext : {L".png", L".jpg", L".jpeg", L".webp", L".svg"}) {
             if (IsFile(base + ext)) {
                 out = Narrow(base + ext);
                 break;

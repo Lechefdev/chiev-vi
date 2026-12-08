@@ -398,6 +398,7 @@ void ScriptMain(void*) {
         t.SetLooks(looks, shviDir + "trainer_looks.txt");
         t.SetFavoritesFile(shviDir + "trainer_favorites.txt");
         t.SetSettingsFile(shviDir + "trainer_settings.txt");
+        t.SetModsFile(shviDir + "trainer_mods.txt");
         g_input.SetExtraOpenKey(t.settings.menuKey);
 #if defined(_WIN32)
         keyhide::g_extraKey.store(t.settings.menuKey, std::memory_order_relaxed);

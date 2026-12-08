@@ -123,6 +123,17 @@ struct HostAbi {
         if (!pin) return SHVI_E_INVALID_ARG;
         return H().scripts_->UnpinObject(pin);
     }
+    static int HudSubtitleShow(const char*, std::int32_t) { return SHVI_E_UNSUPPORTED; }
+    static int HudSubtitleClear() { return SHVI_E_UNSUPPORTED; }
+    static int HudHelpShow(const char*, std::int32_t, std::uint64_t*) { return SHVI_E_UNSUPPORTED; }
+    static int HudHelpClear(std::uint64_t) { return SHVI_E_UNSUPPORTED; }
+    static int ScriptContextEnter(std::uint32_t) { return SHVI_E_UNSUPPORTED; }
+    static int ScriptContextLeave() { return SHVI_E_UNSUPPORTED; }
+    static int ScriptNativeTask(std::uint64_t, std::uint64_t, const std::uint64_t*, std::uint32_t, std::uint64_t*) {
+        return SHVI_E_UNSUPPORTED;
+    }
+    static int ScriptTaskIsCompleted(std::uint64_t, std::int32_t*) { return SHVI_E_UNSUPPORTED; }
+    static int ScriptOwnerTick() { return SHVI_OK; }  // no game scripts here: nothing to wait for
 };
 
 Host::Host(HostConfig cfg)
@@ -156,6 +167,15 @@ Host::Host(HostConfig cfg)
     api_.script_function_call = &HostAbi::ScriptFunctionCall;
     api_.script_object_pin = &HostAbi::ScriptObjectPin;
     api_.script_object_unpin = &HostAbi::ScriptObjectUnpin;
+    api_.hud_subtitle_show = &HostAbi::HudSubtitleShow;
+    api_.hud_subtitle_clear = &HostAbi::HudSubtitleClear;
+    api_.hud_help_show = &HostAbi::HudHelpShow;
+    api_.hud_help_clear = &HostAbi::HudHelpClear;
+    api_.script_context_enter = &HostAbi::ScriptContextEnter;
+    api_.script_context_leave = &HostAbi::ScriptContextLeave;
+    api_.script_native_task = &HostAbi::ScriptNativeTask;
+    api_.script_task_is_completed = &HostAbi::ScriptTaskIsCompleted;
+    api_.script_owner_tick = &HostAbi::ScriptOwnerTick;
 }
 
 Host::~Host() {

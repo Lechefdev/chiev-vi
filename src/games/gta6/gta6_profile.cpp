@@ -43,14 +43,18 @@
 #include "core/probes.h"
 #include "games/gta6/gta6_mode.h"
 #include "games/gta6/vi_ecs.h"
+#include "games/gta6/vi_hud.h"
+#include "games/gta6/vi_native_lock.h"
 #include "games/gta6/vi_script.h"
 #include "games/gta6/vi_vehicle_experiment.h"
 #include "games/gta6/vi_cheat_vehicle.h"
 #include "games/gta6/vi_ped_guard.h"
 #include "games/gta6/vi_vehicle_items.h"
 #include "games/gta6/vi_map_fog.h"
+#include "games/gta6/vi_kerosene.h"
 #include "games/gta6/vi_menyoo.h"
 #include "games/gta6/vi_combat_hooks.h"
+#include "games/gta6/vi_native_task.h"
 #include "games/gta6/vi_thread_context.h"
 #include "games/gta6/vi_ui_adapters.h"
 #include "core/native_table.h"
@@ -74,6 +78,7 @@
 #include <string>
 
 namespace shvi {
+std::atomic<void (*)()> g_postPhysicsHook{};
 namespace {
 
 bool IEquals(std::wstring_view a, std::wstring_view b) {
@@ -126,6 +131,10 @@ constexpr std::string_view kStreamingFind = "streaming_find_object";
 // inserts name -> index into the module's name map (streaming_name_map_insert). Slot 2 finds.
 constexpr std::string_view kStreamingModules = "streaming_modules";        // module* [type], index 255 = none
 constexpr std::string_view kStreamingMapInsert = "streaming_name_map_insert"; // (map* = module + 0x80, u32 hash, u32 index)
+// HUD text (ABI 1.8, vi_hud.h)
+constexpr std::string_view kObjectiveSetText = "hud_objective_set_text"; // (objective*, const char*)
+constexpr std::string_view kHudMessageCtor = "hud_message_ctor";         // msg*(msg*, fields*, scriptObject*)
+constexpr std::string_view kStringAssign = "game_string_assign";         // (char** field, const char*)
 constexpr std::size_t kModuleSlotFind = 2;   // (module, strIndex* out, {u32 kind, u32 hash}*) -> 0x3FFFFF if absent
 constexpr std::size_t kModuleSlotAdd = 28;   // (module, strIndex* out, u32 hash), ScriptStore 0x142994200
 }  // namespace target
@@ -357,6 +366,26 @@ std::vector<scan::Target> XboxTargets() {
                  {{"41 56 56 57 55 53 48 81 EC 50 01 00 00 49 89 D6 48 89 CE C7 01 FF FF FF 0F E8 ? ? ? ? 4C 89 F1 E8",
                    {}, "0x142756B60, Xbox ts 1794606036"}},
                  false});
+
+    // --- HUD text (ABI 1.8, vi_hud.h); optional ---
+    // lea rax,[rsp+20h]; lea rdi,[rcx+130h]; mov rsi,rcx; mov r8d,200h: copy into the objective's 512-byte text
+    t.push_back({target::kObjectiveSetText,
+                 {{"56 57 48 83 EC 28 48 8D 44 24 20 48 8D B9 30 01 00 00 48 89 CE 41 B8 00 02 00 00 48 89 10 "
+                   "48 89 F9 48 89 C2 E8",
+                   {}, "0x141504870, Xbox ts 1794606036"}},
+                 false});
+    // mov r9,[r8+20h]; mov rbx,rdx; mov rdi,r8; mov edx,4; ...; call base ctor; lea rax, vtable
+    t.push_back({target::kHudMessageCtor,
+                 {{"56 57 53 48 83 EC 30 4D 8B 48 20 48 89 D3 4C 89 C7 BA 04 00 00 00 48 89 CE 49 89 D8 E8 ? ? ? ? "
+                   "48 8D 05",
+                   {}, "0x145CA74D0, Xbox ts 1794606036"}},
+                 false});
+    // mov rsi,rcx; mov rcx,rdx; mov edx,-1; call strdup; free the old string; store
+    t.push_back({target::kStringAssign,
+                 {{"56 57 48 83 EC 28 48 89 CE 48 89 D1 BA FF FF FF FF E8 ? ? ? ? 48 8B 0E 48 85 C9 75 0A 48 89 06 "
+                   "48 83 C4 28 5F 5E C3",
+                   {}, "0x140C1B970, Xbox ts 1794606036"}},
+                 false});
     return t;
 }
 
@@ -542,6 +571,7 @@ int SehBecome(std::uintptr_t base, void* npc, std::uintptr_t* before, std::uintp
         return -1;
     }
 }
+// The vehicle wrapper: only bytecode of our own is written. Existing code, sizes and frame PCs stay intact.
 bool SehVehicleDonor(std::uintptr_t program, std::uint8_t* donor, std::uintptr_t* code) {
     __try {
         namespace ve = gta6::vehicle_experiment;
@@ -597,12 +627,12 @@ bool VehicleStubOffset(std::uintptr_t program, std::uint32_t* offset) {
     std::array<std::uint8_t, ve::kPedWrapper.size()> donor{};
     std::uintptr_t code = 0;
     if (!SehVehicleDonor(program, donor.data(), &code)) {
-        SHVI_LOG("vehicle experiment: program or task metadata validation failed");
+        SHVI_LOG("vehicle wrapper:program or task metadata validation failed");
         return false;
     }
     auto bytes = ve::BuildBlob(donor.data(), donor.size());
     if (!bytes) {
-        SHVI_LOG("vehicle experiment: donor bytecode differs from expected wrapper");
+        SHVI_LOG("vehicle wrapper:donor bytecode differs from expected wrapper");
         return false;
     }
     struct Stub { std::uintptr_t code; std::uint32_t offset; };
@@ -638,7 +668,7 @@ bool VehicleStubOffset(std::uintptr_t program, std::uint32_t* offset) {
                 }
                 *offset = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(stub) - code);
                 stubs[program] = {code, *offset}; // The VM may retain the bytecode, so keep it for the process.
-                SHVI_LOG("vehicle experiment: standalone wrapper offset 0x%X, original code unchanged", *offset);
+                SHVI_LOG("vehicle wrapper:standalone wrapper offset 0x%X, original code unchanged", *offset);
                 return true;
             }
         }
@@ -650,12 +680,169 @@ bool VehicleStubOffset(std::uintptr_t program, std::uint32_t* offset) {
     // tail of the committed view that ends the program (after its import table), far from its last byte.
     std::uintptr_t tail = 0;
     if (!SehVehicleTail(program, code, bytes->data(), bytes->size(), &tail)) {
-        SHVI_LOG("vehicle experiment: no free page near the code and no usable zero tail");
+        SHVI_LOG("vehicle wrapper:no free page near the code and no usable zero tail");
         return false;
     }
     *offset = static_cast<std::uint32_t>(tail - code);  // not cached: re-checked on every call
-    SHVI_LOG("vehicle experiment: wrapper in program tail at %p, offset 0x%X, original code unchanged",
+    SHVI_LOG("vehicle wrapper:wrapper in program tail at %p, offset 0x%X, original code unchanged",
              reinterpret_cast<void*>(tail), *offset);
+    return true;
+}
+
+// --- ABI 1.9 native tasks: wrappers built like native.func_0044C5, kept in an arena near the program code ---
+struct TaskProgram {
+    std::uintptr_t code;
+    std::uint32_t typeCount;
+    std::uintptr_t types;
+    bool obfuscated;
+};
+bool SehReadTaskProgram(std::uintptr_t program, TaskProgram* out) {
+    __try {
+        out->code = *reinterpret_cast<const std::uintptr_t*>(program + gta6::script::program::kCodeBase);
+        out->typeCount = *reinterpret_cast<const std::uint32_t*>(program + gta6::script::program::kTypeCount);
+        out->types = *reinterpret_cast<const std::uintptr_t*>(program + gta6::script::program::kTypes);
+        out->obfuscated = (*reinterpret_cast<const std::uint8_t*>(program + gta6::script::program::kFlags + 1) & 1) != 0;
+        return out->code && out->types && out->typeCount <= 0x100000;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// Index of the closed Task<T> record whose 64-bit hash is `hash`; -1 when none.
+std::int64_t SehFindTaskType(const TaskProgram& tp, std::uint64_t hash) {
+    __try {
+        namespace nt = gta6::native_task;
+        namespace ty = gta6::script::type;
+        for (std::uint32_t i = 0; i < tp.typeCount; ++i) {
+            const auto r = tp.types + static_cast<std::uintptr_t>(i) * ty::kStride;
+            if (*reinterpret_cast<const std::uint64_t*>(r + ty::kShortHash) != hash) continue;
+            const auto base = *reinterpret_cast<const std::uintptr_t*>(r + ty::kBase);
+            if (*reinterpret_cast<const std::uint32_t*>(r + ty::kHandle) != i || !base ||
+                *reinterpret_cast<const std::uint32_t*>(r + nt::kGenericBase) != nt::kTaskOfT ||
+                *reinterpret_cast<const std::uint32_t*>(base + ty::kHandle) != nt::kTask) continue;
+            return i;
+        }
+        return -1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+bool SehBytesEqual(std::uintptr_t at, const std::uint8_t* bytes, std::size_t n) {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(at), bytes, n) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+std::uint64_t SehRead64(std::uintptr_t at) {
+    __try {
+        return *reinterpret_cast<const std::uint64_t*>(at);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+// A zero 2 KiB arena in the committed read-write view that ends the program, below the vehicle stub's 4 KiB.
+bool SehTaskTail(std::uintptr_t program, std::uintptr_t code, std::uintptr_t* arena, std::size_t* size) {
+    __try {
+        const auto imports = *reinterpret_cast<const std::uintptr_t*>(program + gta6::script::program::kImports);
+        const auto importCount = *reinterpret_cast<const std::uint32_t*>(program + gta6::script::program::kImportCount);
+        const auto codeSize = *reinterpret_cast<const std::uint32_t*>(program + 0xF8);
+        std::uintptr_t last = code + codeSize;
+        if (imports > last && importCount < 4096) last = std::max(last, imports + importCount * 24u);
+        MEMORY_BASIC_INFORMATION memory{};
+        if (!VirtualQuery(reinterpret_cast<void*>(last), &memory, sizeof(memory)) || memory.State != MEM_COMMIT ||
+            memory.Protect != PAGE_READWRITE) return false;
+        const auto regionEnd = reinterpret_cast<std::uintptr_t>(memory.BaseAddress) + memory.RegionSize;
+        const auto end = regionEnd - 0x1100;
+        const auto start = end - 0x800;
+        if (start < last + 0x1000 || end - code > UINT32_MAX) return false;
+        const auto* p = reinterpret_cast<const std::uint8_t*>(start - 0x1000);
+        for (std::size_t i = 0; i < 0x1800; ++i)
+            if (p[i]) return false;
+        *arena = start;
+        *size = end - start;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+struct TaskArena {
+    std::uintptr_t code = 0, base = 0;
+    std::size_t size = 0, used = 0;
+    bool page = false;
+    std::unordered_map<std::string, std::uint32_t> stubs;  // wrapper bytes -> code offset
+};
+std::mutex g_taskMu;
+std::unordered_map<std::uintptr_t, TaskArena> g_taskArenas;
+
+bool OpenTaskArena(std::uintptr_t program, std::uintptr_t code, TaskArena* a) {
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    const auto granularity = static_cast<std::uintptr_t>(info.dwAllocationGranularity);
+    const auto end = code + UINT32_MAX;
+    auto candidate = (code + 0x1000000 + granularity - 1) & ~(granularity - 1);
+    while (candidate < end && end - candidate >= info.dwPageSize) {
+        MEMORY_BASIC_INFORMATION memory{};
+        if (!VirtualQuery(reinterpret_cast<void*>(candidate), &memory, sizeof(memory))) break;
+        if (memory.State == MEM_FREE) {
+            void* stub = VirtualAlloc(reinterpret_cast<void*>(candidate), info.dwPageSize, MEM_COMMIT | MEM_RESERVE,
+                                      PAGE_READONLY);
+            if (stub) {
+                const auto address = reinterpret_cast<std::uintptr_t>(stub);
+                if (address < code || address + info.dwPageSize - code > UINT32_MAX) {
+                    VirtualFree(stub, 0, MEM_RELEASE);
+                    break;
+                }
+                *a = TaskArena{code, address, info.dwPageSize, 0, true, {}};
+                SHVI_LOG("native task: wrapper page %p", stub);
+                return true;
+            }
+        }
+        const auto next = reinterpret_cast<std::uintptr_t>(memory.BaseAddress) + memory.RegionSize;
+        if (next <= candidate || next > end) break;
+        candidate = (next + granularity - 1) & ~(granularity - 1);
+    }
+    std::uintptr_t base = 0;
+    std::size_t size = 0;
+    if (!SehTaskTail(program, code, &base, &size)) return false;
+    *a = TaskArena{code, base, size, 0, false, {}};
+    SHVI_LOG("native task: wrappers in the program tail at %p", reinterpret_cast<void*>(base));
+    return true;
+}
+// Code offset of the wrapper, placed once per program and re-checked on every call.
+bool NativeTaskStub(std::uintptr_t program, std::uintptr_t code, const std::vector<std::uint8_t>& bytes,
+                    std::uint32_t* offset) {
+    std::lock_guard lock(g_taskMu);
+    TaskArena& a = g_taskArenas[program];
+    if (a.code != code) {
+        a = TaskArena{};
+        if (!OpenTaskArena(program, code, &a)) {
+            a = TaskArena{};
+            SHVI_LOG("native task: no free page near the code and no usable zero tail");
+            return false;
+        }
+    }
+    const std::string key(bytes.begin(), bytes.end());
+    if (auto it = a.stubs.find(key); it != a.stubs.end()) {
+        if (SehBytesEqual(code + it->second, bytes.data(), bytes.size())) {
+            *offset = it->second;
+            return true;
+        }
+        // After a load screen the program can keep its address while the wrappers in its tail are gone.
+        // A tail that is zero again takes new wrappers. Any other content is refused and logged.
+        const bool tail = !a.page;
+        const std::uintptr_t at = code + it->second;
+        a = TaskArena{};
+        if (!tail || !OpenTaskArena(program, code, &a)) {
+            a = TaskArena{};
+            SHVI_LOG("native task: a wrapper was overwritten (%016llX at %p); refusing",
+                     static_cast<unsigned long long>(SehRead64(at)), reinterpret_cast<void*>(at));
+            return false;
+        }
+        SHVI_LOG("native task: the program was loaded again; placing the wrappers again");
+    }
+    const std::size_t step = (bytes.size() + 15) & ~std::size_t{15};
+    if (a.used + step > a.size) {
+        SHVI_LOG("native task: wrapper arena full");
+        return false;
+    }
+    const auto at = a.base + a.used;
+    DWORD old = 0;
+    if (a.page && !VirtualProtect(reinterpret_cast<void*>(a.base), a.size, PAGE_READWRITE, &old)) return false;
+    std::memcpy(reinterpret_cast<void*>(at), bytes.data(), bytes.size());
+    if (a.page) VirtualProtect(reinterpret_cast<void*>(a.base), a.size, PAGE_READONLY, &old);
+    a.used += step;
+    *offset = static_cast<std::uint32_t>(at - code);
+    a.stubs.emplace(key, *offset);
     return true;
 }
 
@@ -983,7 +1170,6 @@ bool FirstSighting(std::uintptr_t t) {
     return false;  // table full: stop logging
 }
 
-void TickAfterScriptCall();  // below, with the tick state
 void TickAfterScriptCall();
 thread_local void* t_tickThread = nullptr;
 
@@ -1315,6 +1501,208 @@ bool InstallCallHook(std::uintptr_t fn) {
     return MH_EnableHook(target) == MH_OK;
 }
 
+// --- the ped update job wait (live finding 2026-12-06) ---
+// A native that moves an entity (SET_ENTITY_COORDS and the calls under it) first waits for the entity's
+// update jobs: 0x14542C600 reads the job's state byte and, when it is not 0, sleeps on an event with no
+// time limit. On a plugin tick that wait sometimes never ends: the job is queued behind the script update
+// the tick itself runs in, the thread stays in WaitForSingleObject and the game's watchdog stops the game
+// 30 s later (no-clip within seconds, about one plain teleport in fifty). Captured stack, innermost first:
+// 0x140056A0D, 0x14542C600, 0x14095F276, 0x141A14471, 0x14183C013 ... SET_ENTITY_COORDS.
+// On a plugin tick the wait is therefore bounded: poll the state for a short time, and when the job is
+// still pending leave the native with an exception the invoker catches (going on without the wait crashed).
+std::uint64_t NowUs();  // below, with the tick state
+using JobWaitFn = char (*)(std::int64_t, std::int64_t, std::uint8_t);
+JobWaitFn g_jobWaitOriginal = nullptr;
+std::atomic<std::uint32_t> g_jobWaitPolled{0}, g_jobWaitSkipped{0};
+constexpr std::uint64_t kJobWaitLimitUs = 20000;
+
+// 0 the job is idle or finished within the limit, 1 still pending, 2 unreadable.
+int SehPollJob(std::int64_t job, std::uint8_t which) {
+    __try {
+        const auto* state = reinterpret_cast<const volatile std::uint8_t*>(job + (which ^ 1u) + 197);
+        if (*state == 0) return 0;
+        const std::uint64_t until = NowUs() + kJobWaitLimitUs;
+        do {
+            SwitchToThread();
+            if (*state == 0) return 0;
+        } while (NowUs() < until);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 2; }
+}
+
+char JobWaitDetour(std::int64_t manager, std::int64_t job, std::uint8_t which) {
+    if (!t_tickThread) return g_jobWaitOriginal(manager, job, which);  // the game's own callers
+    const int pending = SehPollJob(job, which);
+    if (pending != 1) return g_jobWaitOriginal(manager, job, which);
+    const std::uint32_t n = g_jobWaitSkipped.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n == 1 || n % 500 == 0)
+        SHVI_LOG("gta6: an entity update job was still pending after %llu ms on a plugin tick; gave up the native instead of "
+                 "waiting for ever (%u time(s))", static_cast<unsigned long long>(kJobWaitLimitUs / 1000), n);
+    // Leave the native here: nothing below has changed the entity yet, the invoker catches this and reports
+    // the call as failed, and the plugin tries again on a later frame.
+    RaiseException(0xE0534856u, 0, 0, nullptr);
+    return 0;
+}
+
+// The same question before the native runs, so the call can be left out with nothing started: the entity's
+// update jobs for the current phase (0x14095F180 walks the same five slots) and their state bytes.
+// 1 a job is pending, 0 none, -1 unreadable.
+int SehEntityJobsPending(std::uintptr_t base, const void* entity) {
+    __try {
+        const auto e = reinterpret_cast<std::uintptr_t>(entity);
+        const std::uint32_t id = *reinterpret_cast<const std::uint32_t*>(e + 156);
+        const auto set = reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(base + 0x4D9FA40)(id);
+        if (!set) return 0;
+        const std::uint8_t phase = *reinterpret_cast<const volatile std::uint8_t*>(base + 0x9E40E88);
+        for (int k = 25; k <= 29; ++k) {
+            const std::uint8_t slot = *reinterpret_cast<const std::uint8_t*>(set + 6u * phase + k);
+            if (slot == 30) continue;
+            const auto job = *reinterpret_cast<const std::uintptr_t*>(set + 8u * slot + 160);
+            if (job && *reinterpret_cast<const volatile std::uint8_t*>(job + 56 + 198) != 0) return 1;
+        }
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+// SET_ENTITY_COORDS behind that question. While a job of the entity is pending the call is left out (the
+// position stays as it was); callers that repeat the move every frame simply get it a few frames later.
+using EntityResolveFn2 = void* (*)(const std::uint64_t* ref);
+struct MoveGuard {
+    std::uintptr_t base = 0;
+    EntityResolveFn2 resolve = nullptr;
+    NativeTarget real;
+    std::atomic<std::uint32_t> left{0};
+};
+MoveGuard g_moveGuard;
+
+bool SehMoveGuardBusy(rage::NativeCallContext* ctx) {
+    __try {
+        const auto* ref = reinterpret_cast<const std::uint64_t*>(ctx->args);
+        if (!ref || ref[0] == 0) return false;
+        const void* entity = g_moveGuard.resolve(ref);
+        return entity && SehEntityJobsPending(g_moveGuard.base, entity) == 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// A move that was put off is kept and made at the start of a later tick, once the entity's jobs are done, so
+// a single teleport is not lost. A newer move of the same entity replaces it; after 3 s it is dropped.
+// Used on plugin ticks only, and those run one at a time.
+struct PendingMove {
+    bool used = false;
+    std::uint32_t argc = 0;
+    std::uint64_t args[12] = {};
+    std::uint64_t deadlineUs = 0;
+};
+PendingMove g_pendingMoves[4];
+std::uint32_t g_movesLater = 0, g_movesDropped = 0;
+// Test switch (shvi/move_putoff_test.txt = N): the next N moves on plugin ticks are put off as if a job were
+// pending, so the replay below can be checked in a running game.
+std::atomic<int> g_forcePutOff{0};
+
+bool SehCopyMove(const rage::NativeCallContext* ctx, PendingMove* out) {
+    __try {
+        if (ctx->argCount < 2 || ctx->argCount > std::size(out->args)) return false;
+        std::memcpy(out->args, ctx->args, ctx->argCount * sizeof(std::uint64_t));
+        out->argc = ctx->argCount;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void ForgetPendingMove(std::uint64_t lo, std::uint64_t hi) {
+    for (PendingMove& p : g_pendingMoves)
+        if (p.used && p.args[0] == lo && p.args[1] == hi) p.used = false;
+}
+bool SehReadRef(const rage::NativeCallContext* ctx, std::uint64_t* lo, std::uint64_t* hi) {
+    __try {
+        const auto* a = reinterpret_cast<const std::uint64_t*>(ctx->args);
+        if (!a || ctx->argCount < 2) return false;
+        *lo = a[0];
+        *hi = a[1];
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool MoveGuardLeaveOut(rage::NativeCallContext* ctx) {
+    if (!t_tickThread) return false;
+    std::uint64_t lo = 0, hi = 0;
+    const bool haveRef = SehReadRef(ctx, &lo, &hi);
+    bool forced = false;
+    if (g_forcePutOff.load(std::memory_order_relaxed) > 0) forced = g_forcePutOff.fetch_sub(1, std::memory_order_relaxed) > 0;
+    if (!forced && !SehMoveGuardBusy(ctx)) {
+        if (haveRef) ForgetPendingMove(lo, hi);  // this newer move goes through now
+        return false;
+    }
+    const std::uint32_t n = g_moveGuard.left.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n == 1 || n % 200 == 0)
+        SHVI_LOG("gta6: SET_ENTITY_COORDS put off while an update job of the entity is pending (%u time(s), %u made "
+                 "later, %u dropped)", n, g_movesLater, g_movesDropped);
+    if (haveRef) {
+        PendingMove* slot = nullptr;
+        for (PendingMove& p : g_pendingMoves)
+            if (p.used && p.args[0] == lo && p.args[1] == hi) slot = &p;
+        for (PendingMove& p : g_pendingMoves)
+            if (!slot && !p.used) slot = &p;
+        if (!slot) slot = &g_pendingMoves[0];
+        PendingMove m;
+        if (SehCopyMove(ctx, &m)) {
+            m.used = true;
+            m.deadlineUs = NowUs() + 3000000;
+            *slot = m;
+        }
+    }
+    return true;
+}
+
+std::uint32_t MarkNativeLock();
+void RestoreNativeLock(std::uint32_t depth);
+bool SehCallRealMove(rage::NativeCallContext* ctx) {
+    __try {
+        if (g_moveGuard.real.handler) g_moveGuard.real.handler(ctx);
+        else g_moveGuard.real.thunk(g_moveGuard.real.fn, ctx);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// At the start of a plugin tick: make the moves that were put off, where the entity is free now.
+void MakePendingMoves() {
+    if (!g_moveGuard.real.Valid()) return;
+    for (PendingMove& p : g_pendingMoves) {
+        if (!p.used) continue;
+        if (NowUs() > p.deadlineUs) {
+            p.used = false;
+            ++g_movesDropped;
+            continue;
+        }
+        std::uint64_t ret[4] = {};
+        rage::NativeCallContext ctx{};
+        ctx.ret = ret;
+        ctx.args = p.args;
+        ctx.argCount = p.argc;
+        if (SehMoveGuardBusy(&ctx)) continue;
+        p.used = false;
+        const std::uint32_t mark = MarkNativeLock();
+        if (SehCallRealMove(&ctx)) {
+            if (++g_movesLater <= 3 || g_movesLater % 50 == 0)
+                SHVI_LOG("gta6: a SET_ENTITY_COORDS that was put off has been made (%u so far)", g_movesLater);
+        }
+        else RestoreNativeLock(mark);
+    }
+}
+void MoveGuardHandler(rage::NativeCallContext* ctx) {
+    if (!MoveGuardLeaveOut(ctx)) g_moveGuard.real.handler(ctx);
+}
+void MoveGuardThunk(void* fn, rage::NativeCallContext* ctx) {
+    if (!MoveGuardLeaveOut(ctx)) g_moveGuard.real.thunk(fn, ctx);
+}
+
+bool InstallJobWaitHook(std::uintptr_t fn) {
+    if (!fn || g_jobWaitOriginal) return false;
+    MH_STATUS st = MH_Initialize();
+    if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return false;
+    void* original = nullptr;
+    auto target = reinterpret_cast<void*>(fn);
+    if (MH_CreateHook(target, reinterpret_cast<void*>(&JobWaitDetour), &original) != MH_OK) return false;
+    g_jobWaitOriginal = reinterpret_cast<JobWaitFn>(original);
+    return MH_EnableHook(target) == MH_OK;
+}
+
 // --- tick: after the outermost script_call (live finding 2026-11-24) ---
 // script_mgr_update (0x1429DFAF0) turned out to be a skeleton *init* function (it switches on
 // the init mode: 1 core, 8 session), so it never runs per frame. Scripts do run through
@@ -1326,6 +1714,32 @@ struct ViHook {
     gta6::ThreadContextEngine threadEngine;
 };
 ViHook g_vi;
+// The thread the last plugin tick ran on (g_vi.gate's pin), readable from the fence detour.
+std::atomic<std::uint32_t> g_tickThreadId{0};
+
+// The fence's signature is not confirmed (its prologue saves 8 registers, so it may take
+// arguments). The detour passes the four integer argument registers and rax through, so the
+// original sees what its caller passed and the caller gets its return value back.
+using PhysicsFence = std::uintptr_t (*)(std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t);
+PhysicsFence originalPhysicsFence{};
+void* physicsFenceTarget{};
+void* resolvedPhysicsFence{};
+
+void PostPhysicsTick() {
+    // Natives only on the pinned script tick thread: the fence also runs on physics/worker threads,
+    // whose engine TLS holds no script thread. Same thread as the tick, so no lock is shared with it.
+    if (GetCurrentThreadId() != g_tickThreadId.load(std::memory_order_acquire)) return;
+    const auto hook = g_postPhysicsHook.load(std::memory_order_acquire);
+    if (!hook) return;
+    gta6::ScopedScriptThread ctx(g_vi.threadMode, g_vi.threadEngine);
+    hook();
+}
+
+std::uintptr_t PhysicsFenceDetour(std::uintptr_t a, std::uintptr_t b, std::uintptr_t c, std::uintptr_t d) {
+    const std::uintptr_t r = originalPhysicsFence(a, b, c, d);
+    PostPhysicsTick();
+    return r;
+}
 
 // gs:[58h] is the TLS array; slot 0 is the engine's TLS block (script_instance_get,
 // script_call: mov rax, gs:58h; mov rax, [rax]).
@@ -1367,6 +1781,50 @@ public:
 Gta6Controls g_controls;
 void UiDisableTypingControls() { gta6::DisableControls(g_disableControlAction, 0, gta6::kTypingControls); }
 
+// The lock the native handlers take (vi_native_lock.h), read from their code when the table is bound. After
+// a handler faults the thread still holds it; RestoreNativeLock releases it back to the depth before the call.
+gta6::native_lock::Lock g_nativeLock;
+bool SehCopyCode(std::uintptr_t fn, std::uint8_t* out, std::size_t n) {
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(fn), n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool ParseHandlerLock(std::uintptr_t fn, gta6::native_lock::Site* out) {
+    std::uint8_t code[160];
+    if (!SehCopyCode(fn, code, sizeof code)) return false;
+    auto s = gta6::native_lock::ParseHandler(code, sizeof code, fn);
+    if (!s) return false;
+    *out = std::move(*s);
+    return true;
+}
+std::uint32_t MarkNativeLock() {
+    return g_nativeLock.lock ? gta6::native_lock::Depth(reinterpret_cast<const void*>(g_nativeLock.lock), GetCurrentThreadId()) : 0;
+}
+int SehReleaseNativeLock(std::uint32_t depth) {
+    int released = 0;
+    __try {
+        auto release = reinterpret_cast<void (*)(void*)>(g_nativeLock.release);
+        void* lock = reinterpret_cast<void*>(g_nativeLock.lock);
+        while (released < 64 && gta6::native_lock::Depth(lock, GetCurrentThreadId()) > depth) {
+            release(lock);
+            ++released;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+    return released;
+}
+void RestoreNativeLock(std::uint32_t depth) {
+    if (!g_nativeLock.Valid()) return;
+    const std::uint32_t owner = gta6::native_lock::Owner(reinterpret_cast<const void*>(g_nativeLock.lock));
+    const int released = SehReleaseNativeLock(depth);
+    SHVI_LOG("gta6: native lock after the fault: owner %u, this thread %lu, depth before the call %u, released %d", owner,
+             GetCurrentThreadId(), depth, released);
+}
+
 std::uint64_t NowUs() {
     static LARGE_INTEGER freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f; }();
     LARGE_INTEGER c;
@@ -1378,6 +1836,22 @@ std::uint64_t NowUs() {
 // thread if the menu was opened on another worker. Keep regular menu ticks alive.
 constexpr std::uint32_t kMainStory = 0x5B5EEFFEu;
 std::atomic<bool> g_wantStoryTick{false};
+
+// Ped creation needs a script instance that may own entities (0x144F61E80 gives its id, 0 when the instance the
+// engine is running on this thread has none or may not). Which instance that is depends on the script_call the
+// tick follows. When a creation finds none, it asks for one extra tick after a script_call that has one.
+// (Following such calls with every tick was tried on 2026-12-06: they come in bursts with gaps of one to two
+// seconds, so ticks became irregular. Regular ticks stay with the pinned-thread gate.)
+std::atomic<bool> g_wantOwnerTick{false};
+std::uintptr_t g_ownerCheckBase = 0;  // image base on the build whose owner check is known, else 0
+bool SehOwnerMayCreate() {
+    if (!g_ownerCheckBase) return true;
+    __try {
+        std::uint32_t owner = 0;
+        reinterpret_cast<char (*)(std::uint32_t*)>(g_ownerCheckBase + 0x4F61E80)(&owner);
+        return owner != 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 
 bool IsMainStoryTick() {
     __try {
@@ -1424,6 +1898,218 @@ std::uint64_t JasonVehicleService() {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
+// ABI 1.9 script contexts. Build 1794606036 only. A script instance (the instance list) has module +0x270, name
+// hash +0x2B8, state +0x344, id +0x348 and its VM thread at +0x388; the VM thread points back at it from +0x08.
+// TLS +0x1478 holds the VM thread of the calling script. The game finds the calling script from the VM thread's
+// owner id and searches that script's module (+0x270) for script types. Instances all run the worker program
+// B407AF85. Named scripts such as story000 are entries of the thread array (GTA6ScriptFinder), with the same layout
+// but no VM thread. For both, the current VM thread's owner is pointed at the script and a frame running its
+// module is pushed on that VM thread until the context ends. An instance's own VM thread is never touched: it may
+// be running on another thread.
+namespace script_context {
+inline constexpr std::uintptr_t kThreadArrayRva = 0x9DF7858;
+inline constexpr std::uintptr_t kThreadCountRva = 0x9DF7860;
+inline constexpr std::size_t kModule = 0x270;
+inline constexpr std::size_t kNameHash = 0x2B8;
+inline constexpr std::size_t kState = 0x344;
+inline constexpr std::size_t kId = 0x348;
+inline constexpr std::size_t kVmThread = 0x388;
+inline constexpr std::size_t kVmOwner = 0x08;
+inline constexpr std::size_t kModuleNameHash = 0x10;
+inline constexpr std::uint32_t kMaxThreads = 4096;
+inline constexpr std::size_t kMaxDepth = 8;
+
+struct Saved {
+    std::uintptr_t slot, previous;
+};
+// One open context: the current VM thread's owner and frame pointer (+0x48) before it.
+// Only the calling thread's own VM thread is changed: another script's VM thread may be running elsewhere.
+struct Entry {
+    Saved owner;
+    Saved frame;
+};
+thread_local Entry t_stack[kMaxDepth];
+thread_local std::size_t t_depth = 0;
+
+bool Plausible(std::uintptr_t p) { return p > 0x10000 && p < 0x7FFFFFFFFFFFull && (p & 7) == 0; }
+
+// True when script `g` is called `program`, by its own name or by its module's.
+bool NamedAs(std::uintptr_t g, std::uint32_t program) {
+    if (*reinterpret_cast<const std::uint32_t*>(g + kNameHash) == program) return true;
+    const auto module = *reinterpret_cast<const std::uintptr_t*>(g + kModule);
+    return Plausible(module) && *reinterpret_cast<const std::uint32_t*>(module + kModuleNameHash) == program;
+}
+
+// Script instance `g` when it is live and called `program`, else 0.
+std::uintptr_t LiveInstanceOf(std::uintptr_t g, std::uint32_t program) {
+    if (!Plausible(g) || !NamedAs(g, program)) return 0;
+    const std::uint32_t id = *reinterpret_cast<const std::uint32_t*>(g + kId);
+    const auto vm = *reinterpret_cast<const std::uintptr_t*>(g + kVmThread);
+    if (!id || !Plausible(vm) || *reinterpret_cast<const std::uintptr_t*>(vm + kVmOwner) != g) return 0;
+    return g;
+}
+
+// A live script instance called `program`, or 0. Reads only, under SEH.
+std::uintptr_t SehFindInstance(std::uintptr_t instances, std::uint32_t program) {
+    std::uintptr_t found = 0;
+    __try {
+        if (!instances) return 0;
+        gta6::script::ForEachInstance(instances, [&](std::uintptr_t inst, std::uintptr_t) {
+            if (!found) found = LiveInstanceOf(inst, program);
+        });
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        found = 0;
+    }
+    return found;
+}
+
+// A running thread array entry named `program`, or 0. Reads only, under SEH.
+std::uintptr_t SehFindArrayEntry(std::uintptr_t image, std::uint32_t program) {
+    __try {
+        const auto arr = *reinterpret_cast<const std::uintptr_t*>(image + kThreadArrayRva);
+        const auto count = *reinterpret_cast<const std::uint16_t*>(image + kThreadCountRva);
+        if (!Plausible(arr) || count > kMaxThreads) return 0;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto g = reinterpret_cast<const std::uintptr_t*>(arr)[i];
+            if (!Plausible(g)) continue;
+            if (!Plausible(*reinterpret_cast<const std::uintptr_t*>(g + kModule)) || !NamedAs(g, program)) continue;
+            const std::uint8_t state = *reinterpret_cast<const std::uint8_t*>(g + kState);
+            const std::uint32_t id = *reinterpret_cast<const std::uint32_t*>(g + kId);
+            if (id && state >= 1 && state <= 3) return g;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return 0;
+}
+
+// Pushes a frame running the module of script `g` on VM thread `vm` (gta6::script::PushProgramFrame).
+// `g` was matched by its own name or its module's (NamedAs), so an instance runs its own module, such as
+// the worker program B407AF85. Fills `out` and returns true, or returns false and changes nothing.
+bool SehPushFrame(std::uintptr_t vm, std::uintptr_t g, Saved* out) {
+    __try {
+        const auto prog = *reinterpret_cast<const std::uintptr_t*>(g + kModule);
+        if (!Plausible(prog)) return false;
+        const std::uintptr_t prev = gta6::script::PushProgramFrame(vm, prog);
+        if (!prev) return false;
+        *out = {vm + gta6::script::thread::kFrame, prev};
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Puts back one entry: the frame first, then the owner.
+void Restore(const Entry& e) {
+    *reinterpret_cast<std::uintptr_t*>(e.frame.slot) = e.frame.previous;
+    *reinterpret_cast<std::uintptr_t*>(e.owner.slot) = e.owner.previous;
+}
+
+// Sets the open contexts aside while it lives, so the calling script is the plugin's own again,
+// then puts them back as they were. The pushed frames stay in place in between.
+class Suspended {
+public:
+    Suspended() : depth_(t_depth) {
+        for (std::size_t i = depth_; i-- > 0;) {
+            now_[i] = {Read(t_stack[i].owner.slot), Read(t_stack[i].frame.slot)};
+            Restore(t_stack[i]);
+        }
+    }
+    ~Suspended() {
+        for (std::size_t i = 0; i < depth_; ++i) {
+            *reinterpret_cast<std::uintptr_t*>(t_stack[i].frame.slot) = now_[i].frame;
+            *reinterpret_cast<std::uintptr_t*>(t_stack[i].owner.slot) = now_[i].owner;
+        }
+    }
+    Suspended(const Suspended&) = delete;
+    Suspended& operator=(const Suspended&) = delete;
+
+private:
+    static std::uintptr_t Read(std::uintptr_t slot) { return *reinterpret_cast<const std::uintptr_t*>(slot); }
+    struct Values {
+        std::uintptr_t owner, frame;
+    };
+    std::size_t depth_;
+    Values now_[kMaxDepth]{};
+};
+
+// The VM thread in TLS when it has a readable owner, or 0.
+std::uintptr_t SehCurrentVmThread(std::uintptr_t slot) {
+    __try {
+        const auto vm = *reinterpret_cast<const std::uintptr_t*>(slot);
+        if (!Plausible(vm) || !Plausible(*reinterpret_cast<const std::uintptr_t*>(vm + kVmOwner))) return 0;
+        return vm;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// Logs the instance list, for a lookup that found nothing.
+void SehLogInstances(std::uintptr_t instances) {
+    __try {
+        if (!instances) {
+            SHVI_LOG("gta6:   no instance list");
+            return;
+        }
+        std::size_t n = gta6::script::ForEachInstance(instances, [&](std::uintptr_t g, std::uintptr_t) {
+            const auto m = *reinterpret_cast<const std::uintptr_t*>(g + kModule);
+            const auto vm = *reinterpret_cast<const std::uintptr_t*>(g + kVmThread);
+            SHVI_LOG("gta6:   instance %p name %08X module %08X state %u id %u vm %p back %p", reinterpret_cast<void*>(g),
+                     *reinterpret_cast<const std::uint32_t*>(g + kNameHash),
+                     Plausible(m) ? *reinterpret_cast<const std::uint32_t*>(m + kModuleNameHash) : 0,
+                     *reinterpret_cast<const std::uint8_t*>(g + kState), *reinterpret_cast<const std::uint32_t*>(g + kId),
+                     reinterpret_cast<void*>(vm),
+                     reinterpret_cast<void*>(Plausible(vm) ? *reinterpret_cast<const std::uintptr_t*>(vm + kVmOwner) : 0));
+        });
+        SHVI_LOG("gta6:   %zu instances", n);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        SHVI_LOG("gta6: script context: instance list read faulted");
+    }
+}
+
+// Logs the thread array and the calling thread's owner, for a lookup that found nothing.
+void SehLogThreads(std::uintptr_t image, std::uintptr_t tls, std::size_t tlsOffset, std::uint32_t program) {
+    __try {
+        const auto arr = *reinterpret_cast<const std::uintptr_t*>(image + kThreadArrayRva);
+        const auto count = *reinterpret_cast<const std::uint16_t*>(image + kThreadCountRva);
+        const auto cur = tls ? *reinterpret_cast<const std::uintptr_t*>(tls + tlsOffset) : 0;
+        const auto owner = Plausible(cur) ? *reinterpret_cast<const std::uintptr_t*>(cur + kVmOwner) : 0;
+        SHVI_LOG("gta6: script context 0x%08X not found: thread array %p, %u threads; current VM thread %p, owner %p",
+                 program, reinterpret_cast<void*>(arr), count, reinterpret_cast<void*>(cur), reinterpret_cast<void*>(owner));
+        if (Plausible(owner)) {
+            const auto m = *reinterpret_cast<const std::uintptr_t*>(owner + kModule);
+            SHVI_LOG("gta6:   owner: name %08X module %p (%08X) state %u id %u vm %p",
+                     *reinterpret_cast<const std::uint32_t*>(owner + kNameHash), reinterpret_cast<void*>(m),
+                     Plausible(m) ? *reinterpret_cast<const std::uint32_t*>(m + kModuleNameHash) : 0,
+                     *reinterpret_cast<const std::uint8_t*>(owner + kState), *reinterpret_cast<const std::uint32_t*>(owner + kId),
+                     reinterpret_cast<void*>(*reinterpret_cast<const std::uintptr_t*>(owner + kVmThread)));
+        }
+        if (!Plausible(arr) || count > kMaxThreads) return;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto g = reinterpret_cast<const std::uintptr_t*>(arr)[i];
+            if (!Plausible(g)) continue;
+            const auto m = *reinterpret_cast<const std::uintptr_t*>(g + kModule);
+            const auto vm = *reinterpret_cast<const std::uintptr_t*>(g + kVmThread);
+            SHVI_LOG("gta6:   [%u] %p name %08X module %08X state %u id %u vm %p back %p%s", i, reinterpret_cast<void*>(g),
+                     *reinterpret_cast<const std::uint32_t*>(g + kNameHash),
+                     Plausible(m) ? *reinterpret_cast<const std::uint32_t*>(m + kModuleNameHash) : 0,
+                     *reinterpret_cast<const std::uint8_t*>(g + kState), *reinterpret_cast<const std::uint32_t*>(g + kId),
+                     reinterpret_cast<void*>(vm),
+                     reinterpret_cast<void*>(Plausible(vm) ? *reinterpret_cast<const std::uintptr_t*>(vm + kVmOwner) : 0),
+                     g == owner ? " <- current" : "");
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        SHVI_LOG("gta6: script context: thread list read faulted");
+    }
+}
+
+// Puts back every context the tick left open, newest first.
+std::size_t Unwind() {
+    const std::size_t open = t_depth;
+    while (t_depth) Restore(t_stack[--t_depth]);
+    return open;
+}
+}  // namespace script_context
+
 // Runs after each outermost script_call. The gate pins the first thread and spaces ticks
 // (scripts call many times a frame), so plugins tick about once a frame on the script thread.
 void TickAfterScriptCall() {
@@ -1449,7 +2135,11 @@ void TickAfterScriptCall() {
                 SHVI_LOG("gta6: extra tick for creation on OS thread %lu (script instance %u may create)", GetCurrentThreadId(), ownerId);
         }
     }
-    if (!g_vi.gate.Allow(GetCurrentThreadId(), NowUs()) && !storyTick && !createTick) return;
+    // A ped creation that found no owning script on its tick asked for one tick after a call that has one.
+    const bool ownerTick = g_wantOwnerTick.load(std::memory_order_relaxed) && SehOwnerMayCreate() &&
+                           g_wantOwnerTick.exchange(false, std::memory_order_relaxed);
+    if (!g_vi.gate.Allow(GetCurrentThreadId(), NowUs()) && !storyTick && !createTick && !ownerTick) return;
+    g_tickThreadId.store(GetCurrentThreadId(), std::memory_order_release);
     std::uint64_t n = ticks.fetch_add(1, std::memory_order_relaxed);
     if (n == 0) SHVI_LOG("gta6: first tick (after script_call, thread %lu)", GetCurrentThreadId());
     // T1.4 runtime check: script_call rate per tick (async continuations resume through it).
@@ -1461,7 +2151,12 @@ void TickAfterScriptCall() {
         lastCalls = c;
     }
     gta6::ScopedScriptThread ctx(g_vi.threadMode, g_vi.threadEngine);
+    MakePendingMoves();
     g_vi.tick();
+    if (std::size_t open = script_context::Unwind()) {
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 8) SHVI_LOG("gta6: %zu script context(s) left open over a wait, put back", open);
+    }
 }
 
 // No C++ objects in here: __try can't coexist with unwinding in one frame.
@@ -1490,14 +2185,33 @@ std::size_t SehLiveItems(std::uintptr_t poolGlobal, std::uintptr_t* out, std::si
         return 0;
     }
 }
-bool SehMakeRef(EntityMakeRefFn fn, std::uintptr_t obj, std::uint64_t* out) {
+// mode 2 is what every script command passes: it gives the entity's script reference and makes one when the
+// entity has none. Mode 0 only looks: an entity nobody referenced yet gives a null reference.
+bool SehMakeRef(EntityMakeRefFn fn, std::uintptr_t obj, std::uint64_t* out, int mode = 2) {
     __try {
-        fn(reinterpret_cast<void*>(obj), out, 2);  // mode 2: what every script command passes
+        out[0] = out[1] = 0;
+        fn(reinterpret_cast<void*>(obj), out, mode);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         out[0] = out[1] = 0;
         return false;
     }
+}
+// A new script reference takes an entry of a fixed pool (0x1498F84A0 on build 1794606036: base, entry size,
+// capacity at +12, entries in use at +16) that the entity keeps until it dies. The engine traps when the pool
+// is empty, in our call and then in its own (seen 2026-12-06: 961 trapped calls of ours, then the game's own
+// one ended the process). So enumeration makes new references only while the pool keeps a reserve.
+struct RefPoolState { std::uint32_t capacity = 0, used = 0; bool ok = false; };
+RefPoolState SehRefPool(std::uintptr_t global) {
+    RefPoolState r;
+    __try {
+        auto pool = *reinterpret_cast<const std::uintptr_t*>(global);
+        if (!pool) return r;
+        r.capacity = *reinterpret_cast<const std::uint32_t*>(pool + 12);
+        r.used = *reinterpret_cast<const std::uint32_t*>(pool + 16);
+        r.ok = r.capacity != 0 && r.used <= r.capacity;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { r.ok = false; }
+    return r;
 }
 // T1.13: copies the version string once it is non-empty. False while empty or unreadable.
 bool SehReadVersion(std::uintptr_t at, char* out, std::size_t n) {
@@ -1550,6 +2264,19 @@ std::int32_t VehicleSetPaint(std::uint64_t lo, std::uint64_t hi, std::int32_t wh
 // The map's fog of war (vi_map_fog.h): byte writes the game's render reads, made from a plugin tick.
 namespace mapfog = gta6::map_fog;
 std::int32_t MapFogReveal(bool on) { return t_tickThread ? mapfog::Reveal(on) : mapfog::kNotGameThread; }
+// Kerosene's engine features (vi_kerosene.h): first person, snow level, clothes on the live ped. Plugin tick only.
+namespace kero = gta6::kerosene;
+std::int32_t FirstPersonSet(std::int32_t want) { return t_tickThread ? kero::fp::Set(want) : kero::kNotGameThread; }
+std::int32_t SnowLevelSet(float level) { return t_tickThread ? kero::snow::Set(level) : kero::kNotGameThread; }
+std::int32_t MetapedList(std::uint64_t lo, std::uint64_t hi, std::uint64_t out, std::int32_t max) {
+    return t_tickThread ? kero::metaped::List(lo, hi, reinterpret_cast<std::uint32_t*>(out), max) : kero::kNotGameThread;
+}
+std::int32_t MetapedRemove(std::uint64_t lo, std::uint64_t hi, std::uint64_t cats, std::int32_t n) {
+    return t_tickThread ? kero::metaped::Remove(lo, hi, reinterpret_cast<const std::uint32_t*>(cats), n) : kero::kNotGameThread;
+}
+std::int32_t MetapedDress(std::uint64_t lo, std::uint64_t hi, std::uint64_t items, std::int32_t n) {
+    return t_tickThread ? kero::metaped::Dress(lo, hi, reinterpret_cast<const std::uint32_t*>(items), n) : kero::kNotGameThread;
+}
 std::int32_t MapFogState() { return t_tickThread ? mapfog::StateBits() : mapfog::kNotGameThread; }
 
 // Menyoo DX12 ports (vi_menyoo.h): mission controls read the title's TLS, so all of them run from a plugin tick.
@@ -1657,6 +2384,16 @@ public:
         auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(exe.image.begin);
         auto nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(exe.image.begin + dos->e_lfanew);
         build_ = nt->FileHeader.TimeDateStamp;
+        constexpr std::size_t fenceRva = 0x2bb54f0;
+        constexpr unsigned char fencePrologue[] = {
+            0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
+            0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28,
+        };
+        resolvedPhysicsFence = nullptr;
+        if (build_ == 1794606036u && nt->OptionalHeader.SizeOfImage >= fenceRva + sizeof(fencePrologue)) {
+            auto* candidate = reinterpret_cast<void*>(exe.image.begin + fenceRva);
+            if (std::memcmp(candidate, fencePrologue, sizeof(fencePrologue)) == 0) resolvedPhysicsFence = candidate;
+        }
 
         auto targets = XboxTargets();
         scan::Report r = scan::ResolveAll(scan::Scanner(exe), targets);
@@ -1681,6 +2418,7 @@ public:
         versionString_ = r.Get(target::kVersionString);
         instances_ = r.Get(target::kInstances);
         LoadNativeTable(host, exe);
+        InstallHudText(r);
         ConfigureThreadContext(host, r);
         SHVI_LOG("gta6: game-ready signal: player ped global %p%s", reinterpret_cast<void*>(playerPed_),
                  playerPed_ ? "" : " NOT FOUND (plugins stay off)");
@@ -1694,7 +2432,19 @@ public:
         return ResolveResult::Ok;
     }
 
-    NativeTarget FindTarget(std::uint64_t hash) override { return engine_.Find(hash); }
+    NativeTarget FindTarget(std::uint64_t hash) override {
+        NativeTarget t = engine_.Find(hash);
+        if (t.Valid() && g_jobWaitOriginal && entityResolve_ && hash == EngineHash("SET_ENTITY_COORDS")) {
+            g_moveGuard.base = g_ownerCheckBase;
+            g_moveGuard.resolve = entityResolve_;
+            g_moveGuard.real = t;
+            return t.handler ? NativeTarget(&MoveGuardHandler) : NativeTarget(&MoveGuardThunk, t.fn);
+        }
+        return t;
+    }
+    Invoker::FaultRecovery NativeFaultRecovery() const override {
+        return g_nativeLock.Valid() ? Invoker::FaultRecovery{&MarkNativeLock, &RestoreNativeLock} : Invoker::FaultRecovery{};
+    }
 
     // Tick source: detour the script manager's per-frame update (registered with
     // the game skeleton under 0x0B3A5867). Statically derived; per-frame and
@@ -1706,11 +2456,33 @@ public:
             return false;
         }
         g_vi.tick = tick;
+        // Optional and experimental: a failure here skips only the post-physics callback.
+        if (GetEnvironmentVariableW(L"BENCHMARK_POST_PHYSICS_TICK", nullptr, 0) != 0 && !physicsFenceTarget) {
+            auto* target = resolvedPhysicsFence;
+            if (!target) {
+                SHVI_LOG("gta6: requested post-physics callback is unavailable on this build; skipped");
+            } else if (MH_CreateHook(target, reinterpret_cast<void*>(&PhysicsFenceDetour),
+                                     reinterpret_cast<void**>(&originalPhysicsFence)) != MH_OK) {
+                SHVI_LOG("gta6: post-physics hook could not be created at %p; skipped", target);
+            } else if (MH_EnableHook(target) != MH_OK) {
+                MH_RemoveHook(target);
+                SHVI_LOG("gta6: post-physics hook could not be enabled at %p; skipped", target);
+            } else {
+                physicsFenceTarget = target;
+                SHVI_LOG("gta6: experimental movement callback after physics fence %p", target);
+            }
+        }
         SHVI_LOG("gta6: tick after script_call %p (script_mgr_update %p is an init function, not hooked)",
                  g_call.target, reinterpret_cast<void*>(scriptMgrUpdate_));
         return true;
     }
     void RemoveTick() override {
+        if (physicsFenceTarget) {
+            g_tickThreadId.store(0, std::memory_order_release);  // no new callbacks from the fence
+            MH_DisableHook(physicsFenceTarget);
+            MH_RemoveHook(physicsFenceTarget);  // so a later InstallTick can create it again
+            physicsFenceTarget = nullptr;
+        }
         if (g_link.target) MH_DisableHook(g_link.target);
         if (g_call.target) MH_DisableHook(g_call.target);
         gta6::combat::DisableCombatHooks();
@@ -1727,7 +2499,33 @@ public:
         std::size_t live = SehLiveItems(pool, objs.data(), objs.size(), &ok);
         if (!ok) return -2;  // not ready
         std::size_t n = live < objs.size() ? live : objs.size();
-        for (std::size_t i = 0; i < n; ++i) SehMakeRef(entityMakeRef_, objs[i], refs + 2 * i);
+        // Entities that already have a script reference cost nothing. New references only within the pool's
+        // reserve (above); where the pool is not known, as before.
+        const std::uintptr_t refPool = build_ == 1794606036u && g_heaps.imageBase ? g_heaps.imageBase + 0x98F84A0 : 0;
+        std::size_t made = 0, left = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            std::uint64_t* out = refs + 2 * i;
+            if (!refPool) { SehMakeRef(entityMakeRef_, objs[i], out); continue; }
+            SehMakeRef(entityMakeRef_, objs[i], out, 0);
+            if (out[0]) continue;
+            const RefPoolState st = SehRefPool(refPool);
+            // Objects are many (thousands): they stop at half the pool, so peds and vehicles still get theirs.
+            const std::uint32_t share = kind == 2 ? st.capacity / 2 : st.capacity / 4;
+            const std::uint32_t reserve = share > 256 ? share : 256;
+            if (st.ok && st.capacity - st.used > reserve) { SehMakeRef(entityMakeRef_, objs[i], out); ++made; }
+            else ++left;
+        }
+        if (refPool) {
+            static std::atomic<int> said{0};
+            static std::atomic<bool> saidFull{false};
+            const RefPoolState st = SehRefPool(refPool);
+            if (made && said.fetch_add(1) < 6)
+                SHVI_LOG("gta6: world_get_all kind %u: %zu live, %zu new script references; reference pool %u of %u in use",
+                         kind, live, made, st.used, st.capacity);
+            if (left && !saidFull.exchange(true))
+                SHVI_LOG("gta6: world_get_all kind %u: %zu entities left without a reference (null in the list): the "
+                         "reference pool is at %u of %u and the rest is the game's", kind, left, st.used, st.capacity);
+        }
         return static_cast<int>(live > 0x7FFFFFFF ? 0x7FFFFFFF : live);
     }
     Readiness GameReady() override {
@@ -1754,6 +2552,67 @@ public:
         std::uint32_t cur = 0, req = 0;
         bool have = ReadModeFields(modeGlobal_, &cur, &req);
         return gta6::ClassifyMode(have, cur, req);
+    }
+
+    // ABI 1.9: build 1794606036 only. The wrapper lives outside the program and calls the VI handler by RVA.
+    int CallNativeTask(std::uint64_t native, std::uint64_t taskType, const std::uint64_t* args, std::uint32_t argc,
+                       std::uint64_t* task) override {
+        namespace nt = gta6::native_task;
+        if (build_ != 1794606036u || !g_heaps.imageBase) return SHVI_E_UNSUPPORTED;
+        NativeTarget t = engine_.Find(native);
+        const auto fn = reinterpret_cast<std::uintptr_t>(t.fn);
+        if (t.thunk != &detail::ViNativeThunk || fn <= g_heaps.imageBase || fn - g_heaps.imageBase > UINT32_MAX) {
+            SHVI_LOG("native task: 0x%016llX is not a script native of this build", static_cast<unsigned long long>(native));
+            return SHVI_E_UNSUPPORTED;
+        }
+        const auto rva = static_cast<std::uint32_t>(fn - g_heaps.imageBase);
+        std::uintptr_t prog = 0;
+        TaskProgram tp{};
+        if (int rc = OpenNativeProgram(&prog, &tp); rc != SHVI_OK) return rc;
+        const std::int64_t type = SehFindTaskType(tp, taskType);
+        if (type < 0) {
+            SHVI_LOG("native task: no closed Task type 0x%016llX in program native", static_cast<unsigned long long>(taskType));
+            return SHVI_E_UNSUPPORTED;
+        }
+        auto bytes = nt::Build(argc, static_cast<std::uint32_t>(type), rva, tp.obfuscated);
+        std::uint32_t offset = 0;
+        if (!bytes || !NativeTaskStub(prog, tp.code, *bytes, &offset)) return SHVI_E_UNSUPPORTED;
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 16)
+            SHVI_LOG("native task: 0x%016llX rva 0x%X, %u cells, task type 0x%X, wrapper offset 0x%X",
+                     static_cast<unsigned long long>(native), rva, argc, static_cast<unsigned>(type), offset);
+        return CallScriptFunction(nt::kProgram, offset, args, argc, task, 1);
+    }
+
+    // ABI 1.9: the game's own Task.IsCompleted, run from a wrapper in program native.
+    int TaskIsCompleted(std::uint64_t task, std::int32_t* done) override {
+        namespace nt = gta6::native_task;
+        if (build_ != 1794606036u) return SHVI_E_UNSUPPORTED;
+        std::uintptr_t prog = 0;
+        TaskProgram tp{};
+        if (int rc = OpenNativeProgram(&prog, &tp); rc != SHVI_OK) return rc;
+        std::uint32_t offset = 0;
+        if (!NativeTaskStub(prog, tp.code, nt::BuildIsCompleted(tp.obfuscated), &offset)) return SHVI_E_UNSUPPORTED;
+        std::uint64_t ret = 0;
+        const int rc = CallScriptFunction(nt::kProgram, offset, &task, 1, &ret, 1);
+        if (rc == SHVI_OK) *done = (ret & 0xFF) != 0;
+        return rc;
+    }
+
+    // Program native, checked against the game's own wrapper that every wrapper here copies.
+    int OpenNativeProgram(std::uintptr_t* prog, TaskProgram* tp) {
+        namespace nt = gta6::native_task;
+        {
+            std::lock_guard lock(g_programsMu);
+            if (auto it = g_programs.find(nt::kProgram); it != g_programs.end()) *prog = it->second;
+        }
+        if (!*prog || !SehReadTaskProgram(*prog, tp)) return SHVI_E_NOT_READY;
+        auto donor = nt::Build(2, nt::kDonorType, nt::kDonorNative, tp->obfuscated);
+        if (!donor || !SehBytesEqual(tp->code + nt::kDonorOffset, donor->data(), donor->size())) {
+            SHVI_LOG("native task: program native differs from the expected wrapper; refusing");
+            return SHVI_E_UNSUPPORTED;
+        }
+        return SHVI_OK;
     }
 
     // ABI 1.6: a script function, run on the thread whose outermost script_call just returned.
@@ -1819,10 +2678,22 @@ public:
             if (!ExperimentalVehicleEnabled() || build_ != 1794606036u ||
                 program != gta6::vehicle_experiment::kProgram || argc != 13 || retc != 1 ||
                 !VehicleStubOffset(prog, &offset)) {
-                SHVI_LOG("vehicle experiment: validation or allocation refused; no native was called");
+                SHVI_LOG("vehicle wrapper: refused (build %u, program %08X, argc %u, retc %u, or no place for the wrapper); no native was called",
+                         build_, program, argc, retc);
                 return SHVI_E_UNSUPPORTED;
             }
-            SHVI_LOG("vehicle experiment: calling standalone VM wrapper, 13 arguments; engine acceptance unverified");
+        }
+        // The ped wrapper on a thread whose script instance may not own entities: the engine would hand back a
+        // finished task with no ped. Do not call; ask for a tick where it can work, and let the caller repeat.
+        if (g_heaps.imageBase && build_ == 1794606036u && program == 0x48391B87u && offset == 0x18247u) {
+            if (!SehOwnerMayCreate()) {
+                static std::atomic<int> said{0};
+                if (said.fetch_add(1) < 4)
+                    SHVI_LOG("gta6: ped creation put off: the script instance on this thread may not own entities; "
+                             "an extra tick follows the next script_call that has one");
+                g_wantOwnerTick.store(true, std::memory_order_relaxed);
+                return SHVI_E_NOT_READY;
+            }
         }
         ScriptFnRef ref{offset, 0, prog};
         static std::atomic<int> logged{0};
@@ -1916,6 +2787,8 @@ public:
     int PinScriptObject(std::uint64_t object, std::uint64_t* pin) override {
         if (!g_heaps.imageBase) return SHVI_E_UNSUPPORTED;
         if (!t_tickThread) return SHVI_E_NOT_READY;
+        // The pin belongs to the plugin's own script, not to a script whose context is open: that one may end first.
+        script_context::Suspended asOwnScript;
         std::uintptr_t instance = 0;
         if (!SehCurrentScriptInstance(EngineTlsBlock(), &instance) || !instance) return SHVI_E_NOT_READY;
         std::lock_guard lock(g_pins.mu);
@@ -1951,6 +2824,110 @@ public:
         return ok ? SHVI_OK : SHVI_E_INVALID_ARG;
     }
 
+    // ABI 1.8 HUD text (vi_hud.h).
+    int ShowSubtitle(const char* text, std::int32_t durationMs) override {
+        namespace hud = gta6::hud;
+        if (!hud::g_hooks.installed || !hudObjectiveSet_ || !hudObjectivePrint_) return SHVI_E_UNSUPPORTED;
+        if (!t_tickThread) return SHVI_E_NOT_READY;
+        if (std::strlen(text) > hud::kMaxText) return SHVI_E_INVALID_ARG;
+        hud::t_swapped = 0;
+        hud::t_subtitleText = text;
+        std::uint64_t setArgs[1] = {0};
+        CallViNative(hudObjectiveSet_, setArgs, 1);
+        hud::t_subtitleText = nullptr;
+        if (hud::t_swapped != 1) return SHVI_E_UNSUPPORTED;
+        std::uint64_t printArgs[1] = {static_cast<std::uint64_t>(static_cast<std::int64_t>(durationMs))};
+        CallViNative(hudObjectivePrint_, printArgs, 1);
+        return SHVI_OK;
+    }
+    int ClearSubtitle() override {
+        if (!hudObjectiveClear_) return SHVI_E_UNSUPPORTED;
+        if (!t_tickThread) return SHVI_E_NOT_READY;
+        CallViNative(hudObjectiveClear_, nullptr, 0);
+        return SHVI_OK;
+    }
+    int ShowHelp(const char* text, std::int32_t durationMs, std::uint64_t* id) override {
+        namespace hud = gta6::hud;
+        if (!hud::g_hooks.installed || !hud::g_hooks.messageCtor || build_ != hud::kBuild) return SHVI_E_UNSUPPORTED;
+        if (!t_tickThread) return SHVI_E_NOT_READY;
+        if (std::strlen(text) > hud::kMaxText) return SHVI_E_INVALID_ARG;
+        // Stands in for the help-request object; the script only stores the message reference in it.
+        alignas(16) static std::uint8_t owner[0x200]{};
+        const std::uint64_t args[4] = {reinterpret_cast<std::uint64_t>(owner), hud::kHelpCarrierLabel,
+                                       static_cast<std::uint64_t>(static_cast<std::int64_t>(durationMs)), 0};
+        std::uint64_t ret[1] = {};
+        hud::t_swapped = 0;
+        hud::t_helpText = text;
+        int rc = CallScriptFunction(hud::kSharedLibrary, hud::kPostHelpMessage, args, 4, ret, 1);
+        hud::t_helpText = nullptr;
+        if (rc != SHVI_OK) return rc;
+        if (hud::t_swapped != 1) {
+            SHVI_LOG("gta6: hud_help_show posted request %llu but the text was not replaced; clearing it",
+                     static_cast<unsigned long long>(ret[0]));
+            // The posted box shows the carrier label's own text and the plugin never gets its id: take it down.
+            if (ret[0] && hudMessageClear_) {
+                std::uint64_t clearArgs[2] = {static_cast<std::uint64_t>(hud::kHelpMessageType), ret[0]};
+                CallViNative(hudMessageClear_, clearArgs, 2);
+            }
+            return SHVI_E_UNSUPPORTED;
+        }
+        *id = ret[0];
+        return SHVI_OK;
+    }
+    int OwnerTick() override {
+        if (!g_ownerCheckBase || !t_tickThread) return SHVI_OK;  // a build whose owner check we do not know: as before
+        if (SehOwnerMayCreate()) return SHVI_OK;
+        g_wantOwnerTick.store(true, std::memory_order_relaxed);
+        return SHVI_E_NOT_READY;
+    }
+    int EnterScriptContext(std::uint32_t program) override {
+        namespace sc = script_context;
+        if (build_ != 1794606036u || !g_heaps.imageBase) return SHVI_E_UNSUPPORTED;
+        if (sc::t_depth >= sc::kMaxDepth) return SHVI_E_INVALID_ARG;
+        const std::uintptr_t tls = EngineTlsBlock();
+        if (!tls) return SHVI_E_NOT_READY;
+        const std::uintptr_t slot = tls + g_vi.threadEngine.tlsThreadOffset;
+        std::uintptr_t script = sc::SehFindInstance(instances_, program);
+        if (!script) script = sc::SehFindArrayEntry(g_heaps.imageBase, program);
+        const std::uintptr_t cur = script ? sc::SehCurrentVmThread(slot) : 0;
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 16)
+            SHVI_LOG("gta6: script context 0x%08X: script %p, current VM thread %p", program,
+                     reinterpret_cast<void*>(script), reinterpret_cast<void*>(cur));
+        if (!script) {
+            static std::atomic<int> dumped{0};
+            if (dumped.fetch_add(1) < 2) {
+                sc::SehLogThreads(g_heaps.imageBase, tls, g_vi.threadEngine.tlsThreadOffset, program);
+                sc::SehLogInstances(instances_);
+            }
+            return SHVI_E_NOT_READY;
+        }
+        sc::Saved frame{};
+        if (!cur || !sc::SehPushFrame(cur, script, &frame)) {
+            SHVI_LOG("gta6: script context 0x%08X: no room for a frame on VM thread %p", program, reinterpret_cast<void*>(cur));
+            return SHVI_E_NOT_READY;
+        }
+        const std::uintptr_t ownerSlot = cur + sc::kVmOwner;
+        sc::t_stack[sc::t_depth++] = {{ownerSlot, *reinterpret_cast<const std::uintptr_t*>(ownerSlot)}, frame};
+        *reinterpret_cast<std::uintptr_t*>(ownerSlot) = script;
+        return SHVI_OK;
+    }
+    std::size_t EndScriptContexts() override { return script_context::Unwind(); }
+    int LeaveScriptContext() override {
+        namespace sc = script_context;
+        if (!sc::t_depth) return SHVI_E_INVALID_ARG;
+        sc::Restore(sc::t_stack[--sc::t_depth]);
+        return SHVI_OK;
+    }
+
+    int ClearHelp(std::uint64_t id) override {
+        if (!hudMessageClear_) return SHVI_E_UNSUPPORTED;
+        if (!t_tickThread) return SHVI_E_NOT_READY;
+        std::uint64_t args[2] = {static_cast<std::uint64_t>(gta6::hud::kHelpMessageType), id};
+        CallViNative(hudMessageClear_, args, 2);
+        return SHVI_OK;
+    }
+
     // ABI 1.3 static_ptr (T2.4).
     void* StaticPtr(std::uint32_t program, std::uint32_t module, std::uint32_t field) override {
         if (!instances_ || !program) return nullptr;
@@ -1958,6 +2935,50 @@ public:
     }
 
 private:
+    static void CallViNative(rage::ViNativeHandler fn, std::uint64_t* args, std::uint32_t argc) {
+        std::uint64_t ret[4] = {};
+        rage::ViNativeContext ctx{args, ret, argc, 0};
+        fn(&ctx);
+    }
+
+    // The first of `names` the native table binds to a VI handler.
+    rage::ViNativeHandler FindViNative(std::initializer_list<const char*> names) {
+        for (const char* n : names) {
+            NativeTarget t = engine_.Find(EngineHash(n));
+            if (t.thunk == &detail::ViNativeThunk && t.fn) return reinterpret_cast<rage::ViNativeHandler>(t.fn);
+        }
+        return nullptr;
+    }
+
+    void InstallHudText(const scan::Report& r) {
+        namespace hud = gta6::hud;
+        hudObjectiveSet_ = FindViNative({"UILOG_SET_CACHED_OBJECTIVE", "_0xBB8C275AF34A2E1E"});
+        hudObjectivePrint_ = FindViNative({"_UILOG_PRINT_CACHED_OBJECTIVE", "_0x2138E9FF1666FAAD"});
+        hudObjectiveClear_ = FindViNative({"_UILOG_CLEAR_CACHED_OBJECTIVE", "_CLEAR_CACHED_OBJECTIVE",
+                                           "_0xD884BE07200F2BE8"});
+        hudMessageClear_ = FindViNative({"_CLEAR_MESSAGE_REQUEST", "_0x028F05B3DB4CB0FA"});
+        void* setText = reinterpret_cast<void*>(r.Get(target::kObjectiveSetText));
+        void* ctor = reinterpret_cast<void*>(r.Get(target::kHudMessageCtor));
+        hud::g_hooks.stringAssign = reinterpret_cast<hud::StringAssignFn>(r.Get(target::kStringAssign));
+        bool ok = false;
+        MH_STATUS st = MH_Initialize();
+        if (setText && (st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED) &&
+            MH_CreateHook(setText, reinterpret_cast<void*>(&hud::ObjectiveSetTextDetour),
+                          reinterpret_cast<void**>(&hud::g_hooks.objectiveSetText)) == MH_OK &&
+            MH_EnableHook(setText) == MH_OK) {
+            ok = true;
+            if (ctor && hud::g_hooks.stringAssign &&
+                (MH_CreateHook(ctor, reinterpret_cast<void*>(&hud::MessageCtorDetour),
+                               reinterpret_cast<void**>(&hud::g_hooks.messageCtor)) != MH_OK ||
+                 MH_EnableHook(ctor) != MH_OK))
+                hud::g_hooks.messageCtor = nullptr;
+        }
+        hud::g_hooks.installed = ok;
+        SHVI_LOG("gta6: hud text: subtitle %s, help box %s",
+                 ok && hudObjectiveSet_ && hudObjectivePrint_ ? "on" : "off",
+                 ok && hud::g_hooks.messageCtor && hudMessageClear_ && build_ == hud::kBuild ? "on" : "off");
+    }
+
     // T2.3: <game>\shvi\natives\<PE timestamp>.json, e.g. the repo's
     // crossmap/gta6_xbox_1.0.2.1.json installed as natives\1794606036.json.
     void LoadNativeTable(const HostInfo& host, const pe::Module& exe) {
@@ -1977,7 +2998,7 @@ private:
             SHVI_LOG("gta6: UI_DISABLE_MENU_CONTROLS %s; UI_DRAW_RECT/UI_DRAW_RECT_EX/UI_DRAW_TEXT bound to the shared draw list",
                      g_disableControlAction ? "bound to DISABLE_CONTROL_ACTION" : "unbound");
         };
-        std::wstring path = host.exeDir + L"\\shvi\\natives\\" + std::to_wstring(build_) + L".json";
+        std::wstring path = host.shviDir + L"\\natives\\" + std::to_wstring(build_) + L".json";
         NativeTable t;
         std::string err;
         if (!LoadNativeTableFile(path, &t, &err)) {
@@ -2058,6 +3079,17 @@ private:
             engine_.Bind<std::int32_t(bool)>(EngineHash("VI_MAP_FOG_REVEAL"), &MapFogReveal);
             engine_.Bind<std::int32_t()>(EngineHash("VI_MAP_FOG_STATE"), &MapFogState);
         }
+        if (build_ == 1794606036u) {
+            const int can = kero::Install(exe.image.begin, exe.image.size, entityResolve_);
+            if (can & 1) engine_.Bind<std::int32_t(std::int32_t)>(EngineHash("VI_FIRST_PERSON"), &FirstPersonSet);
+            if (can & 2) engine_.Bind<std::int32_t(float)>(EngineHash("VI_SNOW_LEVEL"), &SnowLevelSet);
+            if (can & 4) {
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint64_t, std::int32_t)>(EngineHash("VI_METAPED_LIST"), &MetapedList);
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint64_t, std::int32_t)>(EngineHash("VI_METAPED_REMOVE"), &MetapedRemove);
+            }
+            if (can & 8)
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint64_t, std::int32_t)>(EngineHash("VI_METAPED_DRESS"), &MetapedDress);
+        }
         if (build_ == 1794606036u && entityResolve_) {
             const int can = pguard::Install(exe.image.begin, exe.image.size, entityResolve_);
             if (can & pguard::kCanHealth)
@@ -2089,6 +3121,27 @@ private:
             engine_.Bind<int(bool)>(EngineHash("VI_SET_PLAYER_DAMAGE_BLOCK"), &gta6::combat::SetPlayerDamageBlock);
             engine_.Bind<std::uint64_t()>(EngineHash("VI_GET_PLAYER_DAMAGE_BLOCK_COUNTS"), &gta6::combat::PlayerDamageBlockCounts);
         }
+        {   // the native lock, from the code of a few small handlers (vi_native_lock.h)
+            std::vector<gta6::native_lock::Site> sites;
+            for (const char* n : {"GET_CLOCK_HOURS", "GET_CLOCK_MINUTES", "GET_GAME_TIMER", "GET_FRAME_COUNT", "PLAYER_PED_ID",
+                                  "GET_PLAYER_INDEX", "IS_SCREEN_FADED_IN", "GET_FRAME_TIME", "PAUSE_CLOCK", "GET_MAX_WANTED_LEVEL"}) {
+                NativeTarget nt = engine_.Find(EngineHash(n));
+                gta6::native_lock::Site s;
+                if (nt.thunk == &detail::ViNativeThunk && nt.fn && ParseHandlerLock(reinterpret_cast<std::uintptr_t>(nt.fn), &s))
+                    sites.push_back(std::move(s));
+            }
+            g_nativeLock = gta6::native_lock::Agree(sites);
+            const std::uintptr_t lo = exe.image.begin, hi = exe.image.begin + exe.image.size;
+            auto inside = [&](std::uintptr_t a) { return a >= lo && a < hi; };
+            if (g_nativeLock.Valid() && !(inside(g_nativeLock.lock) && inside(g_nativeLock.acquire) && inside(g_nativeLock.release)))
+                g_nativeLock = {};
+            if (g_nativeLock.Valid())
+                SHVI_LOG("gta6: native lock %p (acquire %p, release %p), from %zu handlers: released after a native faults",
+                         reinterpret_cast<void*>(g_nativeLock.lock), reinterpret_cast<void*>(g_nativeLock.acquire),
+                         reinterpret_cast<void*>(g_nativeLock.release), sites.size());
+            else
+                SHVI_LOG("gta6: native lock not identified (%zu handlers parsed): a native that faults can hang the game", sites.size());
+        }
         NativeTarget dca = engine_.Find(EngineHash("DISABLE_CONTROL_ACTION"));
         if (dca.thunk == &detail::ViNativeThunk && dca.fn) {
             g_disableControlAction = reinterpret_cast<rage::ViNativeHandler>(dca.fn);
@@ -2100,7 +3153,7 @@ private:
 
     // T2.7: one switch, read once. Unknown or missing file = none.
     void ConfigureThreadContext(const HostInfo& host, const scan::Report& r) {
-        auto mode = gta6::ParseThreadContextMode(ReadSmallFile(host.exeDir + L"\\shvi\\thread_context.txt"));
+        auto mode = gta6::ParseThreadContextMode(ReadSmallFile(host.shviDir + L"\\thread_context.txt"));
         g_vi.threadEngine.enter = reinterpret_cast<gta6::ThreadContextEngine::ScopeEnterFn>(r.Get(target::kScopeEnter));
         g_vi.threadEngine.leave = reinterpret_cast<gta6::ThreadContextEngine::ScopeLeaveFn>(r.Get(target::kScopeLeave));
         if (g_vi.threadEngine.leave) ResolveTlsThunk(r.Get(target::kScopeLeave) + 10);  // push x5, sub rsp: 10 bytes
@@ -2131,12 +3184,12 @@ private:
         }
         std::uintptr_t link = r.Get(target::kProgramLink);
         // T2.2: the census rides on the link detour; it needs the native base global.
-        std::wstring flag = host.exeDir + L"\\shvi\\native_census.on";
+        std::wstring flag = host.shviDir + L"\\native_census.on";
         if (r.Get(target::kNativeBase) && keysMatch_ && GetFileAttributesW(flag.c_str()) != INVALID_FILE_ATTRIBUTES) {
             g_census.nativeBaseGlobal = r.Get(target::kNativeBase);
             g_census.imageBase = exe.image.begin;
             g_census.imageSize = exe.image.size;
-            g_census.out = _wfopen((host.exeDir + L"\\shvi\\native_census.tsv").c_str(), L"w");
+            g_census.out = _wfopen((host.shviDir + L"\\native_census.tsv").c_str(), L"w");
             if (g_census.out)
                 std::fprintf(g_census.out, "program\tsite\thandler_rva\targc\tretc\thandler_id\n");
         }
@@ -2145,9 +3198,16 @@ private:
         // around script_function_call; without the file the heaps are only logged.
         if (build_ == 1794606036u) {
             g_heaps.imageBase = exe.image.begin;
+            g_ownerCheckBase = exe.image.begin;
+            SHVI_LOG("gta6: entity update job wait bounded on plugin ticks: %s",
+                     InstallJobWaitHook(exe.image.begin + 0x542C600) ? "yes" : "NO (hook failed)");
             // Default heap 2: the pooled types the async creators allocate have regions in heaps 1 and 2, and
             // heap 1 crashed the game in run 17; ped and object creation completed under heap 2 (2026-11-26).
-            std::string m = ReadSmallFile(host.exeDir + L"\\shvi\\script_heap.txt");
+            if (int n = std::atoi(ReadSmallFile(host.shviDir + L"\\move_putoff_test.txt").c_str()); n > 0) {
+                g_forcePutOff.store(n, std::memory_order_relaxed);
+                SHVI_LOG("gta6: test switch: the next %d moves on plugin ticks are put off first", n);
+            }
+            std::string m = ReadSmallFile(host.shviDir + L"\\script_heap.txt");
             g_heaps.mode = 2;
             if (m.rfind("auto", 0) == 0) g_heaps.mode = -1;
             else if (m.rfind("off", 0) == 0) g_heaps.mode = -2;
@@ -2185,6 +3245,10 @@ private:
     std::uintptr_t instances_ = 0;
     bool versionLogged_ = false;
     EngineTable engine_;
+    rage::ViNativeHandler hudObjectiveSet_ = nullptr;
+    rage::ViNativeHandler hudObjectivePrint_ = nullptr;
+    rage::ViNativeHandler hudObjectiveClear_ = nullptr;
+    rage::ViNativeHandler hudMessageClear_ = nullptr;
 };
 
 class Gta6PcPlaceholder final : public GameProfile {

@@ -9,15 +9,22 @@
 #include "pattern.h"
 #include "pe.h"
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace shvi {
 
+// Set by the core DLL; a profile calls it after the engine's physics fence when the
+// opt-in post-physics hook is installed. Stays null in tools that link the profiles
+// without the core (shvi_scan, shvi_tests).
+extern std::atomic<void (*)()> g_postPhysicsHook;
+
 struct HostInfo {
     HMODULE exe = nullptr;
     std::wstring exePath, exeName, exeDir;
+    std::wstring shviDir;  // shvi_core.dll config, plugins and log
     pe::FileVersion version;
 };
 
@@ -47,6 +54,8 @@ public:
     // disk. Profiles that keep their targets private return {}.
     virtual std::vector<scan::Target> ScanTargets() const { return {}; }
     virtual rage::VectorFixupFn VectorFixup() const { return rage::GenericVectorFixup; }
+    // What the invoker must undo after a native faults (Invoker::FaultRecovery). Valid once Resolve() returned Ok.
+    virtual Invoker::FaultRecovery NativeFaultRecovery() const { return {}; }
 
     // Arrange for tick() to be called once per frame on the game's script
     // thread, with a valid script context active.
@@ -82,6 +91,25 @@ public:
     // ABI 1.7: a strong, script-owned reference to a script object (see shvi.h script_object_pin).
     virtual int PinScriptObject(std::uint64_t /*object*/, std::uint64_t* /*pin*/) { return -4; }
     virtual int UnpinScriptObject(std::uint64_t /*pin*/) { return -4; }
+    // ABI 1.8: the game's own HUD text (see shvi.h hud_subtitle_show / hud_help_show).
+    virtual int ShowSubtitle(const char* /*text*/, std::int32_t /*durationMs*/) { return -4; }
+    virtual int ClearSubtitle() { return -4; }
+    virtual int ShowHelp(const char* /*text*/, std::int32_t /*durationMs*/, std::uint64_t* /*id*/) { return -4; }
+    virtual int ClearHelp(std::uint64_t /*id*/) { return -4; }
+    // ABI 1.9: run native calls as a running script (see shvi.h script_context_enter).
+    virtual int EnterScriptContext(std::uint32_t /*program*/) { return -4; }
+    virtual int LeaveScriptContext() { return -4; }
+    // Ends every open script context on this thread before a plugin script yields: every plugin fiber
+    // runs on the same game thread, so the next one must not inherit them. Returns how many were open.
+    virtual std::size_t EndScriptContexts() { return 0; }
+    // ABI 1.9: an async native called from a script wrapper with a closed Task type.
+    virtual int CallNativeTask(std::uint64_t /*native*/, std::uint64_t /*taskType*/, const std::uint64_t* /*args*/,
+                               std::uint32_t /*argc*/, std::uint64_t* /*task*/) { return -4; }
+    // ABI 1.9: Task.IsCompleted, as the game's scripts check it.
+    virtual int TaskIsCompleted(std::uint64_t /*task*/, std::int32_t* /*done*/) { return -4; }
+    // ABI 1.10: 0 when this tick follows a script that may own entities (see shvi.h script_owner_tick); -2 after
+    // asking for a tick that does.
+    virtual int OwnerTick() { return 0; }
 
     // The game's WAIT function, if one is bound. Plugin calls to it are turned
     // into a fiber yield: calling the real one would put the borrowed game
