@@ -984,16 +984,7 @@ public:
             "world.holdpeds", "world.holdambient"};
         struct Gone { const char* id; const char* why; };
         static const Gone kGone[] = {
-            // the 2026-12-06 larp 1.1.8 retest
-            {"spawn.bodyguard", "the game refused every person the squad asked for (2026-12-06)"},
-            {"spawn.attacker", "the game refused every person the squad asked for (2026-12-06)"},
-            {"spawn.gangwar", "the game refused every person the squad asked for (2026-12-06)"},
-            {"spawn.zombies", "the game refused every person the squad asked for (2026-12-06)"},
-            {"spawn.waves", "the game refused every person the squad asked for (2026-12-06)"},
-            {"spawn.guardsattack", "only useful with a squad"},
-            {"spawn.cleansquad", "only useful with a squad"},
-            {"spawn.squadmodel", "only useful with a squad"},
-            {"spawn.squadinvincible", "only useful with a squad"},
+            // the 2026-12-06 larp 1.1.8 retest (the squad rows came back on 2026-12-09: people spawn again)
             {"veh.maxupgrade", "wrecked the car, and Repair did not fix it (2026-12-06)"},
             {"player.handsup", "did nothing on the player (2026-12-06)"},
             {"player.cower", "did nothing on the player (2026-12-06)"},
@@ -1973,8 +1964,7 @@ public:
     void ApplyRole(const Ref& p, Role role) {
         const bool invincible = Find("spawn.squadinvincible")->on;
         if (role == Role::Bodyguard) {
-            A::SET_PED_RELATIONSHIP_GROUP_HASH(p, 0x880E50D5u);
-            A::SET_PED_AS_GROUP_MEMBER(p, A::GET_PED_GROUP_INDEX(ctx_.ped));
+            SetUpGuard(p);
             A::SET_ENTITY_INVINCIBLE(p, invincible);
             guards_.push_back(p);
         } else {
@@ -1984,7 +1974,158 @@ public:
             attackers_.push_back(p);
         }
     }
+    // A bodyguard, VISE 0.3.2's way (vise-menu configure_bodyguard, MIT, letilav0): the player's own group (made if the
+    // player has none), the player's own relationship group as the ped's default too (police and SWAT went back to
+    // theirs at the first crime and turned on the player), never leaves the group, no fleeing, fights well, and the
+    // game's buddy link. The unnamed natives are called only where the table has them.
+    void SetUpGuard(const Ref& g) {
+        Ref group = A::GET_PED_GROUP_INDEX(ctx_.ped);
+        if ((!Valid(group) || (exists_("DOES_GROUP_EXIST") && !A::DOES_GROUP_EXIST(group))) && exists_("CREATE_GROUP")) {
+            group = A::CREATE_GROUP(0);
+            if (Valid(group) && exists_("SET_PED_AS_GROUP_LEADER")) A::SET_PED_AS_GROUP_LEADER(ctx_.ped, group, true);
+        }
+        if (Valid(group)) {
+            if (exists_("SET_GROUP_SEPARATION_RANGE")) A::SET_GROUP_SEPARATION_RANGE(group, 250.0f);
+            A::SET_PED_AS_GROUP_MEMBER(g, group);
+        }
+        KeepGuardLoyal(g);
+        if (exists_("SET_PED_CONFIG_FLAG")) {
+            A::SET_PED_CONFIG_FLAG(g, 7, true);    // don't influence the wanted level (police guards don't report you)
+            A::SET_PED_CONFIG_FLAG(g, 31, true);   // keep the relationship group after clean-up
+            A::SET_PED_CONFIG_FLAG(g, 41, false);  // rides in the player's vehicles
+            A::SET_PED_CONFIG_FLAG(g, 50, false);  // police: not only when the player is wanted
+            A::SET_PED_CONFIG_FLAG(g, 59, true);   // no explosion reactions
+            A::SET_PED_CONFIG_FLAG(g, 222, true);  // never leaves the group
+        }
+        if (exists_("SET_PED_KEEP_TASK")) A::SET_PED_KEEP_TASK(g, true);
+        if (exists_("SET_PED_FLEE_ATTRIBUTES")) A::SET_PED_FLEE_ATTRIBUTES(g, 0, false);
+        if (exists_("SET_PED_COMBAT_ATTRIBUTES")) {
+            for (int a : {6, 7, 36, 38, 42, 43, 107}) A::SET_PED_COMBAT_ATTRIBUTES(g, a, true);
+            for (int a : {8, 65}) A::SET_PED_COMBAT_ATTRIBUTES(g, a, false);  // always flee, flee in a vehicle
+        }
+        if (exists_("SET_PED_COMBAT_ABILITY")) A::SET_PED_COMBAT_ABILITY(g, 2);
+        if (exists_("SET_PED_ACCURACY")) A::SET_PED_ACCURACY(g, 100);
+        if (exists_("_0xCB3636BCC4F7AAC1"))  // BUDDY_ADD_PED (player, buddy)
+            shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("_0xCB3636BCC4F7AAC1"), ctx_.ped.lo, ctx_.ped.hi, g.lo, g.hi);
+        if (exists_("_0xBF113FA5B6CEF325"))  // SET_ENABLE_BUDDY_MODE (ped, on)
+            shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("_0xBF113FA5B6CEF325"), g.lo, g.hi, std::uint64_t{1});
+    }
+    // The player's relationship group, as the guard's group and its default; never attacks a friend.
+    void KeepGuardLoyal(const Ref& g) {
+        const std::uint32_t rel = exists_("GET_PED_RELATIONSHIP_GROUP_HASH") ? A::GET_PED_RELATIONSHIP_GROUP_HASH(ctx_.ped) : 0u;
+        const std::uint32_t use = rel ? rel : 0x880E50D5u;
+        if (exists_("SET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH"))
+            shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("SET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH"), g.lo, g.hi, std::uint64_t{use});
+        A::SET_PED_RELATIONSHIP_GROUP_HASH(g, use);
+        if (exists_("SET_PED_CONFIG_FLAG")) A::SET_PED_CONFIG_FLAG(g, 33, false);  // can't attack friendly
+    }
+    // Once a second: dead or gone guards leave the list; the rest are kept loyal and stopped if they start to flee.
+    void StepGuards(std::uint32_t now) {
+        if (guards_.empty() || now - lastGuardTick_ < 1000) return;
+        lastGuardTick_ = now;
+        guards_.erase(std::remove_if(guards_.begin(), guards_.end(), [](const Ref& g) { return !A::DOES_ENTITY_EXIST(g); }),
+                      guards_.end());
+        for (const Ref& g : guards_) {
+            KeepGuardLoyal(g);
+            if (exists_("IS_PED_FLEEING") && A::IS_PED_FLEEING(g)) A::CLEAR_PED_TASKS_IMMEDIATELY(g, false, false);
+        }
+    }
+    std::uint32_t lastGuardTick_ = 0;
+    // ---- No ragdoll (Kerosene 0.10, MIT)
+    static constexpr std::int32_t kRagdollBlock = 0x3FFFF & ~(1 << 12);
+    Ref heldUp_{};
+    float airPeakZ_ = 0.0f, lastZ_ = 0.0f;
+    bool wasInAir_ = false, haveLastZ_ = false;
+    std::uint32_t highLandAt_ = 0, fallClearUntil_ = 0;
+    void LetRagdoll(const Ref& p) {
+        if (!Valid(p) || !A::DOES_ENTITY_EXIST(p)) return;
+        A::SET_PED_CAN_RAGDOLL(p, true);
+        if (exists_("SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT")) A::SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT(p, true);
+        if (exists_("CLEAR_RAGDOLL_BLOCKING_FLAGS")) A::CLEAR_RAGDOLL_BLOCKING_FLAGS(p, static_cast<std::uint32_t>(kRagdollBlock));
+        heldUp_ = Ref{};
+        wasInAir_ = haveLastZ_ = false;
+        highLandAt_ = 0;
+    }
+    void HoldUp(const Ctx& c) {
+        if (Valid(heldUp_) && !Same(heldUp_, c.ped)) LetRagdoll(heldUp_);  // switched character: the one left behind can fall
+        heldUp_ = c.ped;
+        A::SET_PED_CAN_RAGDOLL(c.ped, false);
+        if (exists_("SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT")) A::SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT(c.ped, false);
+        if (exists_("SET_RAGDOLL_BLOCKING_FLAGS")) A::SET_RAGDOLL_BLOCKING_FLAGS(c.ped, kRagdollBlock);
+        // A high fall: with ragdoll blocked, the landing can stay in the falling loop; clear it just after touchdown.
+        if (c.inVehicle || !exists_("IS_ENTITY_IN_AIR") || A::IS_ENTITY_DEAD(c.ped) || A::IS_ENTITY_IN_WATER(c.ped)) {
+            wasInAir_ = haveLastZ_ = false;
+            return;
+        }
+        const bool inAir = A::IS_ENTITY_IN_AIR(c.ped);
+        const float z = A::GET_ENTITY_COORDS(c.ped, true).z;
+        if (haveLastZ_ && std::fabs(z - lastZ_) > 15.0f) { wasInAir_ = false; highLandAt_ = 0; }  // a teleport, not a fall
+        lastZ_ = z;
+        haveLastZ_ = true;
+        if (inAir) {
+            if (!wasInAir_) { airPeakZ_ = z; wasInAir_ = true; highLandAt_ = 0; }
+            else if (z > airPeakZ_) airPeakZ_ = z;
+            return;
+        }
+        if (wasInAir_) {
+            wasInAir_ = false;
+            if (airPeakZ_ - z >= 3.5f) highLandAt_ = c.nowMs;
+        }
+        if (highLandAt_ && c.nowMs >= fallClearUntil_ && c.nowMs - highLandAt_ >= 100) {
+            A::CLEAR_PED_TASKS_IMMEDIATELY(c.ped, false, false);
+            A::SET_ENTITY_VELOCITY(c.ped, V(0.0f, 0.0f, 0.0f));
+            highLandAt_ = 0;
+            fallClearUntil_ = c.nowMs + 350;
+        }
+    }
+    // ---- Run speed (Kerosene 0.10, MIT): a small controller pushing toward the target speed.
+    struct Boost { Ref ped{}; float integ = 0.0f, ramp = 0.0f, groundSpeed = 0.0f, sincePush = 0.0f; };
+    Boost boost_{};
+    static Vec3 SpeedVector(const Ref& p) {  // GET_ENTITY_SPEED_VECTOR(entity, false): world space
+        namespace D = shvi::nativedb::detail;
+        const shvi_api* a = shvi::api();
+        a->native_init(shvi::sdk::EngineHash("GET_ENTITY_SPEED_VECTOR"));
+        D::p(a, p.lo); D::p(a, p.hi); D::p(a, 0);
+        const std::uint64_t* r = a->native_call();
+        return r ? D::ret<Vec3>(r) : Vec3{};
+    }
+    void RunBoost(const Ctx& c, float mult) {
+        constexpr float kPerUnit = 0.8f, kMaxForce = 70.0f, kIntegral = 2.5f, kRampTime = 0.3f;
+        Boost& b = boost_;
+        if (!Same(c.ped, b.ped)) { b = Boost{}; b.ped = c.ped; }
+        const float dt = std::clamp(c.dt, 0.0f, 0.1f);
+        b.sincePush += dt;
+        A::SET_PED_MOVE_RATE_OVERRIDE(c.ped, std::min(mult, 1.15f));
+        if (c.inVehicle || !exists_("GET_ENTITY_SPEED_VECTOR")) { b.integ = b.ramp = 0.0f; return; }
+        const Vec3 v = SpeedVector(c.ped);
+        const float hs = std::sqrt(v.x * v.x + v.y * v.y);
+        const bool air = A::IS_ENTITY_IN_AIR(c.ped) || A::IS_PED_FALLING(c.ped) || A::IS_PED_JUMPING(c.ped);
+        if (air || !A::IS_PED_ON_FOOT(c.ped) || A::IS_PED_RAGDOLL(c.ped) || A::IS_PED_SWIMMING(c.ped) || A::IS_PED_CLIMBING(c.ped) ||
+            A::IS_PED_VAULTING(c.ped) || A::IS_PED_DIVING(c.ped) || A::IS_PED_GETTING_UP(c.ped)) {
+            b.integ = b.ramp = 0.0f;
+            if (air && b.sincePush < 0.6f && hs > b.groundSpeed + 0.5f && hs > 0.1f) {  // just jumped: no extra speed
+                const float k = b.groundSpeed / hs;
+                A::SET_ENTITY_VELOCITY(c.ped, V(v.x * k, v.y * k, v.z));
+            }
+            return;
+        }
+        b.groundSpeed = hs;
+        const float base = A::IS_PED_SPRINTING(c.ped) ? 7.0f : A::IS_PED_RUNNING(c.ped) ? 4.5f : A::IS_PED_WALKING(c.ped) ? 1.6f : 0.0f;
+        if (base <= 0.0f || hs < 0.5f * base) { b.integ = b.ramp = 0.0f; return; }  // standing, stopping or blocked
+        const float target = base * mult;
+        b.groundSpeed = std::min(hs, target);
+        const float ff = (target - base) / kPerUnit;
+        b.integ = std::clamp(b.integ + kIntegral * (target - hs) * dt / kPerUnit, -ff, kMaxForce);
+        b.ramp = std::min(1.0f, b.ramp + dt / kRampTime);
+        const float force = std::clamp((ff + b.integ) * b.ramp, 0.0f, kMaxForce);
+        if (force <= 0.0f) return;
+        const Vec3 fw = A::GET_ENTITY_FORWARD_VECTOR(c.ped);
+        const float lx = (v.x * fw.y - v.y * fw.x) / hs, ly = (v.x * fw.x + v.y * fw.y) / hs;
+        A::APPLY_FORCE_TO_ENTITY(c.ped, 1, V(lx * force, ly * force, 0.0f), V(0.0f, 0.0f, 0.0f), 0, true, true, true, false, true);
+        b.sincePush = 0.0f;
+    }
     void StepSquad() {
+        StepGuards(clock_());
         if (squadSpawning_ && !watch_.active && !retry_.active) {
             squadSpawning_ = false;
             // Only the ped this spawn asked for: another row's spawn can end the watch and leave its entity there.
@@ -3015,6 +3156,7 @@ public:
         if (Valid(registrationVehicle_)) StepRegistration();
         if (!Valid(ctx_.ped)) return;
         ++frame_;
+        NoclipEndLanding(ctx_);  // after no-clip: back to normal damage once landed
         // Off paths that could not run (no ped then, or the core failed): once an interval, until they clear the flag.
         for (auto& f : features_) {
             if (!f.pendingOff || f.on || now - f.lastApply < static_cast<std::uint32_t>(settings.reapplyMs)) continue;
@@ -3023,6 +3165,7 @@ public:
             if (f.run && f.available) f.run(ctx_, f);  // an off path runs even while the row is locked
         }
         for (auto& f : features_) {
+            if (f.kind == Kind::Float && f.tick && Usable(f)) { f.tick(ctx_, f); continue; }  // a slider held every frame (Run speed)
             if (f.kind != Kind::Toggle || !f.on || !Usable(f)) continue;
             if (f.hold == Hold::Frame) {
                 if (f.tick) f.tick(ctx_, f);
@@ -3188,7 +3331,7 @@ public:
                   "player.wantedoff", "player.ignored", "player.policeignore", "player.ghost", "player.recordlock"}},
             {C::Player, "Abilities", {"player.stamina", "player.breath", "player.ability", "player.abilitycharge",
                   "player.abilityfull", "player.abilityreset", "player.abilityoff", "player.accuracy"}},
-            {C::Player, "Movement", {"player.moverate", "player.fastrun", "player.autowalk", "player.jump", "player.launch",
+            {C::Player, "Movement", {"player.runspeed", "player.moverate", "player.fastrun", "player.autowalk", "player.jump", "player.launch",
                   "player.freeze", "player.nogravity", "player.entitygravity", "player.nocollision"}},
             {C::Player, "Visibility and state", {"player.invisible", "player.alpha", "player.sweat", "player.wet", "player.drunk",
                   "player.clean", "player.extinguish"}},
@@ -3254,7 +3397,7 @@ public:
                   "spawn.charbring", "spawn.chardespawn"}},
             {C::Spawn, "Clean up", {"spawn.deletepeds", "spawn.deletevehicles"}},
             {C::Teleport, "Quick", {"teleport.tosecond", "tp.waypoint", "tp.clearwaypoint", "tp.step", "tp.forward", "tp.up",
-                  "tp.down", "tp.noclip", "tp.heading", "tp.undo"}},
+                  "tp.down", "tp.noclip", "tp.noclipspeed", "tp.heading", "tp.undo"}},
             {C::Teleport, "Places", {"tp.placecat", "tp.place", "tp.goplace", "tp.markplace"}},
             {C::Teleport, "Saved positions", {"tp.slot", "tp.save", "tp.load"}},
             {C::Teleport, "Waypoint", {"tp.waypointahead", "tp.waypointxyz"}},
@@ -4903,7 +5046,11 @@ private:
         const auto cut = s.find_last_of(L"\\/");
         return cut == std::wstring::npos ? s : s.substr(0, cut + 1);
     }
-    bool ModmeeInstalled() const { return GetFileAttributesW((GameDir() + L"plugins\\lucia_mandy.asi").c_str()) != INVALID_FILE_ATTRIBUTES; }
+    bool ModmeeInstalled() const {  // Modmee 0.20+ is modmee.asi; before, lucia_mandy.asi
+        for (const wchar_t* f : {L"plugins\\modmee.asi", L"plugins\\lucia_mandy.asi"})
+            if (GetFileAttributesW((GameDir() + f).c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+        return false;
+    }
     std::string ModmeeStatus() {
         if (ModmeeRunning()) return ModmeeInUse() ? "IN USE" : "READY";
         return ModmeeInstalled() ? "RESTART" : "NOT INSTALLED";
@@ -4940,6 +5087,20 @@ private:
     }
     Ref take_{};                          // Take control of the second character: the ped
     std::uint32_t takeAt_ = 0, takeCheck_ = 0;
+    int takeTries_ = 0;
+    Vec3 takeTo_{};
+    float takeHeading_ = 0.0f;
+    // IS_PROTAGONIST_PED_READY_FOR_SWITCH (0x317FC19343F91A7B, name from VISE 0.3.2), unnamed in the native table.
+    static constexpr const char* kReadyForSwitch = "_0x317FC19343F91A7B";
+    // Free the second character from what holds them where they were parked (frozen, no collision, a task), then put
+    // them at takeTo_ (VISE 0.3.2's pre-swap bring, MIT, letilav0).
+    void PlaceTake(const Ref& o) {
+        A::FREEZE_ENTITY_POSITION(o, false);
+        A::SET_ENTITY_COLLISION(o, true, true, false);
+        A::CLEAR_PED_TASKS_IMMEDIATELY(o, false, false);
+        A::SET_ENTITY_COORDS_NO_OFFSET(o, takeTo_, false, false, false, -1.0f);
+        A::SET_ENTITY_HEADING(o, takeHeading_);
+    }
     shvi::ui::Page* favPage_ = nullptr;  // in the current menu (BuildMenu sets it)
     shvi::ui::Page* becomeWho_ = nullptr;  // Become someone, in the current menu (BuildMenu sets it)
     std::vector<std::pair<shvi::ui::Page*, std::size_t>> becomeGroups_;  // its group pages
@@ -6275,10 +6436,23 @@ private:
     // if the borrowed ped dies.
     void StepSwap() {
         const std::uint32_t now = clock_();
-        if (takeAt_ && now >= takeAt_) {  // Take control of the second character: placed last tick, switched now
+        if (takeAt_ && now >= takeAt_) {  // Take control of the second character: brought here, switched once it stayed
             takeAt_ = 0;
             if (Valid(take_) && A::DOES_ENTITY_EXIST(take_)) {
-                const bool r = AU::_CHANGE_PLAYER_TO_PED(A::GET_PLAYER_INDEX(), take_, true, false, false);
+                // VISE 0.3.2's way: a story script can pull the character back to a safehouse; bring them again (up to
+                // 6 times) until they stay within 10 m, then wait for the game to say they are ready for a switch.
+                ++takeTries_;
+                if (Dist2(A::GET_ENTITY_COORDS(take_, true), takeTo_) > 100.0f && takeTries_ <= 6) {
+                    PlaceTake(take_);
+                    takeAt_ = now + 100;
+                    return;
+                }
+                if (exists_(kReadyForSwitch) && !shvi::invoke<bool>(shvi::sdk::EngineHash(kReadyForSwitch), take_.lo, take_.hi) &&
+                    takeTries_ < 20) {
+                    takeAt_ = now + 100;
+                    return;
+                }
+                const bool r = AU::_CHANGE_PLAYER_TO_PED(A::GET_PLAYER_INDEX(), take_, false, false, false);
                 char b[160];
                 std::snprintf(b, sizeof(b), "trainer: story take-over: control to the second character asked, returned %d", r ? 1 : 0);
                 Log(b);
@@ -6715,16 +6889,20 @@ private:
         // 2026-12-08: the game refused its own switch (answer 0): control goes into the second character's own ped,
         // Kerosene's way, without Become someone's bookkeeping (the first character stays where she stands).
         Action(C::Player, "player.storytake", "Take control of the second character (Jason / Lucia)",
-               {"VI_GET_SECONDARY_PLAYER_PED", "_CHANGE_PLAYER_TO_PED", "GET_PLAYER_INDEX", "SET_ENTITY_COORDS", "VI_GET_PLAYER_CHARACTER_HASH"},
+               {"VI_GET_SECONDARY_PLAYER_PED", "_CHANGE_PLAYER_TO_PED", "GET_PLAYER_INDEX", "SET_ENTITY_COORDS_NO_OFFSET", "FREEZE_ENTITY_POSITION", "SET_ENTITY_COLLISION",
+                "CLEAR_PED_TASKS_IMMEDIATELY", "GET_ENTITY_HEADING", "SET_ENTITY_HEADING", "VI_GET_PLAYER_CHARACTER_HASH"},
                [this](Ctx& c, Feature&) {
                    if (Valid(swap_.story)) { Notify("Go back to your own character first (Become someone)."); return; }
                    Ref o = A::VI_GET_SECONDARY_PLAYER_PED();
                    if (!Valid(o) || Same(o, c.ped)) { Notify("The game has no second character right now."); Log("trainer: story take-over: no second character ped"); return; }
-                   A::SET_ENTITY_COORDS(o, Ahead(c), false, false, false, false, -1.0f);
+                   takeTo_ = Ahead(c);
+                   takeHeading_ = A::GET_ENTITY_HEADING(c.ped);
+                   PlaceTake(o);
                    A::SET_ENTITY_VISIBLE(o, true);
                    take_ = o;
-                   takeAt_ = clock_() + 500;  // switching in the same tick as placing closed the game once
-                   Log("trainer: story take-over: second character placed, switching shortly");
+                   takeTries_ = 0;
+                   takeAt_ = clock_() + 150;  // never in the same tick as placing: that closed the game once
+                   Log("trainer: story take-over: second character brought here, switching shortly");
                });
         Action(C::Player, "player.bringsecond", "Bring the second character here", {"VI_GET_SECONDARY_PLAYER_PED", "SET_ENTITY_COORDS"},
                [this](Ctx& c, Feature&) {
@@ -6860,8 +7038,12 @@ private:
                });
         Int(C::Player, "player.alpha", "Opacity", {"SET_ENTITY_ALPHA"}, 255, 0, 255, 15,
             [](Ctx& c, Feature& f) { A::SET_ENTITY_ALPHA(c.ped, f.i, false); });
-        Toggle(C::Player, "player.noragdoll", "No ragdoll", {"SET_PED_CAN_RAGDOLL"}, Hold::Interval,
-               [](Ctx& c, Feature& f) { A::SET_PED_CAN_RAGDOLL(c.ped, !f.on); });
+        // Kerosene 0.10 (MIT, ACDevkit): SET_PED_CAN_RAGDOLL alone let explosions knock you down; held every frame with
+        // the player's bumps and every ragdoll blocking flag but "dead ped" (GTA V's eRagdollBlockingFlags), and a stuck
+        // high-fall stood up on landing. The ped left behind by a character switch gets its ragdoll back.
+        { Feature& f = Toggle(C::Player, "player.noragdoll", "No ragdoll", {"SET_PED_CAN_RAGDOLL"}, Hold::Frame,
+                              [this](Ctx& c, Feature& f) { if (!f.on) LetRagdoll(c.ped); });
+          f.tick = [this](Ctx& c, Feature&) { HoldUp(c); }; }
         Toggle(C::Player, "player.nodamage", "Cannot be damaged", {"SET_ENTITY_CAN_BE_DAMAGED"}, Hold::Interval,
                [](Ctx& c, Feature& f) { A::SET_ENTITY_CAN_BE_DAMAGED(c.ped, !f.on); });
         Toggle(C::Player, "player.proofs", "All damage proofs", {"SET_ENTITY_PROOFS"}, Hold::Interval,
@@ -6871,6 +7053,13 @@ private:
                [](Ctx& c, Feature& f) {
                    if (f.on) A::_RESTORE_PED_STAMINA(c.ped, A::_GET_PED_MAX_STAMINA(c.ped));
                });
+        // Kerosene 0.10's Run Speed (MIT, ACDevkit): the move rate only goes so far, so on the ground you are pushed the
+        // way you move until you reach walk / run / sprint speed times this; a jump keeps your speed and never adds to it.
+        { Feature& f = Float(C::Player, "player.runspeed", "Run speed", {"APPLY_FORCE_TO_ENTITY", "SET_PED_MOVE_RATE_OVERRIDE", "IS_PED_SPRINTING"},
+                             1.0f, 1.0f, 5.0f, 0.25f, [this](Ctx& c, Feature& f) {
+                                 if (f.f <= 1.001f) { A::SET_PED_MOVE_RATE_OVERRIDE(c.ped, 1.0f); boost_ = Boost{}; }
+                             });
+          f.tick = [this](Ctx& c, Feature& f) { if (f.f > 1.001f) RunBoost(c, f.f); }; }
         Float(C::Player, "player.moverate", "Move rate", {"SET_PED_MOVE_RATE_OVERRIDE"}, 1.0f, 0.2f, 5.0f, 0.1f,
               [](Ctx& c, Feature& f) { A::SET_PED_MOVE_RATE_OVERRIDE(c.ped, f.f); });
         Toggle(C::Player, "player.fastrun", "Hold move rate", {"SET_PED_MOVE_RATE_OVERRIDE"}, Hold::Frame,
@@ -7193,7 +7382,7 @@ private:
             std::fclose(f);
             Notify("Loadout saved: " + std::to_string(n) + " weapons.");
         });
-        Feature& loadLoadout = Action(C::Weapons, "weapon.loadloadout", "Give my saved loadout", {"HAS_PED_GOT_WEAPON"}, [this](Ctx&, Feature&) {
+        Action(C::Weapons, "weapon.loadloadout", "Give my saved loadout", {"HAS_PED_GOT_WEAPON"}, [this](Ctx&, Feature&) {
             const std::string path = LoadoutFile();
             std::FILE* f = path.empty() ? nullptr : std::fopen(path.c_str(), "r");
             if (!f) { Notify("No saved loadout yet."); return; }
@@ -7207,7 +7396,7 @@ private:
             if (items.empty()) { Notify("The saved loadout is empty."); return; }
             QueueWeapons(std::move(items));
         });
-        loadLoadout.scriptCall = true;
+        Find("weapon.loadloadout")->scriptCall = true;
         // A ped holds a limited set of weapons: a give into a full slot is dropped (2026-12-04 20:20). There is no
         // confirmed single-weapon remove, but a collection replaces everything carried (runs 47, 50), and the
         // game's own melee-only one (lo_gang_finalchapter_melee) leaves the gun slots free.
@@ -7215,7 +7404,7 @@ private:
             EmptySlots(c.ped);
             Notify("Weapon slots emptied (melee only): now give the weapons you want");
         }).checked = "a collection replaces the weapons carried (runs 47, 50)";
-        giveAll.checked = give.checked;
+        Find("weapon.giveall")->checked = Find("weapon.give")->checked;  // not the references: rows made since can move the list
         Choice(C::Weapons, "weapon.ammotype", "Ammo type", {}, kAmmoTypes, [](Ctx&, Feature&) {});
         // In game the native only raises the count and stops at the type's maximum: 0 -> 37 -> 60 took, 60 -> 10
         // did not, 250 gave 100. To lower, remove all ammo first.
@@ -7757,36 +7946,17 @@ private:
         Action(C::Teleport, "tp.streamedstop", "Cancel engine teleport", {"STOP_PLAYER_TELEPORT"}, [](Ctx&, Feature&) { A::STOP_PLAYER_TELEPORT(); });
         Float(C::Teleport, "tp.heading", "Heading (degrees)", {"SET_ENTITY_HEADING"}, 0.0f, 0.0f, 359.0f, 15.0f,
               [](Ctx& c, Feature& f) { A::SET_ENTITY_HEADING(c.Target(), f.f * kDegToRad); });  // radians on both sides: the getter is atan2 folded into [0, 2pi) (0x142084FA0), the setter wraps with pi and 2pi (0x143C27550)
-        Toggle(C::Teleport, "tp.noclip", "No-clip (walk direction, frozen)", {"FREEZE_ENTITY_POSITION", "SET_ENTITY_COORDS", "GET_ENTITY_COORDS", "GET_GAMEPLAY_CAM_ROT"},
+        // Kerosene's noclip (src/noclip.cpp, 0.10): the flown entity (your vehicle, or you) is frozen, has no collision,
+        // faces the camera and is placed every frame at a position kept here, so the game cannot pull it back. WASD move
+        // where the camera looks, Space/E up, Ctrl/Q down, Shift fast, Alt slow; pad: left stick, triggers. Invincible
+        // and see-through while flying, and until landing after switching off.
+        Toggle(C::Teleport, "tp.noclip", "No-clip (fly, on foot or in a car)",
+               {"FREEZE_ENTITY_POSITION", "SET_ENTITY_COORDS", "GET_ENTITY_COORDS", "GET_GAMEPLAY_CAM_ROT", "SET_ENTITY_COLLISION"},
                Hold::Frame, [this](Ctx& c, Feature& f) {
-                   Ref t = c.Target();
-                   A::FREEZE_ENTITY_POSITION(t, f.on);
-                   if (!f.on) { noclipHas_ = false; return; }
-                   // The position is the menu's own, read once: reading it back each frame and setting it again
-                   // lifted a vehicle about 0.55 m a frame with no key held (2026-12-04 18:33, the vehicle's
-                   // reported position is not the one SET_ENTITY_COORDS places it by).
-                   if (!noclipHas_ || !Same(t, noclipEnt_)) {
-                       noclipPos_ = A::GET_ENTITY_COORDS(t, true);
-                       noclipEnt_ = t;
-                       noclipHas_ = true;
-                   }
-                   if (noclipInput_ == 0.0f) return;  // nothing held: stays where it is, frozen
-                   // glide along the camera direction at `tp.step` metres per second
-                   Vec3 rot = A::GET_GAMEPLAY_CAM_ROT(2);
-                   float yaw = rot.z * 0.0174532925f, pitch = rot.x * 0.0174532925f;
-                   Vec3 dir = V(-std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch));
-                   const Vec3 to = Add(noclipPos_, Mul(dir, Find("tp.step")->f * c.dt * noclipInput_));
-                   if (!OnMap(to)) return;
-                   noclipPos_ = to;
-                   A::SET_ENTITY_COORDS(t, to, false, false, false, false, -1.0f);
-                   if (c.nowMs - noclipLogAt_ >= 1000) {  // one line a second while moving, not one a frame
-                       noclipLogAt_ = c.nowMs;
-                       char b[96];
-                       std::snprintf(b, sizeof(b), "trainer: no-clip at (%.1f, %.1f, %.1f)", to.x, to.y, to.z);
-                       Log(b);
-                   }
+                   if (!f.on) NoclipLetGo(c.nowMs);
                })
-            .guess = true;  // camera rotation order 2 and the Euler convention are GTA V's
+            .tick = [this](Ctx& c, Feature&) { NoclipFly(c); };
+        Float(C::Teleport, "tp.noclipspeed", "No-clip speed (x 10 m/s)", {}, 1.0f, 0.1f, 10.0f, 0.1f, [](Ctx&, Feature&) {});
 
         // ============================================================ TIME
         Int(C::Time, "time.hour", "Hour", {"SET_CLOCK_TIME", "GET_CLOCK_MINUTES"}, 12, 0, 23, 1,
@@ -8278,8 +8448,137 @@ public:
         m->i = 0;
     }
 
-    // No-clip speed factor: -1 back, 0 stand, +1 forward. Set from the plugin's input handling.
-    void SetNoclipInput(float v) { noclipInput_ = v; }
+    // ---- no-clip (Kerosene 0.10, src/noclip.cpp) ----
+    static Vec3 DirFrom(const Vec3& rot, bool degrees) {
+        const float k = degrees ? 0.0174532925f : 1.0f;
+        const float yaw = rot.z * k, pitch = rot.x * k;
+        return V(-std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch));
+    }
+    // Camera rotations in degrees (GTA V) or radians: learnt by checking which reading points the camera at the player.
+    void LearnCamUnits(const Ref& me) {
+        if (camUnits_ != 0 || !exists_("GET_GAMEPLAY_CAM_COORD") || !exists_("IS_GAMEPLAY_CAM_RENDERING")) return;
+        if (!A::IS_GAMEPLAY_CAM_RENDERING()) return;
+        const Vec3 cam = A::GET_GAMEPLAY_CAM_COORD(), rot = A::GET_GAMEPLAY_CAM_ROT(2);
+        Vec3 t = A::GET_ENTITY_COORDS(me, true);
+        Vec3 d = V(t.x - cam.x, t.y - cam.y, t.z + 0.4f - cam.z);
+        const float n = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        if (n < 0.5f) return;
+        d = Mul(d, 1.0f / n);
+        const Vec3 a = DirFrom(rot, true), b = DirFrom(rot, false);
+        const float dd = a.x * d.x + a.y * d.y + a.z * d.z, dr = b.x * d.x + b.y * d.y + b.z * d.z;
+        if (std::fabs(dd - dr) < 0.4f) return;
+        if (dd > 0.8f && dd > dr) ++camDegVotes_;
+        if (dr > 0.8f && dr > dd) ++camRadVotes_;
+        if (camDegVotes_ >= 12 && camDegVotes_ > camRadVotes_ * 4) { camUnits_ = 1; Log("trainer: camera rotations are degrees"); }
+        if (camRadVotes_ >= 12 && camRadVotes_ > camDegVotes_ * 4) { camUnits_ = 2; Log("trainer: camera rotations are radians"); }
+    }
+    void NoclipLook(const Ref& e) {
+        if (!Valid(e) || !exists_("SET_ENTITY_ALPHA")) return;
+        A::SET_ENTITY_ALPHA(e, 102, false);  // 60 % see-through
+    }
+    void NoclipRelease(const Ref& e) {
+        if (!Valid(e) || !A::DOES_ENTITY_EXIST(e)) return;
+        if (exists_("RESET_ENTITY_ALPHA")) A::RESET_ENTITY_ALPHA(e);
+        A::SET_ENTITY_COLLISION(e, true, true, false);
+        A::FREEZE_ENTITY_POSITION(e, false);
+        if (exists_("SET_ENTITY_VELOCITY")) A::SET_ENTITY_VELOCITY(e, V(0, 0, 0));
+    }
+    void NoclipGrab(const Ref& e, const Ref& pedInside, std::uint32_t now) {
+        noclipEnt_ = e;
+        noclipPed_ = pedInside;
+        noclipPos_ = noclipLast_ = A::GET_ENTITY_COORDS(e, true);
+        noclipHas_ = true;
+        A::SET_ENTITY_COLLISION(e, false, false, false);
+        A::FREEZE_ENTITY_POSITION(e, true);
+        if (exists_("SET_ENTITY_INVINCIBLE")) A::SET_ENTITY_INVINCIBLE(e, true);
+        NoclipLook(e);
+        if (Valid(pedInside)) {
+            if (exists_("SET_ENTITY_INVINCIBLE")) A::SET_ENTITY_INVINCIBLE(pedInside, true);
+            NoclipLook(pedInside);
+        }
+        noclipAlphaAt_ = now + 500;
+    }
+    // Let go; it stays invincible until it lands (or 8 s pass).
+    void NoclipLetGo(std::uint32_t now) {
+        if (!noclipHas_) return;
+        NoclipRelease(noclipEnt_);
+        if (Valid(noclipPed_) && A::DOES_ENTITY_EXIST(noclipPed_) && exists_("RESET_ENTITY_ALPHA")) A::RESET_ENTITY_ALPHA(noclipPed_);
+        noclipLandEnt_ = noclipEnt_;
+        noclipLandPed_ = noclipPed_;
+        noclipLandUntil_ = now + 8000;
+        noclipHas_ = false;
+        noclipEnt_ = Ref{};
+        noclipPed_ = Ref{};
+    }
+    void NoclipEndLanding(Ctx& c) {
+        if (!noclipLandUntil_) return;
+        const bool air = Valid(noclipLandEnt_) && A::DOES_ENTITY_EXIST(noclipLandEnt_) && exists_("IS_ENTITY_IN_AIR") &&
+                         A::IS_ENTITY_IN_AIR(noclipLandEnt_);
+        if (air && c.nowMs < noclipLandUntil_) return;
+        const Feature* god = Find("player.god");
+        const bool keep = god && god->on;
+        if (exists_("SET_ENTITY_INVINCIBLE")) {
+            if (Valid(noclipLandEnt_) && A::DOES_ENTITY_EXIST(noclipLandEnt_) && !(keep && Same(noclipLandEnt_, c.ped)))
+                A::SET_ENTITY_INVINCIBLE(noclipLandEnt_, false);
+            if (Valid(noclipLandPed_) && A::DOES_ENTITY_EXIST(noclipLandPed_) && !keep) A::SET_ENTITY_INVINCIBLE(noclipLandPed_, false);
+        }
+        noclipLandEnt_ = noclipLandPed_ = Ref{};
+        noclipLandUntil_ = 0;
+    }
+    void NoclipFly(Ctx& c) {
+        if (!Valid(c.ped)) return;
+        if (A::IS_ENTITY_DEAD(c.ped)) {
+            NoclipLetGo(c.nowMs);
+            if (Feature* f = Find("tp.noclip")) f->on = false;
+            return;
+        }
+        LearnCamUnits(c.ped);
+        // Got into or out of a vehicle, or switched character: fly the new one.
+        const Ref want = c.inVehicle ? c.veh : c.ped;
+        if (!noclipHas_ || !Same(want, noclipEnt_) || !A::DOES_ENTITY_EXIST(noclipEnt_)) {
+            NoclipLetGo(c.nowMs);
+            NoclipGrab(want, c.inVehicle ? c.ped : Ref{}, c.nowMs);
+        }
+        // Something else moved it (a teleport, a waypoint): carry on from there.
+        const Vec3 at = A::GET_ENTITY_COORDS(noclipEnt_, true);
+        if (Dist2(at, noclipLast_) > 9.0f) noclipPos_ = at;
+        const Vec3 rot = A::GET_GAMEPLAY_CAM_ROT(2);
+        const bool deg = camUnits_ != 2;
+        const float k = deg ? 0.0174532925f : 1.0f;
+        const float yaw = rot.z * k;
+        const Vec3 fw = DirFrom(rot, deg), right = V(std::cos(yaw), std::sin(yaw), 0.0f);
+        const Feature* sp = Find("tp.noclipspeed");
+        const float v = 10.0f * (sp ? sp->f : 1.0f) * noclipIn_.mult * c.dt;
+        const NoclipIn& in = noclipIn_;
+        const Vec3 to = V(noclipPos_.x + (fw.x * in.fwd + right.x * in.side) * v, noclipPos_.y + (fw.y * in.fwd + right.y * in.side) * v,
+                          noclipPos_.z + (fw.z * in.fwd + in.up) * v);
+        if (OnMap(to)) noclipPos_ = to;
+        A::FREEZE_ENTITY_POSITION(noclipEnt_, true);
+        A::SET_ENTITY_COLLISION(noclipEnt_, false, false, false);
+        A::SET_ENTITY_COORDS(noclipEnt_, noclipPos_, false, false, false, false, -1.0f);
+        if (exists_("SET_ENTITY_HEADING")) A::SET_ENTITY_HEADING(noclipEnt_, deg ? yaw : rot.z);  // the setter takes radians
+        noclipLast_ = A::GET_ENTITY_COORDS(noclipEnt_, true);
+        if ((in.fwd != 0 || in.side != 0 || in.up != 0) && c.nowMs - noclipLogAt_ >= 1000) {
+            noclipLogAt_ = c.nowMs;
+            char b[128];
+            std::snprintf(b, sizeof(b), "trainer: no-clip wanted (%.1f, %.1f, %.1f), at (%.1f, %.1f, %.1f)", noclipPos_.x,
+                          noclipPos_.y, noclipPos_.z, noclipLast_.x, noclipLast_.y, noclipLast_.z);
+            Log(b);
+        }
+        if (c.nowMs >= noclipAlphaAt_) {  // game scripts can reset these; put back twice a second
+            noclipAlphaAt_ = c.nowMs + 500;
+            NoclipLook(noclipEnt_);
+            if (exists_("SET_ENTITY_INVINCIBLE")) A::SET_ENTITY_INVINCIBLE(noclipEnt_, true);
+            if (Valid(noclipPed_)) {
+                NoclipLook(noclipPed_);
+                if (exists_("SET_ENTITY_INVINCIBLE")) A::SET_ENTITY_INVINCIBLE(noclipPed_, true);
+            }
+        }
+    }
+
+    // No-clip input, each -1..1, from the plugin's input handling; mult: Shift x4, Alt x0.25.
+    void SetNoclipInput(float fwd, float side, float up, float mult) { noclipIn_ = {fwd, side, up, mult}; }
+    bool NoclipOn() { const Feature* f = Find("tp.noclip"); return f && f->on; }
 
 private:
     static constexpr int kSlots = 9;
@@ -8375,7 +8674,12 @@ private:
     int gravityCooldown_ = 0;          // frames before it can grab again after a throw
     bool ammoLockSent_ = false, jamSent_ = false;
     std::uint32_t morphRefreshUntil_ = 0;
-    float noclipInput_ = 0.0f;
+    struct NoclipIn { float fwd = 0, side = 0, up = 0, mult = 1; } noclipIn_;
+    Ref noclipPed_{};          // you, when noclipEnt_ is a vehicle
+    Vec3 noclipLast_{};        // where it was placed last frame: a bigger jump is a teleport, carried on from
+    Ref noclipLandEnt_{}, noclipLandPed_{};
+    std::uint32_t noclipLandUntil_ = 0, noclipAlphaAt_ = 0;
+    int camUnits_ = 0, camDegVotes_ = 0, camRadVotes_ = 0;  // 1 degrees, 2 radians (Kerosene learnRotationUnits)
     bool noclipHas_ = false;
     Ref noclipEnt_{};
     Vec3 noclipPos_{};

@@ -317,10 +317,10 @@ constexpr AddonFile kModmee[] = {
     {L"profiles\\1.0.2.1.json", false},
     {L"profiles\\natives.1.0.2.1.json", false},
     {L"LICENSE-VISE.txt", false},
-    {L"plugins\\lucia_mandy.asi", false},
-    {L"plugins\\lucia_mandy_core\\lucia_mandy_core.dll", false},
-    {L"plugins\\lucia_mandy_people.txt", true},
-    {L"plugins\\lucia_mandy_shape.txt", true},
+    {L"plugins\\modmee.asi", false},  // Modmee 0.20+ (before: lucia_mandy.asi, which modmee.asi switches off itself)
+    {L"plugins\\modmee_core\\modmee_core.dll", false},
+    {L"plugins\\modmee_people.txt", true},
+    {L"plugins\\modmee_src_shape.txt", false},
     {L"plugins\\modmee_controls_default.txt", true},
     {L"plugins\\modmee_controls_default_072b3ff4.txt", true},
     {L"plugins\\Modmee-LICENSE.txt", false},
@@ -698,7 +698,8 @@ struct Installer {
                 core = true;
             }
             if (!core) { Say(Kind::Error, L"shvi_core.dll is in none of this larp's mods folders: press Install"); okAll = false; }
-            if (IsFile(Join(Parent(larp), L"plugins\\lucia_mandy.asi")) && IsFile(Join(Parent(larp), L"vise_core.dll")))
+            if ((IsFile(Join(Parent(larp), L"plugins\\modmee.asi")) || IsFile(Join(Parent(larp), L"plugins\\lucia_mandy.asi"))) &&
+                IsFile(Join(Parent(larp), L"vise_core.dll")))
                 Say(Kind::Ok, L"Modmee Character Editor: installed (Appearance > Character Editor in the menu)");
             else Say(Kind::Info, L"Modmee Character Editor: not installed (tick it, then press Install, to add it)");
         }

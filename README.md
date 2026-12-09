@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>A free, open-source story-mode trainer (mod menu) for <a href="https://github.com/modpapi/scripthook-vi">ScriptHook VI</a>.</b><br>
-  For an Xbox Series title run on Windows by larp 1.1.8 or newer (tested up to 1.2.4). You supply your own legally obtained copy of the title.
+  For an Xbox Series title run on Windows by larp 1.1.8 or newer (tested up to 1.3.0). You supply your own legally obtained copy of the title.
   Keyboard (numpad) and controller. Menu in English, French, Spanish, Portuguese, Chinese and Arabic.
 </p>
 
@@ -59,7 +59,7 @@ result at the bottom left of the screen.
 
 - **Windows 10 or 11, 64-bit.**
 - **Your own legally obtained copy of the title**, the Xbox Series build 1.0.2.1, run on PC by
-  **[larp](https://github.com/larpcity/larp) 1.1.8 or newer** (tested on 1.1.8 to 1.2.4).
+  **[larp](https://github.com/larpcity/larp) 1.1.8 or newer** (tested on 1.1.8 to 1.3.0).
   The ready-made `larp.exe` works: no patch, no building.
 - **A keyboard with a numpad, or a controller.**
 

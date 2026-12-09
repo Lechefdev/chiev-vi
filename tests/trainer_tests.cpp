@@ -1268,28 +1268,29 @@ void TestStatusLine() {
 // FRO Trainer updates against a fake GitHub: check, install with SHA-256 checks, roll back on a failure.
 
 
-// No-clip moves only while a key is held, from its own position: reading the vehicle's position back
-// each frame lifted it about 0.55 m a frame with nothing held (2026-12-04 18:33).
+// No-clip (Kerosene's): placed every frame at its own position, so the game cannot pull it back and a reported
+// position a little off is not added up (reading it back lifted a vehicle 0.55 m a frame, 2026-12-04 18:33).
 void TestNoclipHoldsStillWithoutInput() {
     Fixture fx;
     g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
     g_results[H("GET_ENTITY_COORDS")] = {PackXY(10.0f, 20.0f), F(30.0f)};
-    fx.t.Find("tp.step")->f = 10.0f;
+    g_results[H("DOES_ENTITY_EXIST")] = {1};
     fx.Frame();
-    const int before = Count("SET_ENTITY_COORDS");
     fx.t.Set("tp.noclip", true);
     for (int i = 0; i < 30; ++i) fx.Frame(100);
-    CHECK(Count("SET_ENTITY_COORDS") == before);  // nothing held: not moved at all
-    // the game now reports the vehicle higher than where it was put; moving must not add that up
-    g_results[H("GET_ENTITY_COORDS")] = {PackXY(10.0f, 20.0f), F(30.55f)};
-    fx.t.SetNoclipInput(1.0f);
-    for (int i = 0; i < 10; ++i) fx.Frame(100);
     const Call* c = Last("SET_ENTITY_COORDS");
-    CHECK(Count("SET_ENTITY_COORDS") == before + 10);
-    CHECK(c && c->args[0] == kVeh.lo && c->args[1] == kVeh.hi && c->args[3] == F(30.0f));  // camera level: z unchanged
-    fx.t.SetNoclipInput(0.0f);
+    CHECK(c && c->args[0] == kVeh.lo && c->args[1] == kVeh.hi && c->args[2] == PackXY(10.0f, 20.0f) && c->args[3] == F(30.0f));
+    CHECK(Count("SET_ENTITY_COLLISION") > 0);  // flies through things
+    // the game now reports the vehicle higher than where it was put; it must not climb
+    g_results[H("GET_ENTITY_COORDS")] = {PackXY(10.0f, 20.0f), F(30.55f)};
+    for (int i = 0; i < 10; ++i) fx.Frame(100);
+    c = Last("SET_ENTITY_COORDS");
+    CHECK(c && c->args[3] == F(30.0f));
+    fx.t.SetNoclipInput(0.0f, 0.0f, 1.0f, 1.0f);  // up: 10 m/s x 0.1 s a frame
     fx.Frame(100);
-    CHECK(Count("SET_ENTITY_COORDS") == before + 10);  // let go: stops
+    c = Last("SET_ENTITY_COORDS");
+    CHECK(c && c->args[3] == F(31.0f));
+    fx.t.SetNoclipInput(0.0f, 0.0f, 0.0f, 1.0f);
     fx.t.Set("tp.noclip", false);
 }
 

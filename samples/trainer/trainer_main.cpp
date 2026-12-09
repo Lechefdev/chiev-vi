@@ -149,11 +149,17 @@ bool ReadLines(const std::string& path, std::vector<std::string>& out) {
 // next report). Reading shares the pad with the game. Looks for one every two seconds while there is none.
 class SonyPad {
 public:
-    ~SonyPad() {
+    SonyPad() { g_sony = this; }
+    ~SonyPad() { Stop(); }
+    // Ends the reading thread. Also called when the plugin is unloaded: the script fiber that owns this pad is never
+    // unwound, and a thread left running in an unloaded module crashed the process (ps5_dryrun_trainer, 2026-12-09).
+    void Stop() {
         stop_ = true;
         if (HANDLE h = handle_.exchange(nullptr)) { CancelIoEx(h, nullptr); CloseHandle(h); }
         if (th_.joinable()) th_.join();
+        if (g_sony == this) g_sony = nullptr;
     }
+    static inline SonyPad* g_sony = nullptr;
     std::uint16_t Buttons() {
         if (!started_) { started_ = true; th_ = std::thread([this] { Run(); }); }
         return buttons_.load(std::memory_order_relaxed);
@@ -187,11 +193,16 @@ private:
         while (!stop_) {
             bool dualSense = false;
             HANDLE h = Find(dualSense);
+            if (h && stop_) { CloseHandle(h); break; }  // Stop() came while looking: it found no handle to cancel
             if (!h) {
                 for (int i = 0; i < 20 && !stop_; ++i) Sleep(100);
                 continue;
             }
             handle_ = h;
+            if (stop_) {  // Stop() between the check above and the store: it cancelled nothing, so close here
+                if (HANDLE o = handle_.exchange(nullptr)) CloseHandle(o);
+                break;
+            }
             found_.store(dualSense ? 2 : 1, std::memory_order_relaxed);  // logged by the script (TakeFound)
             DWORD got = 0;
             while (!stop_ && ReadFile(h, r, sizeof(r), &got, nullptr))
@@ -230,6 +241,14 @@ struct XPad {
         return static_cast<std::uint16_t>(XButtons(now) | sony.Buttons());  // an Xbox pad and a PlayStation pad alike
     }
     SonyPad sony;
+    // Left stick and triggers of the Xbox pad in use, for no-clip. False with no pad.
+    bool Sticks(float& lx, float& ly, float& lt, float& rt) {
+        State s{};
+        if (!get || index < 0 || get(static_cast<unsigned long>(index), &s) != 0) return false;
+        auto dz = [](std::int16_t v) { const float f = v / 32767.0f; return std::fabs(f) < 0.18f ? 0.0f : f; };
+        lx = dz(s.lx); ly = dz(s.ly); lt = s.lt / 255.0f; rt = s.rt / 255.0f;
+        return true;
+    }
     std::uint16_t XButtons(std::uint32_t now) {
         if (!get) return 0;
         State s{};
@@ -542,7 +561,26 @@ void ScriptMain(void*) {
             }
         }
 
-        t.SetNoclipInput(static_cast<float>(g_forward.load() - g_back.load()));
+        {  // no-clip input (Kerosene's keys): WASD, Space/E up, Ctrl/Q down, Shift x4, Alt x0.25; pad left stick, triggers
+            float fwd = static_cast<float>(g_forward.load() - g_back.load()), side = 0, up = 0, mult = 1;
+#ifdef _WIN32
+            if (!(t.settings.typeSearch && menu->Searching())) {
+                auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+                fwd = (down('W') ? 1.0f : 0.0f) - (down('S') ? 1.0f : 0.0f);
+                side = (down('D') ? 1.0f : 0.0f) - (down('A') ? 1.0f : 0.0f);
+                up = ((down(VK_SPACE) || down('E')) ? 1.0f : 0.0f) - ((down(VK_CONTROL) || down('Q')) ? 1.0f : 0.0f);
+                mult = (down(VK_SHIFT) ? 4.0f : 1.0f) * (down(VK_MENU) ? 0.25f : 1.0f);
+            }
+            float lx = 0, ly = 0, lt = 0, rt = 0;
+            if (xpad.Sticks(lx, ly, lt, rt)) {
+                fwd += ly;
+                side += lx;
+                up += rt - lt;
+            }
+#endif
+            auto clamp1 = [](float v) { return v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v); };
+            t.SetNoclipInput(clamp1(fwd), clamp1(side), clamp1(up), mult);
+        }
         t.Tick();
         if (t.TakeMenuClose()) menu->SetOpen(false);
         menu->SetDock(style.dock && style.rail && style.glass);  // the icon rail replaces the root list (off)
@@ -603,7 +641,7 @@ void ScriptMain(void*) {
         if (menu->IsOpen()) vi::DisableMenuControls();
         // while the menu is driven by keys typed into a search, or by the controller, those buttons stay off the player
         const bool padDriving = menu->IsOpen() && lastPad && NowMs() - lastPad < 3000;
-        if (typing || (padDriving && t.settings.pad == 0)) vi::DisableTypingControls();
+        if (typing || t.NoclipOn() || (padDriving && t.settings.pad == 0)) vi::DisableTypingControls();  // no-clip: WASD must not walk or drive
         else if (padDriving) vi::DisablePadControls();  // Settings > Controller: Keep driving
 
         if (const std::string hello = t.StartupText(); !hello.empty()) {  // "Chiev VI is running: press F4", above the status pill
@@ -706,6 +744,10 @@ void ScriptMain(void*) {
 }
 
 }  // namespace
+
+extern "C" SHVI_PLUGIN_EXPORT void shvi_plugin_unload() {
+    if (SonyPad* p = SonyPad::g_sony) p->Stop();
+}
 
 extern "C" SHVI_PLUGIN_EXPORT int shvi_plugin_load(const shvi_api* a) {
     if (!shvi_api_compatible(a)) return SHVI_E_ABI_MISMATCH;

@@ -1,6 +1,6 @@
 // ------------------------------------------------------------------------------------------------
 // posehook.inc - reading the played character's skeleton, and a hook on the routine with which the
-// game poses a skeleton, so bone offsets (jiggle.inc, fit.inc) can be written on top of the game's own pose.
+// game poses a skeleton, so bone offsets (sculpt.inc, jiggle.inc, fit.inc) can be written on top of the game's own pose.
 // The game poses a skeleton from an animation frame in one routine (0x4DA5740). A small permanent
 // stub runs the routine and then calls back into this core. The stub lives outside this DLL, so the
 // core can be rebuilt while the game runs: unloading only clears the callback and waits until no
@@ -11,6 +11,8 @@ const Site S_SKEL_UPDATE{0x04DA4DB0, {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x8b, 
 const Site S_SKEL_POSE{0x04DA5740,
                        {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0x28, 0x01, 0x00, 0x00}};
 const Site S_SKEL_WORLD_POS{0x04FB4F10, {0x56, 0x57, 0x48, 0x83, 0xec, 0x68, 0xc5, 0xf8, 0x29, 0x74, 0x24, 0x50, 0x41, 0x83, 0xf8, 0xff}};
+const Site S_SKEL_WORLD_ROT{0x05129280, {0x56, 0x57, 0x48, 0x81, 0xec, 0x98, 0x00, 0x00, 0x00, 0xc5, 0x78, 0x29, 0x8c, 0x24, 0x80, 0x00}};
+
 
 struct StSkel {
     uintptr_t obj = 0, buf = 0, emtx = 0;
@@ -53,6 +55,15 @@ bool st_world_pos(uintptr_t obj, int bone, StV4& out)
         return false;
     }
 }
+bool st_world_rot(uintptr_t obj, int bone, StV4& out)
+{
+    __try {
+        reinterpret_cast<void (*)(uintptr_t, StV4*, int)>(g_base + S_SKEL_WORLD_ROT.rva)(obj, &out, bone);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 
 const Site S_BONE_ID_TO_IDX{0x000746E0, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x38}};
 int un_bone_idx(uintptr_t skel, uint32_t id)
@@ -76,21 +87,6 @@ inline void st_qrot(const float* q, const float* v, float* o)
     const float y = v[1] + q[3] * ty + (q[2] * tx - q[0] * tz);
     const float z = v[2] + q[3] * tz + (q[0] * ty - q[1] * tx);
     o[0] = x, o[1] = y, o[2] = z;
-}
-
-int fs_parent(const StSkel& s, int i)
-{
-    int16_t parent = -1;
-    if (i < static_cast<int>(s.n0)) {
-        uintptr_t sd = 0, par0 = 0;
-        if (rd(s.obj + 0x18, sd) && sd > 0x10000 && rd(sd + 0x40, par0) && par0 > 0x10000)
-            rd(par0 + size_t(i) * 2, parent);
-    } else {
-        uintptr_t par1 = 0;
-        if (rd(s.obj + 0x198, par1) && par1 > 0x10000)
-            rd(par1 + size_t(i - s.n0) * 2, parent);
-    }
-    return parent;
 }
 
 constexpr uint64_t ST_HOOK_MAGIC = 0x314845454D444F4DULL;  // "MODMEEH1"
@@ -259,17 +255,25 @@ std::string st_hook_install()
 }
 
 
+void fs_pose(uintptr_t skel);
+void fs_fault();
 void jg_pose(uintptr_t skel);
 extern std::atomic<uint32_t> g_jg_faults;
 void jg_fault();
 void cf_pose(uintptr_t skel);
 void cf_fault();
+void hl_pose(uintptr_t skel);
+void hl_fault();
 void st_pose_cb(uintptr_t skel)
 {
     __try {
+        hl_pose(skel);
+        fs_pose(skel);
         jg_pose(skel);
         cf_pose(skel);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        hl_fault();
+        fs_fault();
         jg_fault();
         cf_fault();
     }

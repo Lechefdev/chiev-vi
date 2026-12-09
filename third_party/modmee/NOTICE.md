@@ -1,6 +1,6 @@
 # Credits
 
-**Modmee Character Editor** (first versions: Lucia as Mandy) is built on research and data from **Z-ROX**: the outfit pool layout, the item
+**Modmee Character Editor** is built on research and data from **Z-ROX**: the outfit pool layout, the item
 tables (wardrobe, appearance, heads, body layers), the body-control store chain and the item
 definition look-up. Credit: **KLVS and Z-ROX**. Z-ROX is GPL-3.0-or-later; its attribution notice is
 kept in `NOTICE-Z-ROX.md` and applies to this mod and to anything made from it.

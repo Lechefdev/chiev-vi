@@ -67,10 +67,15 @@ Other credits
   clothes in place (src/games/gta6/vi_kerosene.h), police car versions by
   preset, weather and rain/snow timecycle settings, and the 166 weather types
   (samples/trainer/trainer_weather_types.inc, Kerosene's licence in its header).
+  From Kerosene 0.10: No ragdoll held every frame with the ragdoll blocking
+  flags and the high-fall recovery, and Run speed up to 5x (the push toward a
+  target speed), and No-clip (fly the player or the vehicle with collision off,
+  WASD/stick and up/down, camera rotation units learnt), in
+  samples/trainer/trainer.hpp and samples/trainer/trainer_main.cpp.
   first-person-native (ChuangHoward902, MIT): the first-person camera findings
   Kerosene's first person builds on.
   Menyoo: ideas only for newer options; no code taken.
-  Modmee Character Editor 0.18.1 (Modmee, https://github.com/Modmee/modmee-character-editor,
+  Modmee Character Editor 0.22.8 (Modmee, https://github.com/Modmee/modmee-character-editor,
   GPL-3.0-or-later): shipped as a separate mod that Chiev VI installs and
   opens (Plugins, and Appearance > Character Editor (By Modmee)). Chiev VI's
   build of it is Modmee's own source with four changes, marked "Chiev VI":
@@ -84,6 +89,10 @@ Other credits
   SixNG (holdmysocks, GPL-3.0), the library behind OpenVI (TheoBIET, GPL-3.0).
   VISE (letilav0, https://github.com/letilav0/VISE, MIT): the script
   extender Modmee runs on, shipped with it.
+  From VISE 0.3.2's vise-menu: the bodyguard set-up (group, relationship
+  group as default, config flags, combat attributes, buddy link, loyalty
+  kept every second) and bringing the other protagonist before a switch,
+  in samples/trainer/trainer.hpp.
   ViceHook (0x000NULL): the idea of ticking inside a game script, which the
   extra creation ticks follow (src/games/gta6/gta6_profile.cpp).
   VIctoryTrainer: credited in FRO Trainer.

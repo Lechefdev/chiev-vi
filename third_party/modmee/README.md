@@ -1,9 +1,9 @@
-# Modmee Character Editor 0.18.1, Chiev VI build
+# Modmee Character Editor 0.22.8, Chiev VI build
 
 This is the source of the Modmee Character Editor that `Chiev-VI-Setup.exe`
 installs when "Also install Modmee Character Editor" is ticked.
 
-- Original: Modmee Character Editor 0.18.1 by Modmee,
+- Original: Modmee Character Editor 0.22.8 by Modmee,
   https://github.com/Modmee/modmee-character-editor
 - Licence: GPL-3.0-or-later (see `LICENSE`). Built on research and data from
   Z-ROX: credit KLVS and Z-ROX (see `NOTICE-Z-ROX.md`, section 7(b)).
@@ -12,7 +12,7 @@ installs when "Also install Modmee Character Editor" is ticked.
 ## Changes made for Chiev VI
 
 Every change is marked with a `Chiev VI` comment. Nothing else differs from
-Modmee's 0.18.1 source.
+Modmee's 0.22.8 source.
 
 1. No F5 key. The Chiev VI menu opens the editor (Appearance > Character
    Editor (By Modmee)) through a small shared-memory block,
@@ -22,8 +22,8 @@ Modmee's 0.18.1 source.
    VI's Become someone waits while Modmee is used (`src/plugin.cpp`).
 3. Modmee's own "Become someone" pages are off; Chiev VI has its own and the
    two clashed (`src/plugin.cpp`).
-4. Colours changed to Chiev VI's (pink, orange, deep purple); the key hint
-   says Esc instead of F5 (`src/creator.inc`).
+4. The main colours changed to Chiev VI's (pink, orange, deep purple); the
+   key hints say Esc instead of F5 (`src/creator.inc`).
 
 ## Building
 
@@ -32,5 +32,6 @@ Needs the VISE SDK headers and Visual Studio 2022:
     cmake -B build -DVISE_SDK=<path to VISE sdk include>
     cmake --build build --config Release
 
-This gives `lucia_mandy.asi` (the loader) and `lucia_mandy_core.dll` (the
-editor), which go in the game's `plugins` folder next to VISE.
+This gives `modmee.asi` (the loader) and `modmee_core.dll` (the editor).
+`modmee.asi` goes in VISE's `plugins` folder, `modmee_core.dll` in
+`plugins\modmee_core`.

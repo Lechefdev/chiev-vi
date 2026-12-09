@@ -1,6 +1,6 @@
 # Chiev-VI-Setup.exe: the installer for people who have never installed a mod. The core, the menu, the native table
 # and the languages are built into it as resources; see setup.cpp.
-set(CHIEV_VERSION "0.6.6" CACHE STRING "Chiev VI version shown by the installer")
+set(CHIEV_VERSION "0.6.7" CACHE STRING "Chiev VI version shown by the installer")
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 set(setup_bin ${CMAKE_CURRENT_BINARY_DIR})
@@ -26,12 +26,12 @@ configure_file(payload_ids.h.in ${setup_bin}/payload_ids.h @ONLY)
 set(CHIEV_ADDONS_DIR "" CACHE PATH "Folder with modmee\ and vise\ to pack Modmee into the installer (empty: without it)")
 set(modmee_files
     vise/xinput1_4.dll vise/vise_core.dll vise/vise.ini vise/vise-bundle.json vise/profiles/1.0.2.1.json
-    vise/profiles/natives.1.0.2.1.json vise/LICENSE-VISE.txt modmee/lucia_mandy.asi modmee/lucia_mandy_core/lucia_mandy_core.dll
-    modmee/lucia_mandy_people.txt modmee/lucia_mandy_shape.txt modmee/modmee_controls_default.txt
+    vise/profiles/natives.1.0.2.1.json vise/LICENSE-VISE.txt modmee/modmee.asi modmee/modmee_core/modmee_core.dll
+    modmee/modmee_people.txt modmee/modmee_src_shape.txt modmee/modmee_controls_default.txt
     modmee/modmee_controls_default_072b3ff4.txt modmee/LICENSE modmee/NOTICE.md modmee/NOTICE-Z-ROX.md)
 set(modmee_rc "")
 set(has_modmee OFF)
-if(CHIEV_ADDONS_DIR AND EXISTS "${CHIEV_ADDONS_DIR}/modmee/lucia_mandy.asi")
+if(CHIEV_ADDONS_DIR AND EXISTS "${CHIEV_ADDONS_DIR}/modmee/modmee.asi")
   set(has_modmee ON)
   set(mm_id 220)
   foreach(f IN LISTS modmee_files)

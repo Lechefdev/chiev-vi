@@ -56,10 +56,14 @@ void nk_drop()
         coll_release(g_nk.coll);
     g_nk.coll = 0xFFFFFFFF;
 }
-bool un_manual_on() { return g_nk.st == NkState::Strip || g_nk.st == NkState::Off; }
+extern bool g_ol_bare;  // other_look.inc: with a person's whole look on, Naked goes through the look itself
+bool ol_naked(bool on);
+bool un_manual_on() { return g_ol_bare || g_nk.st == NkState::Strip || g_nk.st == NkState::Off; }
 const char* un_manual_set(bool on)
 {
     if (on) {
+        if (g_nk.st == NkState::None && ol_naked(true))
+            return "Clothes come off in a moment.";
         if (g_nk.st != NkState::None)
             return g_nk.st == NkState::Restore ? "Still dressing again: try in a moment." : "Already off.";
         const auto me = player_ped();
@@ -101,6 +105,8 @@ const char* un_manual_set(bool on)
         logf("naked: asked for the look without %zu clothing items", worn.size() - bare.size());
         return "Clothes come off in a moment.";
     }
+    if (ol_naked(false))
+        return "Dressing again.";
     if (g_nk.st != NkState::Off)
         return g_nk.st == NkState::Strip ? "Still coming off: try in a moment." : "Already dressed.";
     g_nk.coll = coll_new();
