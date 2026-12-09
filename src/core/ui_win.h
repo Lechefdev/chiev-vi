@@ -28,5 +28,10 @@ std::uint64_t PollMouse(bool want);
 // From the present thread: releases the pointer once the menu stopped asking; true (and the position in
 // 0..1 of the view) while the arrow should be drawn.
 bool CursorForPresent(float* nx, float* ny);
+// The wheel: the window procedure adds WM_MOUSEWHEEL deltas while a menu has the pointer (true: eaten);
+// PollMouse hands out whole notches in bits 48..55 (signed).
+bool AddWheel(int delta);
+// A menu asked for the pointer in the last ~250 ms (exported to the host: larp lets go of mouse look).
+bool WantsPointer();
 
 }  // namespace shvi::uiwin

@@ -470,8 +470,11 @@ void ScriptMain(void*) {
         style = ui::Style{};
         style.maxVisible = 16;
     }
+    const ui::Style listStyle = style;                       // the list menu: the main one
+    const ui::Style sidebarStyle = ui::SidebarStyle("CHIEV VI");  // Settings > Experimental UI
     ui::Style drawn = style;  // `style` at the menu size of the settings
     float drawnSize = 1.0f;
+    bool drawnSidebar = false;
     vi::EngineBackend backend;
     XPad xpad;
     ui::PadInput padInput;
@@ -499,6 +502,7 @@ void ScriptMain(void*) {
         ReadLines(shviDir + "trainer_looks.txt", looks);
         t.SetLooks(looks, shviDir + "trainer_looks.txt");
         t.SetFavoritesFile(shviDir + "trainer_favorites.txt");
+        t.SetFavOptionsFile(shviDir + "trainer_favourite_options.txt");
         t.SetShviDir(shviDir);
         t.SetSettingsFile(shviDir + "trainer_settings.txt");
         t.SetModsFile(shviDir + "trainer_mods.txt");
@@ -581,8 +585,10 @@ void ScriptMain(void*) {
             auto clamp1 = [](float v) { return v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v); };
             t.SetNoclipInput(clamp1(fwd), clamp1(side), clamp1(up), mult);
         }
+        t.SetAspect(style.aspect);
         t.Tick();
         if (t.TakeMenuClose()) menu->SetOpen(false);
+        for (const auto& d : t.Overlay()) backend.Draw(d);  // Visuals (Kerosene's ESP, radar, info), under the menu
         menu->SetDock(style.dock && style.rail && style.glass);  // the icon rail replaces the root list (off)
         menu->SetTabs(style.dock && style.glass);                // Num 7 / 9, LB / RB: the page's tabs
 
@@ -624,7 +630,14 @@ void ScriptMain(void*) {
             if (menu->IsOpen() && t.settings.typeSearch) menu->Type(ch);
         // controller: RB + D-pad left opens, D-pad moves, A selects, B goes back, Y the main menu
         std::vector<ui::Action> padActions;
-        padInput.Update(xpad.Buttons(now), NowMs(), menu->IsOpen(), padActions);
+        const std::uint16_t padNow = xpad.Buttons(now);
+        padInput.Update(padNow, NowMs(), menu->IsOpen(), padActions);
+#if defined(_WIN32)
+        t.Hotkeys([](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }, padNow, menu->IsOpen(),
+                  t.settings.typeSearch && menu->Searching());  // favourites run from their own keys
+#else
+        t.Hotkeys(nullptr, padNow, menu->IsOpen(), false);
+#endif
         if (padInput.AnyHeld()) lastPad = NowMs();
 #if defined(_WIN32)
         if (const int sony = xpad.sony.TakeFound())
@@ -664,7 +677,7 @@ void ScriptMain(void*) {
             backend.Draw(bg);
             backend.Draw(d);
         }
-        if ((t.settings.showStatus || t.HasNotice()) && !t.Status().empty()) {  // a small pill at the bottom left, under the minimap
+        if ((t.settings.showStatus || t.HasNotice()) && !t.Status().empty() && !(t.settings.cleanMode && !menu->IsOpen())) {  // a small pill at the bottom left, under the minimap
             ui::DrawCmd bg, d;
             d.kind = ui::DrawCmd::Text;
             d.text = t.Status();
@@ -733,12 +746,26 @@ void ScriptMain(void*) {
             backend.Draw(edge);
             backend.Draw(d);
         }
+        if (t.settings.sidebarUi != drawnSidebar) {  // Settings > Experimental UI
+            drawnSidebar = t.settings.sidebarUi;
+            style = drawnSidebar ? sidebarStyle : listStyle;
+            drawnSize = -1.0f;
+        }
         if (t.settings.menuSize != drawnSize) {  // Settings > Menu size
             drawnSize = t.settings.menuSize;
             drawn = ui::Scaled(style, drawnSize);
         }
         ui::Submit(backend, menu->Layout(drawn));
-        if (menu->IsOpen()) DrawPreview(backend, *menu, drawn, drawnSize);
+        {  // Experimental UI: the mouse (the host frees the pointer and draws it while the menu asks for it)
+            const bool wantMouse = drawnSidebar && menu->IsOpen();
+            static bool hadMouse = false;
+            if (wantMouse || hadMouse) {
+                const vi::Pointer mp = vi::Mouse(wantMouse);
+                if (wantMouse && mp.valid) menu->Pointer(mp.x, mp.y, mp.left, mp.right, mp.wheel);
+                hadMouse = wantMouse;
+            }
+        }
+        if (menu->IsOpen() && !drawnSidebar) DrawPreview(backend, *menu, drawn, drawnSize);
         wait(0);
     }
 }

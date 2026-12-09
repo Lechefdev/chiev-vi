@@ -25,6 +25,7 @@
 #include "online_guard.h"
 #include "title_finder.h"
 #include "overlay_d3d12.h"
+#include "ui_win.h"
 #include "engine/draw.h"
 #include "shvi/shvi.h"
 
@@ -84,6 +85,7 @@ std::atomic<void*> benchmarkPostPhysicsOwner{};  // module that holds the callba
 // ------------------------------------------------------------------ keyboard
 LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     auto orig = reinterpret_cast<WNDPROC>(g->origWndProc.load());
+    if (msg == WM_MOUSEWHEEL && uiwin::AddWheel(GET_WHEEL_DELTA_WPARAM(w))) return 0;  // a menu's pointer has it
     if (auto ev = TranslateKeyMessage(msg, w, l); ev && !g->guard.Latched()) {
         static std::atomic<int> logged{0};
         if (ev->down && logged.fetch_add(1) < 20) SHVI_LOG("keyboard: key 0x%02X down", ev->vk);
@@ -1047,6 +1049,9 @@ extern "C" __declspec(dllexport) void shvi_benchmark_set_post_physics(void (*cal
     shvi::benchmarkPostPhysicsOwner.store(owner, std::memory_order_release);
     shvi::benchmarkPostPhysics.store(callback, std::memory_order_release);
 }
+
+// For the host (larp): 1 while a menu has the pointer, so its mouse look lets go of the camera.
+extern "C" __declspec(dllexport) int shvi_menu_wants_pointer() { return shvi::uiwin::WantsPointer() ? 1 : 0; }
 
 extern "C" __declspec(dllexport) int shvi_core_start() {
     return shvi::ProxyStart();

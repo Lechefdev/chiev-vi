@@ -50,6 +50,7 @@ POINT g_prev{};              // client position last poll
 bool g_prevLeft = false;
 float g_nx = 0.5f, g_ny = 0.5f;
 constexpr ULONGLONG kWantTimeoutMs = 250;
+int g_wheel = 0;  // WHEEL_DELTA units not yet handed out
 
 bool OsCursorHidden() {
     CURSORINFO ci{sizeof(ci)};
@@ -100,19 +101,22 @@ std::string ResolveImage(std::string_view relative) {
     if (auto it = g_resolved.find(key); it != g_resolved.end()) return it->second;
     std::wstring rel = Widen(relative);
     std::replace(rel.begin(), rel.end(), L'/', L'\\');
-    std::wstring base = g_root + rel;
     std::string out;
-    const std::size_t slash = rel.find_last_of(L'\\');
-    const bool hasExt = rel.find(L'.', slash == std::wstring::npos ? 0 : slash) != std::wstring::npos;
-    if (hasExt) {
-        if (IsFile(base)) out = Narrow(base);
-    } else {
-        for (const wchar_t* ext : {L".png", L".jpg", L".jpeg", L".webp", L".svg"}) {
-            if (IsFile(base + ext)) {
-                out = Narrow(base + ext);
-                break;
+    // game\<path>: renders from the player's own game files (chiev-game-pictures), before any other picture
+    for (const std::wstring& base : {g_root + L"game\\" + rel, g_root + rel}) {
+        const std::size_t slash = rel.find_last_of(L'\\');
+        const bool hasExt = rel.find(L'.', slash == std::wstring::npos ? 0 : slash) != std::wstring::npos;
+        if (hasExt) {
+            if (IsFile(base)) out = Narrow(base);
+        } else {
+            for (const wchar_t* ext : {L".png", L".jpg", L".jpeg", L".webp", L".svg"}) {
+                if (IsFile(base + ext)) {
+                    out = Narrow(base + ext);
+                    break;
+                }
             }
         }
+        if (!out.empty()) break;
     }
     if (g_resolved.size() > 4096) g_resolved.clear();
     g_resolved.emplace(std::move(key), out);
@@ -171,7 +175,22 @@ std::uint64_t PollMouse(bool want) {
     g_nx = std::clamp(static_cast<float>(p.x) / g_viewW, 0.0f, 1.0f);
     g_ny = std::clamp(static_cast<float>(p.y) / g_viewH, 0.0f, 1.0f);
     const auto qx = static_cast<std::uint64_t>(g_nx * 65535.0f + 0.5f), qy = static_cast<std::uint64_t>(g_ny * 65535.0f + 0.5f);
-    return qx | (qy << 16) | (left ? draw::kMouseLeft : 0) | (right ? draw::kMouseRight : 0) | draw::kMouseValid;
+    const int notches = std::clamp(g_wheel / WHEEL_DELTA, -127, 127);
+    g_wheel -= notches * WHEEL_DELTA;
+    return qx | (qy << 16) | (left ? draw::kMouseLeft : 0) | (right ? draw::kMouseRight : 0) | draw::kMouseValid |
+           (static_cast<std::uint64_t>(static_cast<std::uint8_t>(static_cast<std::int8_t>(notches))) << 48);
+}
+
+bool AddWheel(int delta) {
+    std::lock_guard<std::mutex> lock(g_mouseMu);
+    if (!g_active || GetTickCount64() - g_lastWant > kWantTimeoutMs) return false;
+    g_wheel = std::clamp(g_wheel + delta, -127 * WHEEL_DELTA, 127 * WHEEL_DELTA);
+    return true;
+}
+
+bool WantsPointer() {
+    std::lock_guard<std::mutex> lock(g_mouseMu);
+    return g_active && GetTickCount64() - g_lastWant <= kWantTimeoutMs;
 }
 
 bool CursorForPresent(float* nx, float* ny) {

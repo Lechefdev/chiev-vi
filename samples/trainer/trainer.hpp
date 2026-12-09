@@ -40,6 +40,7 @@
 #include <ctime>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -792,6 +793,11 @@ struct Settings {
     bool getIn = false;              // Vehicles: seat the player in a vehicle once it has spawned (off by default;
                                      // kept in trainer_settings.txt: get_in)
     bool keepPrevious = false;       // Vehicles: a new cheat vehicle does not remove the last one
+    bool sidebarUi = false;          // Settings > Experimental UI: the sidebar window instead of the list menu (sidebar_ui)
+    bool showExperimental = false;   // menu: experimental rows and the Beta test page shown (trainer_settings.txt: show_experimental)
+    int spawnLimit = 10;             // Vehicles, with keepPrevious: the most spawned vehicles kept (Kerosene's Spawn Limit)
+    bool cleanMode = false;          // Kerosene's Clean Recording Mode: no notices or status while the menu is closed;
+                                     // always starts off, so a fresh game never hides the menu's messages
     bool spawnOnRoad = true;         // Vehicles: a new vehicle is set on its wheels a moment after it appears (the
                                      // setting's old name is kept in trainer_settings.txt: spawn_on_road)
     bool ownSpawned = true;          // Vehicles: a new vehicle is marked as the player's, not stolen (no wanted level, no tracker)
@@ -900,6 +906,7 @@ public:
     const std::string& Status() const { return HasNotice() ? notice_ : status_; }
     const std::string& Speedo() const { return speedo_; }  // Vehicle > Speedometer, empty when off or on foot
     void Notify(const std::string& message) {
+        if (settings.cleanMode) { Log("trainer: " + message); return; }  // Kerosene: clean recording shows nothing
         notice_ = shvi::ui::Tr(message);
         noticeTime_ = ctx_.nowMs;
         noticeMs_ = 5000;
@@ -908,6 +915,7 @@ public:
     }
     // On screen only: a result that is already in the log.
     void Show(const std::string& message) {
+        if (settings.cleanMode) return;
         notice_ = shvi::ui::Tr(message);
         noticeTime_ = ctx_.nowMs;
         noticeMs_ = 5000;
@@ -938,6 +946,10 @@ public:
             }
             f.available = f.missing.empty() && haveCore_ && f.weakest != Conf::Denied && (!f.blocked || settings.runBlocked);
             f.experimental = !f.checked && (f.guess || f.scriptCall || static_cast<int>(f.weakest) > static_cast<int>(Conf::Inferred));
+            // the squad is made with M0's creation (VI_SPAWN_PED) when the core has it: not the guessed script path
+            if (f.id.rfind("spawn.", 0) == 0 && f.scriptCall && exists_("VI_SPAWN_PED") &&
+                (f.id == "spawn.bodyguard" || f.id == "spawn.attacker" || f.id == "spawn.gangwar" || f.id == "spawn.zombies"))
+                f.experimental = false;
         }
     }
     bool Usable(const Feature& f) const { return f.available && (!f.experimental || settings.allowExperimental); }
@@ -984,6 +996,17 @@ public:
             "world.holdpeds", "world.holdambient"};
         struct Gone { const char* id; const char* why; };
         static const Gone kGone[] = {
+            // 2026-12-09: the Z-ROX Give weapons page (the game's list, with pictures) replaces our own weapon picker
+            {"weapon.pick", "replaced by Give weapons (Z-ROX) at the user's request (2026-12-09)"},
+            {"weapon.give", "replaced by Give weapons (Z-ROX) at the user's request (2026-12-09)"},
+            {"weapon.bestcollection", "replaced by Give weapons (Z-ROX) at the user's request (2026-12-09)"},
+            {"weapon.equip", "replaced by Give weapons (Z-ROX) at the user's request (2026-12-09)"},
+            {"weapon.givecount", "replaced by Give weapons (Z-ROX) at the user's request (2026-12-09)"},
+            {"weapon.giveall", "replaced by Give weapons (Z-ROX) at the user's request (2026-12-09)"},
+            {"weapon.saveloadout", "replaced by Give weapons (Z-ROX) at the user's request (2026-12-09)"},
+            {"weapon.loadloadout", "replaced by Give weapons (Z-ROX) at the user's request (2026-12-09)"},
+            {"player.fly", "keyboard only, taken off at the user's request (2026-12-09)"},
+            {"player.strength", "keyboard only, taken off at the user's request (2026-12-09)"},
             // the 2026-12-06 larp 1.1.8 retest (the squad rows came back on 2026-12-09: people spawn again)
             {"veh.maxupgrade", "wrecked the car, and Repair did not fix it (2026-12-06)"},
             {"player.handsup", "did nothing on the player (2026-12-06)"},
@@ -1951,7 +1974,7 @@ public:
     static constexpr ModelKey kZombieModels[3] = {0xFBC06C02C6060292ull, 0xCF33E8150110E5C8ull, 0x45AB7E764CE674A0ull};
     ModelKey SquadModel(const Ctx& c) {
         const int pick = Find("spawn.squadmodel")->i;
-        if (pick == 1) { const ModelKey m = SelectedModel(); if (m) return m; }
+        if (pick == 1 && squadPick_) return squadPick_;  // the last one picked in Spawn a bodyguard
         return ModelOf(c.ped);  // a copy of the player
     }
     void QueueSquad(const Ctx& c, Role role, int count, bool wave = false) {
@@ -1978,7 +2001,18 @@ public:
     // player has none), the player's own relationship group as the ped's default too (police and SWAT went back to
     // theirs at the first crime and turned on the player), never leaves the group, no fleeing, fights well, and the
     // game's buddy link. The unnamed natives are called only where the table has them.
+    // Bodyguard weapons (squad.arm): option 0 is off, then kWeaponCollections without the "LoadOut" type constant.
+    void ArmGuard(const Ref& g) {
+        const Feature* f = Find("squad.arm");
+        if (!f || f->i <= 0 || !exists_("_GIVE_WEAPON_COLLECTION_TO_PED")) return;
+        int k = 0;
+        for (const HashName& h : kWeaponCollections) {
+            if (h.hash == 0x066532DDu) continue;
+            if (++k == f->i) { A::_GIVE_WEAPON_COLLECTION_TO_PED(g, h.hash, 0x066532DDu); return; }
+        }
+    }
     void SetUpGuard(const Ref& g) {
+        ArmGuard(g);
         Ref group = A::GET_PED_GROUP_INDEX(ctx_.ped);
         if ((!Valid(group) || (exists_("DOES_GROUP_EXIST") && !A::DOES_GROUP_EXIST(group))) && exists_("CREATE_GROUP")) {
             group = A::CREATE_GROUP(0);
@@ -2029,8 +2063,81 @@ public:
             KeepGuardLoyal(g);
             if (exists_("IS_PED_FLEEING") && A::IS_PED_FLEEING(g)) A::CLEAR_PED_TASKS_IMMEDIATELY(g, false, false);
         }
+        RideAlong();
+        KeepUp();
     }
     std::uint32_t lastGuardTick_ = 0;
+    bool guardHold_ = false;
+    Ref aimed_{};
+    std::uint32_t aimedAt_ = 0;
+    Vec3 lastPlayerPos_{};
+    bool havePlayerPos_ = false;
+    // The person the player aims at, remembered for 20 s so the menu can be opened to give an order (Kerosene).
+    // The person picked with L2 (the talk / taunt lock-on, so they do not run) or aimed at with a gun.
+    void TrackAim(const Ctx& c) {
+        if (!exists_("IS_ENTITY_A_PED")) return;
+        auto take = [&](const Ref& target) {
+            if (!Valid(target) || Same(target, c.ped) || !A::IS_ENTITY_A_PED(target)) return false;
+            aimed_ = target;
+            aimedAt_ = c.nowMs;
+            return true;
+        };
+        Ref target{};
+        if (exists_("GET_PLAYER_TARGET_ENTITY") && A::GET_PLAYER_TARGET_ENTITY(A::GET_PLAYER_INDEX(), shvi_p2u(&target)) && take(target))
+            return;
+        target = Ref{};
+        if (exists_("GET_ENTITY_PLAYER_IS_FREE_AIMING_AT") && A::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT(A::GET_PLAYER_INDEX(), shvi_p2u(&target)))
+            take(target);
+    }
+    Ref AimedPed() {
+        if (!Valid(aimed_) || ctx_.nowMs - aimedAt_ > 20000 || !A::DOES_ENTITY_EXIST(aimed_) || A::IS_PED_DEAD_OR_DYING(aimed_, true))
+            return Ref{};
+        return aimed_;
+    }
+    // A place beside and behind the player for guard number `slot` (two to a row).
+    static Vec3 GuardSlot(const Ctx& c, int slot) {
+        const Vec3 at = A::GET_ENTITY_COORDS(c.ped, true);
+        const Vec3 f = A::GET_ENTITY_FORWARD_VECTOR(c.ped);
+        const float side = (slot % 2 == 0) ? 1.5f : -1.5f, back = 1.5f + 1.5f * static_cast<float>(slot / 2);
+        return V(at.x - f.x * back + f.y * side, at.y - f.y * back - f.x * side, at.z);
+    }
+    // Kerosene's Ride With You: guards get into the free seats of the player's vehicle, and out when the player gets out.
+    void RideAlong() {
+        const Feature* f = Find("squad.ride");
+        if (!f || !f->on || guardHold_ || !exists_("TASK_ENTER_VEHICLE") || !exists_("IS_VEHICLE_SEAT_FREE")) return;
+        if (ctx_.inVehicle) {
+            const int seats = exists_("GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS") ? A::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(ctx_.veh) : 3;
+            int seat = 0;
+            for (const Ref& g : guards_) {
+                if (!A::DOES_ENTITY_EXIST(g) || A::IS_PED_DEAD_OR_DYING(g, true) || A::IS_PED_IN_ANY_VEHICLE(g, false, false, true)) continue;
+                while (seat < seats && !A::IS_VEHICLE_SEAT_FREE(ctx_.veh, seat)) ++seat;
+                if (seat >= seats) break;
+                A::TASK_ENTER_VEHICLE(g, ctx_.veh, 10000, seat++, 2.0f, 1);
+            }
+            rodeWith_ = ctx_.veh;
+        } else if (Valid(rodeWith_) && exists_("TASK_LEAVE_VEHICLE")) {
+            for (const Ref& g : guards_)
+                if (A::DOES_ENTITY_EXIST(g) && A::IS_PED_IN_ANY_VEHICLE(g, false, false, false))
+                    A::TASK_LEAVE_VEHICLE(g, rodeWith_, 0, Ref{}, 0, 0);
+            rodeWith_ = Ref{};
+        }
+    }
+    Ref rodeWith_{};
+    // Kerosene's Keep Up: a guard left more than 80 m behind after the player jumped (a teleport) is put back beside them.
+    void KeepUp() {
+        const Feature* f = Find("squad.keepup");
+        const Vec3 now = A::GET_ENTITY_COORDS(ctx_.ped, true);
+        const bool jumped = havePlayerPos_ && Dist2(now, lastPlayerPos_) > 60.0f * 60.0f;
+        lastPlayerPos_ = now;
+        havePlayerPos_ = true;
+        if (!f || !f->on || guardHold_ || !jumped || ctx_.inVehicle) return;
+        int slot = 0;
+        for (const Ref& g : guards_) {
+            if (!A::DOES_ENTITY_EXIST(g) || A::IS_PED_IN_ANY_VEHICLE(g, false, false, true)) continue;
+            if (Dist2(A::GET_ENTITY_COORDS(g, true), now) > 80.0f * 80.0f)
+                A::SET_ENTITY_COORDS(g, GuardSlot(ctx_, slot++), false, false, false, false, -1.0f);
+        }
+    }
     // ---- No ragdoll (Kerosene 0.10, MIT)
     static constexpr std::int32_t kRagdollBlock = 0x3FFFF & ~(1 << 12);
     Ref heldUp_{};
@@ -2771,7 +2878,7 @@ public:
         // Misc > Vision.
         // Night and thermal vision were taken out for good on 2026-12-08 (neither the guessed natives nor the game's setters worked).
         // Spawn > Squad.
-        ChoiceList(C::Spawn, "spawn.squadmodel", "Squad model", {}, {"A copy of you", "The model listed above"}, [](Ctx&, Feature&) {});
+        ChoiceList(C::Spawn, "spawn.squadmodel", "Squad model", {}, {"A copy of you", "The last one you picked"}, [](Ctx&, Feature&) {});
         Toggle(C::Spawn, "spawn.squadinvincible", "Bodyguards cannot be killed", {"SET_ENTITY_INVINCIBLE", "DOES_ENTITY_EXIST"}, Hold::None,
                [this](Ctx&, Feature& f) {  // the bodyguards already there too
                    for (const Ref& g : guards_)
@@ -2783,6 +2890,87 @@ public:
         { Feature& f = Action(C::Spawn, "spawn.bodyguard", "Spawn a bodyguard", squadNeeds,
                               [this](Ctx& c, Feature&) { QueueSquad(c, Role::Bodyguard, 1); });
           f.scriptCall = true; f.guess = true; }
+        // Squad orders, after Kerosene 0.10 (src/bodyguards.cpp, MIT): the person you aimed at in the last 20 s can be
+        // recruited or attacked; the guards follow, hold, come to you, ride in your vehicle and keep up after a teleport.
+        Action(C::Spawn, "squad.recruit", "Recruit the person you aimed at", {"IS_ENTITY_A_PED", "SET_PED_AS_GROUP_MEMBER"},
+               [this](Ctx&, Feature&) {
+                   const Ref t = AimedPed();
+                   if (!Valid(t)) { Notify("Hold L2 on a person (or aim at them) first, then press this within 20 s"); return; }
+                   if (std::any_of(guards_.begin(), guards_.end(), [&](const Ref& g) { return Same(g, t); })) {
+                       Notify("That person is already your bodyguard");
+                       return;
+                   }
+                   if (guards_.size() >= 8) { Notify("You already have 8 bodyguards"); return; }
+                   A::CLEAR_PED_TASKS_IMMEDIATELY(t, false, false);
+                   SetUpGuard(t);
+                   guards_.push_back(t);
+                   guardHold_ = false;
+                   Notify("They work for you now");
+               });
+        Action(C::Spawn, "squad.attackaimed", "Bodyguards attack the person you aimed at", {"TASK_COMBAT_PED"}, [this](Ctx&, Feature&) {
+            const Ref t = AimedPed();
+            if (!Valid(t) || std::any_of(guards_.begin(), guards_.end(), [&](const Ref& g) { return Same(g, t); })) {
+                Notify("Hold L2 on a person (or aim at them) first, then press this within 20 s");
+                return;
+            }
+            int n = 0;
+            for (const Ref& g : guards_)
+                if (A::DOES_ENTITY_EXIST(g) && !A::IS_PED_DEAD_OR_DYING(g, true)) { A::TASK_COMBAT_PED(g, t, 0u, 16, 120000, 0); ++n; }
+            Notify(n ? "Bodyguards attacking" : "You have no bodyguards");
+        });
+        // Kerosene 0.9 (MIT, src/bodyguards.cpp scanFoes, Defend You): anyone within 60 m fighting you, or who just hurt
+        // you, is a foe; the squad fights them. Twice a second.
+        Toggle(C::Spawn, "squad.defend", "Bodyguards defend you", {"IS_PED_IN_COMBAT", "HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "TASK_COMBAT_PED"},
+               Hold::Frame, [](Ctx&, Feature&) {})
+            .tick = [this](Ctx& c, Feature&) {
+                if (guards_.empty() || c.nowMs - defendAt_ < 500) return;
+                defendAt_ = c.nowMs;
+                for (const Ref& p : Nearby(c, SHVI_ENTITY_PED, 60.0f, false)) {
+                    if (Same(p, c.ped) || std::any_of(guards_.begin(), guards_.end(), [&](const Ref& g) { return Same(g, p); })) continue;
+                    if (A::IS_PED_DEAD_OR_DYING(p, true)) continue;
+                    if (!A::IS_PED_IN_COMBAT(p, c.ped) && !A::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(c.ped, p, true, false)) continue;
+                    if (std::any_of(defendFoes_.begin(), defendFoes_.end(), [&](const Ref& f) { return Same(f, p); })) continue;
+                    defendFoes_.push_back(p);
+                    for (const Ref& g : guards_)
+                        if (A::DOES_ENTITY_EXIST(g) && !A::IS_PED_DEAD_OR_DYING(g, true)) A::TASK_COMBAT_PED(g, p, 0u, 16, 120000, 0);
+                    Log("trainer: bodyguards defend you from a ped fighting you");
+                }
+                defendFoes_.erase(std::remove_if(defendFoes_.begin(), defendFoes_.end(), [](const Ref& f) {
+                    return !A::DOES_ENTITY_EXIST(f) || A::IS_PED_DEAD_OR_DYING(f, true);
+                }), defendFoes_.end());
+                if (exists_("CLEAR_ENTITY_LAST_DAMAGE_ENTITY")) A::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(c.ped);  // the flag stays set otherwise
+            };
+        Action(C::Spawn, "squad.follow", "Bodyguards: follow me", {"SET_PED_AS_GROUP_MEMBER"}, [this](Ctx&, Feature&) {
+            guardHold_ = false;
+            for (const Ref& g : guards_) {
+                if (!A::DOES_ENTITY_EXIST(g)) continue;
+                A::CLEAR_PED_TASKS_IMMEDIATELY(g, false, false);
+                SetUpGuard(g);  // back in the group: they follow and defend you
+            }
+            Notify(guards_.empty() ? "You have no bodyguards" : "Bodyguards follow you");
+        });
+        Action(C::Spawn, "squad.hold", "Bodyguards: hold this position", {"REMOVE_PED_FROM_GROUP", "TASK_GUARD_CURRENT_POSITION"},
+               [this](Ctx&, Feature&) {
+                   guardHold_ = true;
+                   for (const Ref& g : guards_) {
+                       if (!A::DOES_ENTITY_EXIST(g)) continue;
+                       A::REMOVE_PED_FROM_GROUP(g);
+                       A::TASK_GUARD_CURRENT_POSITION(g, 15.0f, 10.0f, true);
+                   }
+                   Notify(guards_.empty() ? "You have no bodyguards" : "Bodyguards hold this spot until you say follow me");
+               });
+        Action(C::Spawn, "squad.bring", "Bring my bodyguards to me", {"SET_ENTITY_COORDS", "GET_ENTITY_COORDS"}, [this](Ctx& c, Feature&) {
+            int slot = 0;
+            for (const Ref& g : guards_) {
+                if (!A::DOES_ENTITY_EXIST(g) || A::IS_PED_IN_ANY_VEHICLE(g, false, false, true)) continue;
+                A::SET_ENTITY_COORDS(g, GuardSlot(c, slot++), false, false, false, false, -1.0f);
+            }
+            Notify(slot ? "Bodyguards brought to you" : "You have no bodyguards on foot");
+        });
+        Toggle(C::Spawn, "squad.ride", "Bodyguards ride in your vehicle", {"TASK_ENTER_VEHICLE", "IS_VEHICLE_SEAT_FREE", "TASK_LEAVE_VEHICLE"},
+               Hold::None, [](Ctx&, Feature&) {}).on = true;
+        Toggle(C::Spawn, "squad.keepup", "Bodyguards keep up after a teleport", {"SET_ENTITY_COORDS", "GET_ENTITY_COORDS"}, Hold::None,
+               [](Ctx&, Feature&) {}).on = true;
         { Feature& f = Action(C::Spawn, "spawn.attacker", "Spawn an attacker", squadNeeds,
                               [this](Ctx& c, Feature&) { QueueSquad(c, Role::Attacker, 1); });
           f.scriptCall = true; f.guess = true; }
@@ -2842,7 +3030,34 @@ public:
                        list->clear();
                    }
                    Notify("Squad deleted.");
-               }).guess = true;
+               });  // DELETE_PED as Clear area uses it
+        // Let them go: out of your group, back to being people on the street.
+        Action(C::Spawn, "squad.dismiss", "Dismiss my bodyguards (they walk away)", {"REMOVE_PED_FROM_GROUP", "SET_PED_AS_NO_LONGER_NEEDED"},
+               [this](Ctx&, Feature&) {
+                   if (guards_.empty()) { Notify("You have no bodyguards"); return; }
+                   for (Ref g : guards_)
+                       if (A::DOES_ENTITY_EXIST(g)) {
+                           A::REMOVE_PED_FROM_GROUP(g);
+                           if (exists_("SET_PED_KEEP_TASK")) A::SET_PED_KEEP_TASK(g, false);
+                           A::SET_PED_AS_NO_LONGER_NEEDED(shvi_p2u(&g));
+                       }
+                   guards_.clear();
+                   Notify("Bodyguards dismissed");
+               });
+        // Weapons for bodyguards: a weapon collection (the loadouts the game's scripts hand out), given to every
+        // guard now and to each new one. Which collection holds which guns is not known yet: try them.
+        {
+            std::vector<std::string> opts{"Off (as they come)"};
+            for (const HashName& h : kWeaponCollections)
+                if (h.hash != 0x066532DDu) opts.emplace_back(h.name);
+            ChoiceList(C::Spawn, "squad.arm", "Bodyguard weapons", {"_GIVE_WEAPON_COLLECTION_TO_PED"}, std::move(opts),
+                       [this](Ctx&, Feature&) {
+                           int n = 0;
+                           for (const Ref& g : guards_)
+                               if (A::DOES_ENTITY_EXIST(g) && !A::IS_PED_DEAD_OR_DYING(g, true)) { ArmGuard(g); ++n; }
+                           if (n) Notify("Bodyguards get that loadout (it takes a few seconds)");
+                       });
+        }
         Int(C::Gym, "player.gymfat", "Gym: body weight level (1 to 5)", {"VI_STAT_SET_INT"}, 3, 1, 5, 1,
             [](Ctx&, Feature&) {});
         Int(C::Gym, "player.gymmuscle", "Gym: muscle level (1 to 5)", {"VI_STAT_SET_INT"}, 3, 1, 5, 1,
@@ -3145,6 +3360,7 @@ public:
         ctx_.nowMs = now;
         lastTick_ = now;
         if (favDirty_) RefillFavorites();  // here, not in the menu callback that changed them
+        if (favOptDirty_) RefillFavOptions();
         if (!haveCore_) return;
         ctx_.ped = A::PLAYER_PED_ID();
         ctx_.veh = Ref{};
@@ -3157,6 +3373,16 @@ public:
         if (!Valid(ctx_.ped)) return;
         ++frame_;
         NoclipEndLanding(ctx_);  // after no-clip: back to normal damage once landed
+        StepMoney();             // a money request in flight (Z-ROX via VIctoryTrainer)
+        TrackAim(ctx_);          // the person aimed at, for the squad orders
+        StepWeaponGrant();       // a weapon request in flight (Z-ROX via VIctoryTrainer)
+        StepM0Spawn();           // a person being made (M0's creation)
+        BuildOverlay(ctx_);      // Visuals (Kerosene's ESP, radar, info)
+        if (weapons_.empty() && menu_ && exists_("VI_WEAPON_CATALOG") && now - weaponListTry_ >= 5000) {
+            weaponListTry_ = now;  // the game's list, once the story save is loaded
+            LoadWeaponCatalog();
+            if (!weapons_.empty()) BuildWeaponSearch(*menu_);
+        }
         // Off paths that could not run (no ped then, or the core failed): once an interval, until they clear the flag.
         for (auto& f : features_) {
             if (!f.pendingOff || f.on || now - f.lastApply < static_cast<std::uint32_t>(settings.reapplyMs)) continue;
@@ -3337,11 +3563,13 @@ public:
                   "player.clean", "player.extinguish"}},
             {C::Player, "Emotes", {"player.handsup", "player.cower", "player.scenario", "player.stopemote"}},
             {C::Player, "Fun", {"player.superpunch", "player.launch", "player.skydive", "player.shockwave", "player.forcefield"}},
-            {C::Player, "Money", {"player.cashfill", "player.cashfill.lucia", "player.banklevel", "player.bankfill"}},
+            {C::Player, "Money", {"money.amount", "money.give", "money.fill", "money.keepfull", "money.nolimit", "money.show",
+                  "money.bankstep", "money.bankadd", "money.banktake", "money.armour"}},
+            {C::Player, "Super powers", {"player.strength", "player.fly"}},
             {C::Player, "Story", {"player.storytake", "player.storyswitch", "player.bringsecond", "player.stoptasks"}},
             {C::Appearance, "Become someone", {"player.becomeas", "player.becomenear", "player.becomestory"}},
             {C::Appearance, "Outfits", {"player.outfitread", "player.outfitsave", "player.outfitscan", "player.outfits",
-                  "player.outfitwear", "player.outfitjason", "player.outfitjasonwear", "player.outfitlucia",
+                  "player.outfitwear", "player.outfitnext", "player.outfitprev", "player.outfitjason", "player.outfitjasonwear", "player.outfitlucia",
                   "player.outfitluciawear", "player.outfitrandom"}},
             {C::Appearance, "Wardrobe", {"player.wardslot", "player.wardlist", "player.warditem", "player.wardwear"}},
             {C::Appearance, "Basics and undress", {"player.underwear", "player.defaultoutfit", "player.strip"}},
@@ -3363,7 +3591,7 @@ public:
             {C::Gym, "Arms", {"body.19", "body.20", "body.21", "body.22"}},
             {C::Gym, "Legs", {"body.23", "body.24", "body.25", "body.26", "player.morphreset"}},
             {C::Gym, "Body apply method (test)", {"body.method"}},
-            {C::Weapons, "Weapons", {"weapon.pick", "weapon.give", "weapon.clearslots", "weapon.collection",
+            {C::Weapons, "Weapons", {"weapon.search", "weapon.showhidden", "weapon.pick", "weapon.give", "weapon.clearslots", "weapon.collection",
                   "weapon.bestcollection", "weapon.equip", "weapon.givecount", "weapon.giveall", "weapon.saveloadout",
                   "weapon.loadloadout", "weapon.drop", "weapon.hide", "weapon.keepdrop"}},
             {C::Weapons, "Ammo", {"weapon.infclip", "weapon.refill", "weapon.autorefill", "weapon.fillclip", "weapon.ammotype",
@@ -3391,13 +3619,15 @@ public:
             {C::Tuning, "Tyre smoke and lights", {"veh.tyresmoke", "veh.lightmult", "veh.applylight", "veh.maxupgrade"}},
             {C::Spawn, "Models", {"spawn.model", "spawn.distance", "spawn.vehicle", "spawn.vehiclecopy", "spawn.collectvehicles",
                   "spawn.ped", "spawn.pedcopy", "spawn.clone", "spawn.object", "spawn.objectcopy"}},
-            {C::Spawn, "Squad", {"spawn.squadmodel", "spawn.squadinvincible", "spawn.bodyguard", "spawn.attacker", "spawn.gangwar",
+            {C::Spawn, "Squad", {"spawn.bodyguard", "squad.arm", "squad.dismiss", "spawn.squadmodel", "spawn.squadinvincible", "spawn.attacker", "spawn.gangwar",
                   "spawn.zombies", "spawn.waves", "spawn.guardsattack", "spawn.cleansquad"}},
+            {C::Spawn, "Squad orders", {"squad.recruit", "squad.attackaimed", "squad.defend", "squad.follow", "squad.hold", "squad.bring", "squad.ride", "squad.keepup"}},
             {C::Spawn, "Story characters", {"spawn.other", "spawn.character", "spawn.charspawn", "spawn.charlist", "spawn.charinfo",
                   "spawn.charbring", "spawn.chardespawn"}},
             {C::Spawn, "Clean up", {"spawn.deletepeds", "spawn.deletevehicles"}},
             {C::Teleport, "Quick", {"teleport.tosecond", "tp.waypoint", "tp.clearwaypoint", "tp.step", "tp.forward", "tp.up",
                   "tp.down", "tp.noclip", "tp.noclipspeed", "tp.heading", "tp.undo"}},
+            {C::Teleport, "Freecam", {"cam.freecam", "cam.ghost", "cam.movetocam"}},
             {C::Teleport, "Places", {"tp.placecat", "tp.place", "tp.goplace", "tp.markplace"}},
             {C::Teleport, "Saved positions", {"tp.slot", "tp.save", "tp.load"}},
             {C::Teleport, "Waypoint", {"tp.waypointahead", "tp.waypointxyz"}},
@@ -3405,7 +3635,7 @@ public:
             {C::World, "Population", {"world.traffic", "world.holdtraffic", "world.peds", "world.holdpeds", "world.holdambient",
                   "world.flee", "world.nocops", "world.notrains", "world.noboats"}},
             {C::World, "Area", {"world.radius", "world.cleararea", "world.clearspare", "world.stopfires"}},
-            {C::World, "Nearby people", {"world.killpeds", "world.revive", "world.pedcash", "world.givepedcash", "world.freezepeds",
+            {C::World, "Nearby people", {"world.protectpeds", "world.killpeds", "world.revive", "world.pedcash", "world.givepedcash", "world.freezepeds",
                   "world.deletepeds", "world.restrain", "world.release", "world.surrender", "world.launchpeds", "world.stripnearby",
                   "world.riot", "world.freezetraffic"}},
             {C::World, "Nearby vehicles", {"world.deletevehicles", "world.explodevehicles", "world.repairvehicles",
@@ -3415,12 +3645,15 @@ public:
             {C::World, "Water", {"world.seastate", "world.sealevel", "world.applysealevel"}},
             {C::World, "Physics", {"world.explosiontype", "world.explosion", "world.orbital", "world.gravity", "world.pause"}},
             {C::World, "Scenery", {"world.lod", "world.holdlod", "world.freezeworld"}},
-            {C::Misc, "Mission", {"misc.skipstage", "misc.restartstage", "misc.restartmission", "misc.quitmission"}},
+            {C::Misc, "Cutscenes", {"skip.cutscene", "skip.auto", "skip.opening", "misc.hidehud"}},
+            {C::Misc, "Mission", {"misc.skipstage", "misc.restartstage", "misc.restartmission", "misc.quitmission", "misc.forcefail"}},
             {C::Weather, "Weather", {"weather.every", "weather.type", "weather.random", "weather.clear", "weather.hold", "weather.keep",
                   "weather.normal"}},
             {C::Weather, "Rain, snow and storms", {"weather.rain", "weather.rainfx", "weather.snow", "weather.lightning"}},
             {C::Weather, "Wind", {"weather.wind", "weather.winddir", "weather.windlevel"}},
             {C::Misc, "First person", {"player.firstperson", "player.firstpersonveh", "misc.firstperson", "misc.fpfov", "misc.fpheight"}},
+            {C::Misc, "Visuals (ESP, radar, info)", {"vis.peds", "vis.vehicles", "vis.health", "vis.tracers", "vis.arrows", "vis.distance",
+                  "vis.radar", "vis.info", "vis.fps"}},
             {C::Misc, "Screen and sound", {"misc.camshake", "misc.stopshake", "misc.clearfx", "misc.tcstrength", "misc.radionext"}},
             {C::Misc, "Logging", {"misc.logpos", "misc.logmodel", "misc.logcash", "misc.character", "misc.probe", "misc.counts"}},
             {C::Weather, "Sky", {"weather.skycolour"}},
@@ -3478,13 +3711,23 @@ public:
         if (f.experimental && !settings.allowExperimental) return "Experimental: switched off for this run";
         if (f.experimental) return std::string("Experimental: ") + (f.guess ? "an argument is assumed" : "native names are unconfirmed");
         if (f.id == "veh.jasonpersonal") return "Replacing Jason's vehicle can remove his previous car from the garage.";
-        if (f.id == "player.cashfill" || f.id == "player.cashfill.lucia")
-            return "At 0 $ the game removes cash: then this fills the bank. Withdraw at an ATM, then fill cash again.";
         if (f.id == "player.lookother" || f.id == "player.looknear" || f.id == "player.lookwear")
             return "Appearance only, not a switch. Go back to your own look before you save.";
         return {};
     }
 
+    // 2026-12-09 menu plan: the main page a category's options are listed on.
+    static int MenuHost(int c) {
+        using C = Category;
+        switch (static_cast<C>(c)) {
+            case C::Police: case C::Gym: case C::Animations: return static_cast<int>(C::Player);
+            case C::Tuning: return static_cast<int>(C::Vehicle);
+            case C::Time: case C::Weather: case C::Misc: return static_cast<int>(C::World);
+            default: return c;
+        }
+    }
+    // Experimental rows are hidden unless Settings > Show experimental options is on (2026-12-09 menu plan).
+    bool ShownInMenu(const Feature& f) const { return !f.experimental || settings.showExperimental; }
     // One page per category plus settings. Call after Refresh(); call again to rebuild labels.
     void BuildMenu(shvi::ui::Menu& menu) {
         using shvi::ui::Page;
@@ -3508,33 +3751,60 @@ public:
                                              "Camera, screen effects, radio, logging",
                                              "Not tested yet: try them, then tell what happened"};
         Page* pages[static_cast<int>(Category::Count)] = {};
-        for (int c = 0; c < static_cast<int>(Category::Count); ++c) pages[c] = &menu.AddPage(CategoryName(static_cast<Category>(c)));
+        // 2026-12-09 menu plan: 17 main pages down to 8. Police, Body and gym, Animations go on Player's page; Tuning on
+        // Vehicles (with Spawn vehicle); Time, Weather and Misc on World. Each keeps its own section headings.
+        for (int c = 0; c < static_cast<int>(Category::Count); ++c)
+            if (MenuHost(c) == c) pages[c] = &menu.AddPage(CategoryName(static_cast<Category>(c)));
+        for (int c = 0; c < static_cast<int>(Category::Count); ++c) pages[c] = pages[MenuHost(c)];
+        menu_ = &menu;
+        // Favourites first (2026-12-09 menu plan): recently used options, favourites with their hotkeys, add a favourite.
+        {
+            favAddPage_ = &menu.AddPage("Add a favourite");
+            FillFavAdd(*favAddPage_);
+            favKeysPage_ = &menu.AddPage("Hotkeys");
+            favOptPage_ = &menu.AddPage("Favourites");
+            menu.Root().Submenu("Favourites", *favOptPage_).Icon("icons/misc")
+                .Hint("Recently used options, and your favourites: each runs from its own key, without opening the menu.");
+            FillFavOptions(*favOptPage_);
+        }
         // Spawn vehicle first: the game's own catalog, by kind then make, each list searchable by typing.
         {
             Page& cars = menu.AddPage("Spawn vehicle");
             cars.Flat();  // one list under its headings, no tabs (2026-12-08)
-            menu.Root().Submenu("Spawn vehicle", cars).Icon("icons/spawnvehicle").Hint("Every vehicle of the game: cars, bikes, boats, aircraft...");
+            pages[static_cast<int>(Category::Vehicle)]->Submenu("Spawn vehicle", cars).Icon("icons/spawnvehicle")
+                .Hint("Every vehicle of the game: cars, bikes, boats, aircraft...");
             BuildVehiclePages(menu, cars);
         }
+        menu_ = &menu;
+        weaponSearchPage_ = &menu.AddPage("Give weapons");
+        BuildWeaponSearch(menu);
         // Features that cannot run in this build are left out; experimental ones (native names or an argument not
         // confirmed in this game) stay on their own page with an EXPERIMENTAL tag (2026-12-06: no separate page).
         Page& set = menu.AddPage("SETTINGS");
-        for (int c = 0; c < static_cast<int>(Category::Count); ++c) {
-            int shown = 0;
-            for (auto& f : features_)
-                if (static_cast<int>(f.cat) == c && f.available && !f.hidden) ++shown;
-            if (!shown) continue;  // nothing on it can run: not listed
-            char count[32];
-            std::snprintf(count, sizeof(count), "%d", shown);
+        {
+            using C = Category;
+            static const C kRoot[] = {C::Player, C::Appearance, C::Vehicle, C::Weapons, C::Spawn, C::Teleport, C::World, C::Beta};
             static const char* const kIcons[] = {"player", "police", "appearance", "gym", "animations", "weapons", "vehicle", "tuning", "spawn",
                                                  "teleport", "time", "weather", "world", "misc", "beta"};
             static_assert(std::size(kIcons) == static_cast<std::size_t>(Category::Count), "one icon a category");
-            menu.Root().Submenu(kTitles[c], *pages[c]).Icon(std::string("icons/") + kIcons[c]).Tag(count, kTagCount).Hint(kHints[c]);
+            for (const C rc : kRoot) {
+                const int c = static_cast<int>(rc);
+                if (rc == C::Beta && !settings.showExperimental) continue;  // untested: only with experimental options shown
+                int shown = 0;
+                for (auto& f : features_)
+                    if (MenuHost(static_cast<int>(f.cat)) == c && f.available && !f.hidden && ShownInMenu(f)) ++shown;
+                if (!shown && rc != C::Vehicle) continue;  // nothing on it can run: not listed (Vehicles has Spawn vehicle)
+                // no option counts next to the pages (2026-12-09 menu plan: noise to a player)
+                menu.Root().Submenu(rc == C::Vehicle ? "Vehicles" : kTitles[c], *pages[c]).Icon(std::string("icons/") + kIcons[c])
+                    .Hint(rc == C::Player ? "Health, abilities, police, body and gym, animations"
+                          : rc == C::Vehicle ? "Spawn a vehicle; the one you are in: repair, driving, tuning"
+                          : rc == C::World ? "Time, weather, traffic and people, camera, visuals"
+                                           : kHints[c]);
+            }
         }
         Page& plugins = menu.AddPage("PLUGINS");
         BuildPluginsPage(plugins);
-        menu.Root().Submenu("Plugins", plugins).Icon("icons/misc").Hint("Other mods Chiev VI installs and opens: Modmee Character Editor");
-        menu.Root().Submenu("Settings", set).Icon("icons/settings").Hint("Menu size, re-apply interval, status line");
+        menu.Root().Submenu("Settings", set).Icon("icons/settings").Hint("Menu size, language, controller, experimental options");
         for (int c = 0; c < static_cast<int>(Category::Count); ++c) {
         const char* pending = nullptr;  // a section whose first features were left out or moved
         const bool appearance = static_cast<Category>(c) == Category::Appearance;
@@ -3546,7 +3816,7 @@ public:
             Feature* fp = entry.second;
             Feature& f = *fp;
             if (entry.first) pending = appearance && std::string_view(entry.first) == "Become someone" ? nullptr : entry.first;
-            if (!f.available || f.hidden) continue;
+            if (!f.available || f.hidden || !ShownInMenu(f)) continue;
             // Weapons by category: a list per group, Enter gives that weapon (2026-12-04: easier than one long list)
             if (f.id == "weapon.give") continue;  // each weapon row gives it
             if (f.id == "anim.list") {
@@ -3573,6 +3843,36 @@ public:
                 }
                 ap.Submenu("Search all animations", all).Tag(std::to_string(anims::kCount), kTagCount)
                     .Hint("Type part of a name: dance, smoke, sit, lean, phone, workout...");
+                continue;
+            }
+            if (f.id == "spawn.bodyguard" && Usable(f)) {
+                // Pick who: a copy of you, or anyone from the game's people list (grouped, searchable); Enter spawns them.
+                Page& sp = *pages[c];
+                if (pending) { sp.Section(pending); pending = nullptr; }
+                Page& who = menu.AddPage("Spawn a bodyguard");
+                who.Button("A copy of you", [this] {
+                    squadPick_ = 0;
+                    if (Feature* m = Find("spawn.squadmodel")) m->i = 0;
+                    if (Valid(ctx_.ped)) QueueSquad(ctx_, Role::Bodyguard, 1);
+                }).Hint("Enter: a bodyguard who looks like you.");
+                for (std::size_t gi = 0; gi < kFirstAnimalGroup && gi < std::size(kPedGroups); ++gi) {
+                    std::size_t n = 0;
+                    for (const auto& m : kPedModels) n += m.group == gi ? 1 : 0;
+                    if (!n) continue;
+                    Page& gp = menu.AddPage(kPedGroups[gi]);
+                    gp.Searchable();
+                    for (const auto& m : kPedModels) {
+                        if (m.group != gi) continue;
+                        const ModelKey key = m.key;
+                        gp.Button(m.name, [this, key] {
+                            squadPick_ = key;
+                            if (Feature* sm = Find("spawn.squadmodel")) sm->i = 1;
+                            if (Valid(ctx_.ped)) QueueSquad(ctx_, Role::Bodyguard, 1);
+                        }).Detail(m.model).Hint("Enter: spawns this person as your bodyguard. Again for one more.");
+                    }
+                    who.Submenu(kPedGroups[gi], gp).Hint("Type to search.");
+                }
+                sp.Submenu("Spawn a bodyguard", who).Hint("Pick who: a copy of you, or anyone from the game's people. Enter spawns them.");
                 continue;
             }
             if (f.id == "player.becomeas") {
@@ -3617,11 +3917,22 @@ public:
                             if (!Valid(ctx_.ped)) { Show("No player character right now"); return; }
                             WearModel(ctx_, key);
                         }).Detail(m.model).Hint("Enter: you take this look. Appearance > Back to my own look undoes it.");
+                        if (gi >= 4) {  // animals: the picture from the game's own files (tools/game_pictures)
+                            char img[40];
+                            std::snprintf(img, sizeof(img), "animals/0x%016llX", static_cast<unsigned long long>(key));
+                            gp.Image(img);
+                        }
                     }
                     who.Submenu(kPedGroups[gi], gp).Tag(std::to_string(n), kTagCount).Hint("Type to search.");
                 }
                 ap.Submenu("Become someone", who).Tag(std::to_string(total), kTagCount)
                     .Hint("Any person or animal of the game. Your look only: you stay yourself for the story.");
+            }
+            if (f.id == "weapon.search" && weaponSearchPage_ && Usable(f)) {  // Z-ROX weapon giving: its own page
+                Page& wp = *pages[c];
+                if (pending) { wp.Section(pending); pending = nullptr; }
+                wp.Submenu(f.label, *weaponSearchPage_).Hint("Every weapon the game has, given the way a pickup gives it");
+                continue;
             }
             if (f.id == "weapon.pick" && !f.experimental) {
                 Page& wp = *pages[c];
@@ -3629,6 +3940,7 @@ public:
                 Feature* give = Find("weapon.give");
                 for (std::size_t gi = 0; gi < WeaponGroups().size(); ++gi) {
                     const WeaponGroup& g = WeaponGroups()[gi];
+                    if (!settings.showExperimental && std::strcmp(g.title, "Unknown") == 0) continue;  // not weapon specs
                     int n = 0;
                     for (const auto& w : kWeaponPicks) n += InWeaponGroup(gi, w) ? 1 : 0;
                     if (!n) continue;
@@ -3637,7 +3949,8 @@ public:
                     for (const auto& w : kWeaponPicks) {
                         if (!InWeaponGroup(gi, w)) continue;
                         const std::uint32_t h = w.hash;
-                        const std::string img = WeaponImage(h);
+                        std::string img = WeaponImage(h);
+                        if (img.empty()) img = "icons/weapons";  // no picture in the game files (flare gun, golf clubs...)
                         if (groupImage.empty()) groupImage = img;
                         gp.Button(w.name, [this, h, give] {
                             if (!give || !Usable(*give)) { Activate("weapon.give"); return; }
@@ -3657,8 +3970,8 @@ public:
                 pending = nullptr;
             }
             switch (f.kind) {
-                case Kind::Action: p.Button(f.label, [this, fp] { Activate(*fp); }); break;
-                case Kind::Toggle: p.Toggle(f.label, &f.on, [this, fp] { Activate(*fp); }); break;
+                case Kind::Action: p.Button(f.label, [this, fp] { NoteRecent(fp->id); Activate(*fp); }); break;
+                case Kind::Toggle: p.Toggle(f.label, &f.on, [this, fp] { NoteRecent(fp->id); Activate(*fp); }); break;
                 case Kind::Int: p.Int(f.label, &f.i, f.imin, f.imax, f.istep, [this, fp] { Activate(*fp); }); break;
                 case Kind::Float: p.Float(f.label, &f.f, f.fmin, f.fmax, f.fstep, 2, [this, fp] { Activate(*fp); }); break;
                 case Kind::Choice: p.Choice(f.label, &f.i, f.options, [this, fp] { Activate(*fp); }); break;
@@ -3689,8 +4002,15 @@ public:
             .Hint("How often held toggles are applied again")
             .Toggle("Status line", &settings.showStatus, [this] { SaveSettings(); })
             .Hint("Position, heading and speed at the top left")
+            .Toggle("Clean recording mode", &settings.cleanMode)
+            .Hint("For videos: while the menu is closed, nothing of the menu is drawn (no notices, no status line). Kerosene.")
             .Button("Log feature availability", [this] { LogAvailability(); })
-            .Hint("Writes every feature's state to shvi.log");
+            .Hint("Writes every feature's state to shvi.log")
+            .Toggle("Experimental UI", &settings.sidebarUi, [this] { SaveSettings(); })
+            .Hint("A window with the pages in a sidebar and the options in cards. Off: the list menu (the main one).")
+            .Toggle("Show experimental options", &settings.showExperimental, [this] { SaveSettings(); ++carsVersion_; })
+            .Hint("Off: options not tested in this game yet are hidden, and the Beta test page with them.")
+            .Submenu("Plugins", plugins).Icon("icons/misc").Hint("Other mods Chiev VI installs and opens: Modmee Character Editor");
     }
 
     void LogAvailability() {
@@ -3904,30 +4224,13 @@ private:
     }
     // Bank up to the BuckMe limit picked in the menu: above it the account stops paying (see trainer::cash), and
     // the trainer cannot read the level. Only the main part is written.
-    void FillBank() {
-        std::uintptr_t manager = CashManager();
-        if (!manager) return;
-        cash::Bank bank = cash::FindBank(manager);
-        std::uint64_t before = 0;
-        if (!bank.main || !cash::Read(bank.main, before)) { Log("trainer: bank: account not found in the inventory"); return; }
-        int choice = std::clamp(Find("player.banklevel")->i, 0, static_cast<int>(std::size(cash::kBankLimits)) - 1);
-        const std::uint64_t limit = cash::kBankLimits[choice];
-        if (bank.total >= limit) {
-            Log("trainer: bank already " + std::to_string(bank.total) + ", the limit picked is " + std::to_string(limit));
-            return;
-        }
-        if (!guarded::Store32(bank.main, static_cast<std::uint32_t>(before + (limit - bank.total)))) { Log("trainer: bank: write refused"); return; }
-        Notify("Bank now holds " + std::to_string(limit) + " $. The amount shown on screen updates after your next purchase.");
-        Log("trainer: bank " + std::to_string(bank.total) + " -> " + std::to_string(limit));
-        shownLog_ = logCount_;  // the notice above stays on screen
-    }
 
     // REQUEST_MODEL, wait up to 200 ticks, SET_PLAYER_MODEL (GTA V's sequence). True once the player wears it.
     bool WearModel(Ctx& /*c*/, ModelKey model) {
         using shvi::invoke;
         using shvi::sdk::EngineHash;
         if (!model || !ModelQuery("IS_MODEL_VALID", model)) { Log("trainer: model not valid (models are 64-bit keys)"); return false; }
-        if (ModelQuery("IS_MODEL_A_VEHICLE", model)) { Log("trainer: that model is a vehicle, not a person"); return false; }
+        if (NotAPerson(model)) { Log("trainer: that model is a vehicle, not a person"); return false; }
         invoke<void>(EngineHash("REQUEST_MODEL"), model, false);
         for (int i = 0; i < 200 && !ModelQuery("HAS_MODEL_LOADED", model); ++i) shvi::wait(0);
         const bool loaded = ModelQuery("HAS_MODEL_LOADED", model);
@@ -4560,7 +4863,9 @@ private:
         page.Toggle("Get in after spawning", &settings.getIn, [this] { SaveSettings(); })
             .Hint("Puts you in the driver's seat once the vehicle appears. From another vehicle, it is left next to you.");
         page.Toggle("Keep the previous vehicle", &settings.keepPrevious)
-            .Hint("Off: a new vehicle replaces the last one the menu spawned (unless you sit in it). On: they all stay; too many can stop new ones appearing.");
+            .Hint("Off: a new vehicle replaces the last one the menu spawned (unless you sit in it). On: up to the spawn limit stay.");
+        page.Int("Spawn limit", &settings.spawnLimit, 2, 50, 1, [this] { SaveSettings(); })
+            .Hint("With Keep the previous vehicle on: the most spawned vehicles kept. One more deletes the oldest (never the one you're in). Kerosene.");
         page.Toggle("Bring it to me, on its wheels", &settings.spawnOnRoad, [this] { SaveSettings(); })
             .Hint("Spawned on foot: the vehicle comes to where you stood (in it) or in front of you (further for big ones: trucks, planes), on the ground.");
         page.Toggle("Mark it as mine (no tracker, not stolen)", &settings.ownSpawned, [this] { SaveSettings(); })
@@ -5133,6 +5438,9 @@ public:
             else if (std::sscanf(line, "get_in %d", &v) == 1) settings.getIn = v != 0;
             else if (std::sscanf(line, "remember_mods %d", &v) == 1) settings.rememberMods = v != 0;
             else if (std::sscanf(line, "status_line %d", &v) == 1) settings.showStatus = v != 0;
+            else if (std::sscanf(line, "spawn_limit %d", &v) == 1 && v >= 2 && v <= 50) settings.spawnLimit = v;
+            else if (std::sscanf(line, "show_experimental %d", &v) == 1) settings.showExperimental = v != 0;
+            else if (std::sscanf(line, "sidebar_ui %d", &v) == 1) settings.sidebarUi = v != 0;
             else if (char key[16] = {}; std::sscanf(line, "menu_key %15s", key) == 1) settings.menuKey = MenuKeyCode(key);
             else {
                 char code[16] = {};
@@ -5256,6 +5564,9 @@ public:
                      settings.spawnOnRoad ? 1 : 0, settings.ownSpawned ? 1 : 0, settings.getIn ? 1 : 0, settings.language.c_str());
         std::fprintf(f, "remember_mods %d\n", settings.rememberMods ? 1 : 0);
         std::fprintf(f, "status_line %d\n", settings.showStatus ? 1 : 0);
+        std::fprintf(f, "spawn_limit %d\n", settings.spawnLimit);
+        std::fprintf(f, "show_experimental %d\n", settings.showExperimental ? 1 : 0);
+        std::fprintf(f, "sidebar_ui %d\n", settings.sidebarUi ? 1 : 0);
         std::fprintf(f, "controller %d\n", settings.pad);
         std::fprintf(f, "# menu_key: a second key that opens the menu besides F4: F1 F2 F3 F6 F7 F11 F12 Insert Home End\n"
                         "# PageUp PageDown Pause (larp uses F5, F8, F9 and F10). none: F4 only.\nmenu_key %s\n",
@@ -5567,9 +5878,19 @@ private:
                            spawned_.end());
             ks_.inOld = !settings.keepPrevious && c.inVehicle &&
                         std::any_of(spawned_.begin(), spawned_.end(), [&](const Ref& v) { return Same(v, c.veh); });
-            if (!settings.keepPrevious)
+            if (!settings.keepPrevious) {
                 for (const Ref& v : spawned_)
                     if (!(c.inVehicle && Same(v, c.veh))) deleteQueue_.push_back(v);
+            } else if (static_cast<int>(spawned_.size()) >= settings.spawnLimit) {  // Kerosene: the oldest you aren't in
+                std::size_t keep = spawned_.size();
+                std::vector<Ref> drop;
+                for (const Ref& v : spawned_)
+                    if (static_cast<int>(keep) >= settings.spawnLimit && !(c.inVehicle && Same(v, c.veh))) { drop.push_back(v); --keep; }
+                for (const Ref& v : drop) {
+                    deleteQueue_.push_back(v);
+                    spawned_.erase(std::remove_if(spawned_.begin(), spawned_.end(), [&](const Ref& w) { return Same(w, v); }), spawned_.end());
+                }
+            }
             ks_.seat = (settings.getIn && !c.inVehicle) || ks_.inOld || (settings.getIn && c.inVehicle);
             ks_.speed = c.inVehicle ? A::GET_ENTITY_SPEED(c.veh) : 0.0f;
             if (c.inVehicle) { ks_.held = c.veh; A::FREEZE_ENTITY_POSITION(c.veh, true); }
@@ -5973,11 +6294,27 @@ private:
             EndWatch();
         }
     }
+    // 2026-12-09, larp 1.3.0: IS_MODEL_A_VEHICLE answered yes for the player's own model, so bodyguards never
+    // spawned. A model the game calls a person is a person; it is refused only when the game says vehicle and not person.
+    bool NotAPerson(ModelKey model) {
+        if (!ModelQuery("IS_MODEL_A_VEHICLE", model)) return false;
+        const bool ped = exists_("IS_MODEL_A_PED") && ModelQuery("IS_MODEL_A_PED", model);
+        char b[128];
+        std::snprintf(b, sizeof(b), "trainer: model 0x%llX: IS_MODEL_A_VEHICLE yes, IS_MODEL_A_PED %s",
+                      static_cast<unsigned long long>(model), ped ? "yes (spawned as a person)" : "no");
+        Log(b);
+        return !ped;
+    }
     void SpawnPed(const Ctx& c, ModelKey model, const Vec3* where = nullptr) {
         if (!model) { Log("trainer: no model selected"); return; }
-        if (ModelQuery("IS_MODEL_A_VEHICLE", model)) { Log("trainer: that model is a vehicle, not a person"); return; }
+        if (NotAPerson(model)) { Log("trainer: that model is a vehicle, not a person"); return; }
         Vec3 p = where ? *where : Ahead(c);
         StartSpawnWatch(SHVI_ENTITY_PED, model, p);
+        if (exists_("VI_SPAWN_PED")) {  // M0's creation (the script wrapper below made nobody on larp 1.3.0)
+            m0Spawn_ = M0Spawn{true, model, p, A::GET_ENTITY_HEADING(c.ped) * 0.0174532925f, c.nowMs};
+            StepM0Spawn();
+            return;
+        }
         std::uint64_t a[13] = {};
         a[0] = model;
         a[1] = PackXY(p);
@@ -5992,6 +6329,29 @@ private:
         if (FailedAtOnce(watch_.task)) { ScheduleRetry(true, model); return; }
         retry_.active = false;
         PinWatchedTask();
+    }
+    struct M0Spawn {
+        bool active = false;
+        ModelKey model = 0;
+        Vec3 pos{};
+        float heading = 0;
+        std::uint32_t since = 0;
+    } m0Spawn_;
+    // Called every tick while a person is being made: VI_SPAWN_PED answers 2 while the model streams in.
+    void StepM0Spawn() {
+        if (!m0Spawn_.active) return;
+        const int r = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_SPAWN_PED"), m0Spawn_.model, m0Spawn_.pos.x,
+                                                 m0Spawn_.pos.y, m0Spawn_.pos.z, m0Spawn_.heading);
+        if (r == 2 && ctx_.nowMs - m0Spawn_.since < 15000) return;
+        m0Spawn_.active = false;
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: VI_SPAWN_PED 0x%llX returned %d after %u ms", static_cast<unsigned long long>(m0Spawn_.model), r,
+                      ctx_.nowMs - m0Spawn_.since);
+        Log(b);
+        if (r != 1) {
+            Notify(r == 2 ? "That person's model took too long to load" : "The game made nobody (" + std::to_string(r) + ")");
+            EndWatch();
+        }
     }
     // A creation that fails one of the engine's gates (0x14115B2F0: no script instance that may own entities on
     // this thread, model, pool) hands back a task that is already complete (status 5) with no entity. The owner
@@ -6952,37 +7312,101 @@ private:
         Float(C::Player, "player.regen", "Health recharge multiplier", {"SET_PLAYER_HEALTH_RECHARGE_MULTIPLIER", "GET_PLAYER_INDEX"},
               1.0f, 0.0f, 20.0f, 0.5f,
               [](Ctx&, Feature& f) { A::SET_PLAYER_HEALTH_RECHARGE_MULTIPLIER(A::GET_PLAYER_INDEX(), f.f); });
-        // Cash is an inventory item (see trainer::cash). Writing its amount field alone kept purchases working
-        // (2026-11-29, 18:34); writing other copies too had broken them.
-        auto fillCash = [this](std::uint32_t inventory, std::string who) {
-            return [this, inventory, who](Ctx&, Feature&) {
-                std::uintptr_t manager = CashManager();
-                if (!manager) return;
-                std::uintptr_t at = cash::Carried(manager, inventory);
-                std::uint32_t before = 0;
-                if (!at || !cash::Read(at, before)) {
-                    // At 0 $ the game removes the cash item, and making one takes an async item native, which
-                    // plugins cannot call yet. The bank is written in place, so fill that: an ATM turns it into cash.
-                    Log("trainer: cash: no cash item for " + who + " (the game removes it at 0 $); filling the bank instead: withdraw at an ATM, then fill cash again");
-                    FillBank();
-                    return;
-                }
-                if (before >= cash::kCap) { Log("trainer: " + who + "'s cash already " + std::to_string(before) + ", the cap is 20000"); return; }
-                if (!guarded::Store32(at, cash::kCap)) { Log("trainer: cash: write refused"); return; }
-                // The write is real (purchases use it), but the game's money display only redraws on a real
-                // transaction; no refresh trigger is known (Kerosene's research agrees).
-                Notify(who + " now has 20 000 $. The money shown on screen updates after your next purchase.");
-                Log("trainer: " + who + "'s cash " + std::to_string(before) + " -> 20000");
-                shownLog_ = logCount_;  // the notice above stays on screen
-            };
-        };
-        Action(C::Player, "player.cashfill", "Cash: fill up to 20 000 $ (Jason)", {}, fillCash(cash::kJason, "Jason"));
-        Action(C::Player, "player.cashfill.lucia", "Cash: fill up to 20 000 $ (Lucia)", {}, fillCash(cash::kLucia, "Lucia"));
-        // Above its BuckMe limit the account stops paying (see trainer::cash), and the trainer cannot read the
-        // level: the player picks it, lowest by default. Only the main part is written.
-        ChoiceList(C::Player, "player.banklevel", "Bank: your BuckMe limit", {},
-                   {"15 000 $", "100 000 $", "500 000 $", "2 000 000 $ (Premium)"}, [](Ctx&, Feature&) {});
-        Action(C::Player, "player.bankfill", "Bank: fill up to that limit", {}, [this](Ctx&, Feature&) { FillBank(); });
+        // Money: the old in-place cash and bank writes ($20,000 cap, screen updated only after a purchase) were
+        // replaced on 2026-12-09 by the Z-ROX money rows below, which go through the game's own transaction.
+
+        // ============================================================ Z-ROX money, Skip, HUD, strength, fly
+        // Ported from VIctoryTrainer 2.1.5 (Keel62155, GPL-3.0-or-later), itself from Z-ROX and its plus5 build by
+        // KLVS and the Z-ROX contributors (GPL-3.0-or-later): extras.rs give_cash / fill_wallet, lab_money.rs, bank.rs,
+        // skip.rs, more.rs (hide_hud, set_strength), lab_player.rs (fly). The game-side calls are shvi_core natives
+        // (src/games/gta6/gta6_profile.cpp, namespace zrox). Cash goes through the game's own inventory transaction,
+        // so the money on screen updates at once.
+        ChoiceList(C::Player, "money.amount", "Give cash amount", {}, {"$1,000", "$10,000", "$100,000", "$1,000,000", "$10,000,000"},
+                   [](Ctx&, Feature&) {})
+            .i = 1;
+        Action(C::Player, "money.give", "Give cash", {"VI_GIVE_ITEM", "VI_CASH"}, [this](Ctx&, Feature&) {
+            const Feature* a = Find("money.amount");
+            StartGive(kCashItem, kCashAmounts[a && a->i >= 0 && a->i < 5 ? a->i : 1], false);
+        });
+        Action(C::Player, "money.fill", "Fill the wallet", {"VI_GIVE_ITEM", "VI_CASH"}, [this](Ctx&, Feature&) {
+            const std::int64_t wallet = CashNow(0);
+            if (wallet < 0) {
+                Notify("Cash on hand could not be read");
+                return;
+            }
+            const std::int64_t add = FeatureOn("money.nolimit") ? kFillNoLimit : kWalletLimit - wallet;
+            if (add <= 0) Notify("The wallet is full: " + Dollars(wallet) + " on hand is the game's limit (No wallet limit lifts it)");
+            else StartGive(kCashItem, add, false);
+        });
+        Toggle(C::Player, "money.keepfull", "Keep wallet full", {"VI_GIVE_ITEM", "VI_CASH"}, Hold::Interval, [this](Ctx&, Feature& f) {
+            if (!f.on || moneyOp_) return;
+            const std::int64_t wallet = CashNow(0);
+            if (wallet >= 0 && wallet < kWalletLimit) StartGive(kCashItem, kWalletLimit - wallet, true);
+        });
+        Toggle(C::Player, "money.nolimit", "No wallet limit (up to $99,999,999)", {"VI_WALLET_LIMIT"}, Hold::Interval, [this](Ctx&, Feature& f) {
+            const int now = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_WALLET_LIMIT"), f.on ? 1 : 0);
+            if (f.on && now != 1) {
+                f.on = false;
+                Notify("The wallet limit wasn't found in the game's data: nothing changed");
+            } else if (f.on && !walletLifted_) {
+                Notify("No wallet limit: on (cash on hand up to $99,999,999)");
+            } else if (!f.on && walletLifted_) {
+                Notify("No wallet limit: off ($20,000 again)");
+            }
+            walletLifted_ = now == 1;
+        });
+        Action(C::Player, "money.show", "Show wallet and bank", {"VI_CASH"}, [this](Ctx&, Feature&) {
+            const std::int64_t wallet = CashNow(0), bank = CashNow(1);
+            if (wallet < 0 || bank < 0) {
+                Notify("Cash could not be read: the player has no inventory right now");
+                return;
+            }
+            Log("trainer: money: wallet " + std::to_string(wallet) + ", bank " + std::to_string(bank));
+            Notify("Wallet " + Dollars(wallet) + ", bank " + Dollars(bank));
+        });
+        ChoiceList(C::Player, "money.bankstep", "Bank amount", {}, {"$100,000", "$1,000,000", "$100,000,000"}, [](Ctx&, Feature&) {})
+            .i = 1;
+        Action(C::Player, "money.bankadd", "Add to the bank", {"VI_SET_BANK", "VI_CASH"}, [this](Ctx&, Feature&) { StartBank(+1); });
+        Action(C::Player, "money.banktake", "Take from the bank", {"VI_SET_BANK", "VI_CASH"}, [this](Ctx&, Feature&) { StartBank(-1); });
+        Action(C::Weapons, "weapon.search", "Give weapons",
+               {"VI_WEAPON_CATALOG", "VI_WEAPON_NAME", "VI_GIVE_WEAPON", "VI_DRAW_WEAPON"}, [this](Ctx&, Feature&) {
+                   LoadWeaponCatalog();
+                   LogWeaponCatalog();
+               });
+        Toggle(C::Weapons, "weapon.showhidden", "Show hidden weapons in that list", {"VI_WEAPON_CATALOG"}, Hold::None,
+               [this](Ctx&, Feature&) { if (menu_) BuildWeaponSearch(*menu_); });
+        Action(C::Player, "money.armour", "Give body armour", {"VI_GIVE_ITEM", "VI_ITEM_COUNT"},
+               [this](Ctx&, Feature&) { StartGive(kBodyArmour, 1, false); });
+
+        Action(C::Misc, "skip.cutscene", "Skip cutscene", {"VI_SKIP_CUTSCENES", "VI_CUTSCENES_PLAYING"}, [this](Ctx&, Feature&) {
+            const int n = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_SKIP_CUTSCENES"));
+            if (n > 0) {
+                Notify(n == 1 ? std::string("Skipped the cutscene") : "Skipped " + std::to_string(n) + " cutscenes");
+                return;
+            }
+            const int playing = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_CUTSCENES_PLAYING"));
+            Notify(playing > 0 ? "This cutscene cannot be skipped yet: the game allows it after a moment" : "No cutscene is playing");
+        });
+        Toggle(C::Misc, "skip.auto", "Auto-skip cutscenes", {"VI_SKIP_CUTSCENES"}, Hold::Interval, [this](Ctx&, Feature& f) {
+            if (f.on && shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_SKIP_CUTSCENES")) > 0) Notify("Auto-skip: skipped a cutscene");
+        });
+        Toggle(C::Misc, "skip.opening", "Fast-forward the opening scenes (new game)", {"VI_FAST_OPENING"}, Hold::None, [this](Ctx&, Feature& f) {
+            const int now = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_FAST_OPENING"), f.on ? 1 : 0);
+            Notify(now < 0 ? "Fast-forward opening: the game's switch could not be written"
+                   : now ? "Fast-forward opening: on (the opening scenes play at 100 times speed)" : "Fast-forward opening: off");
+        });
+        Toggle(C::Misc, "misc.hidehud", "Hide HUD", {"VI_HIDE_HUD"}, Hold::Interval, [](Ctx&, Feature& f) {
+            shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_HIDE_HUD"), f.on);
+        });
+        Toggle(C::Player, "player.strength", "Super strength (fast sprint, high jump)",
+               {"VI_RUN_MULTIPLIER", "SET_ENTITY_VELOCITY", "GET_ENTITY_FORWARD_VECTOR", "GET_ENTITY_SPEED", "IS_ENTITY_IN_AIR",
+                "GET_ENTITY_COORDS"},
+               Hold::Frame, [this](Ctx& c, Feature& f) { ApplyStrength(c, f.on); })
+            .tick = [this](Ctx& c, Feature&) { StepStrength(c); };
+        Toggle(C::Player, "player.fly", "Fly (jetpack)",
+               {"VI_PLAYER_TELEPORT", "SET_ENTITY_VELOCITY", "GET_ENTITY_COORDS", "GET_GAMEPLAY_CAM_ROT", "DOES_ENTITY_EXIST"},
+               Hold::Frame, [this](Ctx& c, Feature& f) { ApplyFly(c, f.on); })
+            .tick = [this](Ctx& c, Feature&) { StepFly(c); };
         // The fog id (the native's Hash) is not known: one candidate per press, the log says which was used.
         ChoiceList(C::World, "world.fowid", "Map reveal: fog id to try", {}, {"0", "current character", "jason", "lucia"},
                    [](Ctx&, Feature&) {});
@@ -7483,10 +7907,39 @@ private:
                    [this](Ctx&, Feature&) { SendMissionAction(2); }).guess = true;
             Action(C::Misc, "misc.quitmission", "Quit the mission", {"VI_MISSION_UI_ACTION"},
                    [this](Ctx&, Feature&) { SendMissionAction(3); }).guess = true;
+            // Kerosene (world.cpp buildMission): GTA VI has no abort native, so the mission is failed the way the game
+            // does it: you get wasted (Invincible goes off first) and the game's fail screen offers retry / skip. Twice.
+            Action(C::Misc, "misc.forcefail", "Force mission fail (wasted)", {"SET_ENTITY_HEALTH", "SET_ENTITY_INVINCIBLE"},
+                   [this](Ctx& c, Feature&) {
+                       if (c.nowMs > failArmedUntil_) {
+                           failArmedUntil_ = c.nowMs + 3000;
+                           Notify("Press Force mission fail again within 3 s to confirm");
+                           return;
+                       }
+                       failArmedUntil_ = 0;
+                       if (Feature* god = Find("player.god"); god && god->on) Set("player.god", false);
+                       A::SET_ENTITY_INVINCIBLE(c.ped, false);
+                       A::SET_ENTITY_HEALTH(c.ped, 0, Ref{}, false, false);
+                   });
 
             // Outfits by name (the game's own outfits for Jason or Lucia) and body shape.
             Action(C::Appearance, "player.outfitrandom", "Random outfit (the character you play)", {"VI_PED_APPLY_OUTFIT"},
                    [this](Ctx& c, Feature&) { WearOutfit(c, 0); }).guess = true;
+            // Kerosene 0.9 (MIT, src/wardrobe.cpp Next Look): step through the character's own outfits, wrapping round.
+            for (const int step : {1, -1})
+                Action(C::Appearance, step > 0 ? "player.outfitnext" : "player.outfitprev", step > 0 ? "Next outfit" : "Previous outfit",
+                       {"VI_PED_APPLY_OUTFIT", "VI_GET_PLAYER_CHARACTER_HASH"}, [this, step](Ctx& c, Feature&) {
+                           const std::uint32_t me = MyCharacter();
+                           const char who = me == 0xD058819Fu ? 'F' : me == 0x072B3FF4u ? 'M' : 0;
+                           if (!who) { Notify("Next / previous outfit works for Jason and Lucia"); return; }
+                           const char* id = who == 'M' ? "player.outfitjason" : "player.outfitlucia";
+                           const int n = static_cast<int>(OutfitsOf(who).size());
+                           Feature* f = Find(id);
+                           if (!f || n <= 0) { Notify("No outfits found for this character"); return; }
+                           if (outfitWorn_ && c.nowMs - lastOutfitMs_ < 1000) { Notify("Wait a second between two outfits."); return; }
+                           f->i = ((f->i + step) % n + n) % n;
+                           WearOutfitOf(c, who, id);
+                       }).guess = true;
             ChoiceList(C::Appearance, "player.outfitjason", "Jason's outfit", {"VI_PED_APPLY_OUTFIT"}, OutfitOptions('M'), [](Ctx&, Feature&) {});
             Action(C::Appearance, "player.outfitjasonwear", "Wear it (as Jason)", {"VI_PED_APPLY_OUTFIT", "VI_GET_PLAYER_CHARACTER_HASH"},
                    [this](Ctx& c, Feature&) { WearOutfitOf(c, 'M', "player.outfitjason"); }).guess = true;
@@ -7950,13 +8403,33 @@ private:
         // faces the camera and is placed every frame at a position kept here, so the game cannot pull it back. WASD move
         // where the camera looks, Space/E up, Ctrl/Q down, Shift fast, Alt slow; pad: left stick, triggers. Invincible
         // and see-through while flying, and until landing after switching off.
-        Toggle(C::Teleport, "tp.noclip", "No-clip (fly, on foot or in a car)",
-               {"FREEZE_ENTITY_POSITION", "SET_ENTITY_COORDS", "GET_ENTITY_COORDS", "GET_GAMEPLAY_CAM_ROT", "SET_ENTITY_COLLISION"},
+        Toggle(C::Teleport, "tp.noclip", "No-clip (fly through things, on foot)",
+               {"VI_PLAYER_TELEPORT", "SET_ENTITY_VELOCITY", "GET_ENTITY_COORDS", "GET_GAMEPLAY_CAM_ROT", "DOES_ENTITY_EXIST"},
                Hold::Frame, [this](Ctx& c, Feature& f) {
-                   if (!f.on) NoclipLetGo(c.nowMs);
+                   if (!f.on && !FeatureOn("player.fly") && !FeatureOn("cam.freecam")) MoverRelease(c.nowMs);
                })
             .tick = [this](Ctx& c, Feature&) { NoclipFly(c); };
         Float(C::Teleport, "tp.noclipspeed", "No-clip speed (x 10 m/s)", {}, 1.0f, 0.1f, 10.0f, 0.1f, [](Ctx&, Feature&) {});
+        // Kerosene 0.9 (MIT, src/freecam.cpp): Detached Freecam, Ghost Observer, Move Player to Camera. Kerosene's
+        // script camera is made with CREATE_CAMERA, which ended the game from our thread (02/12, see fpcam), so this is
+        // Kerosene's own fallback mode: the camera is an invisible player flown through things, put back where it started
+        // on exit. The flight is the No-clip mover (M0's teleport), so it is as safe as No-clip.
+        Toggle(C::Teleport, "cam.freecam", "Detached freecam (you go back on exit)",
+               {"VI_PLAYER_TELEPORT", "SET_ENTITY_VELOCITY", "GET_ENTITY_COORDS", "GET_GAMEPLAY_CAM_ROT", "DOES_ENTITY_EXIST"},
+               Hold::Frame, [this](Ctx& c, Feature& f) { FreecamSwitch(c, f.on); })
+            .tick = [this](Ctx& c, Feature&) { if (!FeatureOn("tp.noclip")) NoclipFly(c); };  // one mover a frame
+        Toggle(C::Teleport, "cam.ghost", "Ghost observer (frozen look, invisible, ignored, freecam)",
+               {"VI_PLAYER_TELEPORT", "SET_ENTITY_VELOCITY", "GET_ENTITY_COORDS", "GET_GAMEPLAY_CAM_ROT", "DOES_ENTITY_EXIST"},
+               Hold::Frame, [this](Ctx& c, Feature& f) { GhostSwitch(c, f.on); });
+        Action(C::Teleport, "cam.movetocam", "Move player to camera", {"VI_PLAYER_TELEPORT", "GET_ENTITY_COORDS"},
+               [this](Ctx& c, Feature&) {
+                   if (!FeatureOn("cam.freecam")) { Notify("Freecam is off"); return; }
+                   freecamStart_ = A::GET_ENTITY_COORDS(c.ped, true);  // Kerosene: in no-clip mode the camera is you: stay here
+                   freecamStay_ = true;
+                   Set("cam.freecam", false);
+                   if (FeatureOn("cam.ghost")) Set("cam.ghost", false);
+                   Notify("Moved to the camera");
+               });
 
         // ============================================================ TIME
         Int(C::Time, "time.hour", "Hour", {"SET_CLOCK_TIME", "GET_CLOCK_MINUTES"}, 12, 0, 23, 1,
@@ -8144,6 +8617,16 @@ private:
         Toggle(C::World, "world.noboats", "No random boats", {"SET_RANDOM_BOATS"}, Hold::Interval,
                [](Ctx&, Feature& f) { A::SET_RANDOM_BOATS(!f.on); });
 
+        // Nitrous gta6-larp-trainer (GPL-3.0, vendor/shvi/samples/trainer/trainer.hpp world.protectpeds): some builds
+        // crash in the game's ped-death clean-up whenever a pedestrian dies; holding every ped within 80 m invincible
+        // keeps them out of that path. It protects mission peds too: switch it off for a mission that needs one to die.
+        Toggle(C::World, "world.protectpeds", "Protect nearby peds (anti-crash)", {"SET_ENTITY_INVINCIBLE", "GET_ENTITY_COORDS"},
+               Hold::Interval, [this](Ctx& c, Feature& f) {
+                   if (!f.on) return;
+                   for (const Ref& p : Nearby(c, SHVI_ENTITY_PED, 80.0f, true)) A::SET_ENTITY_INVINCIBLE(p, true);
+               })
+            .guess = true;
+
         // ============================================================ MISC
         {
             // First-person view (fpcam above): our script camera rides on the player and turns with the
@@ -8165,6 +8648,16 @@ private:
             // the tick thread outside the scripts' window is what broke ped creation too (runs 10-15).
             fp.blocked = "making the camera from the trainer's thread ended the game (02/12)";
         }
+        // Visuals, from Kerosene 0.9 (MIT, src/visuals.cpp): see BuildOverlay.
+        Toggle(C::Misc, "vis.peds", "ESP: people (boxes, distance)", {"GET_SCREEN_COORD_FROM_WORLD_COORD", "IS_PED_IN_COMBAT"}, Hold::None, [](Ctx&, Feature&) {});
+        Toggle(C::Misc, "vis.vehicles", "ESP: vehicles", {"GET_SCREEN_COORD_FROM_WORLD_COORD", "GET_ENTITY_HEADING"}, Hold::None, [](Ctx&, Feature&) {});
+        Toggle(C::Misc, "vis.health", "ESP: health bars", {"GET_ENTITY_HEALTH", "GET_ENTITY_MAX_HEALTH"}, Hold::None, [](Ctx&, Feature&) {}).on = true;
+        Toggle(C::Misc, "vis.tracers", "ESP: tracers", {}, Hold::None, [](Ctx&, Feature&) {});
+        Toggle(C::Misc, "vis.arrows", "ESP: arrows to hostiles off screen", {}, Hold::None, [](Ctx&, Feature&) {}).on = true;
+        Float(C::Misc, "vis.distance", "ESP and radar range (m)", {}, 100.0f, 20.0f, 400.0f, 10.0f, [](Ctx&, Feature&) {});
+        Toggle(C::Misc, "vis.radar", "Mini radar", {"GET_GAMEPLAY_CAM_ROT"}, Hold::None, [](Ctx&, Feature&) {});
+        Toggle(C::Misc, "vis.info", "Info panel (position, heading, speed, FPS)", {"GET_ENTITY_SPEED", "GET_ENTITY_HEADING"}, Hold::None, [](Ctx&, Feature&) {});
+        Toggle(C::Misc, "vis.fps", "FPS counter", {}, Hold::None, [](Ctx&, Feature&) {});
         Float(C::Misc, "misc.fpfov", "First-person field of view", {}, 80.0f, 60.0f, 100.0f, 5.0f, [](Ctx&, Feature&) {});
         Float(C::Misc, "misc.fpheight", "First-person eye height (m)", {}, 0.65f, 0.30f, 0.95f, 0.05f, [](Ctx&, Feature&) {});
         Float(C::Misc, "misc.camshake", "Camera shake", {"SET_GAMEPLAY_CAM_SHAKE_AMPLITUDE"}, 0.0f, 0.0f, 5.0f, 0.25f,
@@ -8448,6 +8941,615 @@ public:
         m->i = 0;
     }
 
+
+    // ---------------------------------------------------------------- weapon giving (Z-ROX, via VIctoryTrainer 2.1.5)
+    // Letters and digits only, lower case: how names are compared in the weapon list (VIctoryTrainer SearchKey).
+    static std::string SearchKey(std::string_view value) {
+        std::string folded;
+        for (char ch : value) {
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) folded += ch;
+        }
+        return folded;
+    }
+    // From VIctoryTrainer 2.1.5 (Keel62155, GPL-3.0-or-later), samples/trainer/trainer.hpp "2.1.3: weapon search and
+    // giving"; Chiev VI lists the catalog on one page by weapon group instead of a typed search.
+    // Z-ROX's weapon giving (Z-ROX 0.2.7, GPL-3.0-or-later; crates/zrox/src/game.rs Player::give_weapon and
+    // the arming step, crates/zrox/src/catalog.rs weapons()/search_weapons), run through shvi_core's VI natives
+    // (src/games/gta6/gta6_profile.cpp, namespace zrox::weapons):
+    //   Z-ROX Game::weapons()       -> VI_WEAPON_CATALOG + VI_WEAPON_NAME (the item registry, the game's names)
+    //   Z-ROX Player::give_weapon() -> VI_GIVE_WEAPON (into the inventory the way a pickup puts it there)
+    //   Z-ROX arming step           -> VI_DRAW_WEAPON (draws the item once the inventory holds it)
+    // Unlike Z-ROX, a weapon the player already carries is not given again (that would add a second copy
+    // to the inventory): it is drawn and refilled instead. One request runs at a time, after the menu closes.
+    static constexpr int kGiveQueued = 1, kGiveOwned = 2, kGiveRetry = 3;
+    static constexpr int kGiveNotInInventory = 0, kGiveUnknownWeapon = -1, kGiveNoInventory = -2, kGiveNoRoom = -3,
+                         kGiveRefused = -4, kGiveFault = -5;
+    static constexpr int kMaxCatalog = 1024;
+    static constexpr std::uint32_t kHandsItem = 0x5595784Fu, kUnarmedWeapon2 = 0xA2719263u;  // empty hands
+    static constexpr std::int32_t kDefaultAmmo = 250;          // Z-ROX MENU_AMMO
+    static constexpr std::size_t kMaxQueuedWeapons = 8;
+    static constexpr std::uint32_t kGiveAnyThreadMs = 750;     // then the inventory call runs on the tick thread
+    static constexpr std::uint32_t kGiveTimeoutMs = 3000;      // VI_GIVE_WEAPON kept asking for its thread
+    static constexpr std::uint32_t kArmTimeoutMs = 6000;       // Z-ROX ARM_TIMEOUT_MS
+    static constexpr std::uint32_t kInHandTimeoutMs = 2500;    // waiting to see it in hand before the refill
+
+    struct WeaponEntry {
+        std::uint32_t hash = 0, group = 0;
+        bool hidden = false, owned = false;
+        std::string name, groupName;
+        int order = 0;
+    };
+    const std::vector<WeaponEntry>& WeaponCatalog() const { return weapons_; }
+    bool WeaponCatalogLive() const { return weaponCatalogLive_; }
+    std::size_t PendingWeaponGrants() const { return grants_.size(); }
+    bool CanGiveWeapons() const { return exists_("VI_GIVE_WEAPON") && exists_("VI_DRAW_WEAPON"); }
+
+    // Weapon groups in the weapon wheel's order (Z-ROX layout WEAPON_GROUPS); unknown groups go last.
+    static int GroupOrder(std::uint32_t group, const char** name) {
+        static constexpr struct { std::uint32_t hash; const char* name; } kGroups[] = {
+            {0x451B04BCu, "Machine gun"}, {0x18D5FA97u, "Pistol"}, {0xDC8FB3E9u, ""},      {0xBE5B8969u, "Revolver"},
+            {0x39D5C192u, "Rifle"},       {0x33431399u, "Shotgun"}, {0xC6E9A5C5u, "SMG"},  {0xB7BBD827u, "Sniper"},
+            {0xD49321D4u, "Melee"},       {0xDCE4BB7Du, ""},        {0x5C4C5883u, "Thrown"}, {0xA27A4F9Fu, "Heavy"},
+            {0x29268262u, "Stun gun"},
+        };
+        for (int i = 0; i < static_cast<int>(std::size(kGroups)); ++i)
+            if (kGroups[i].hash == group) {
+                *name = kGroups[i].name;
+                return i;
+            }
+        *name = "";
+        return static_cast<int>(std::size(kGroups));
+    }
+
+    // Reads the game's weapon catalog (VI_WEAPON_CATALOG); without it, the trainer's own named list, so the
+    // page can still be searched. Sorted as the weapon wheel groups them, then by name (Z-ROX Game::weapons).
+    void LoadWeaponCatalog() {
+        weapons_.clear();
+        weaponCatalogLive_ = false;
+        if (exists_("VI_WEAPON_CATALOG")) {
+            std::vector<std::uint32_t> buf(3 * kMaxCatalog);
+            int n = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_WEAPON_CATALOG"), shvi_p2u(buf.data()), kMaxCatalog);
+            if (n > kMaxCatalog) n = kMaxCatalog;
+            for (int i = 0; i < n; ++i) {
+                WeaponEntry e;
+                e.hash = buf[3 * i];
+                e.group = buf[3 * i + 1];
+                e.hidden = (buf[3 * i + 2] & 1u) != 0;
+                e.owned = (buf[3 * i + 2] & 2u) != 0;
+                if (!e.hash || e.hash == kHandsItem || e.hash == kUnarmedWeapon2) continue;
+                if (std::any_of(weapons_.begin(), weapons_.end(), [&](const WeaponEntry& w) { return w.hash == e.hash; })) continue;
+                weapons_.push_back(std::move(e));
+            }
+            weaponCatalogLive_ = !weapons_.empty();
+        }
+        if (weapons_.empty())
+            for (const HashName& w : kWeapons) {
+                if (w.hash == kHandsItem) continue;
+                WeaponEntry e;
+                e.hash = w.hash;
+                weapons_.push_back(std::move(e));
+            }
+        for (WeaponEntry& e : weapons_) {
+            const char* group = "";
+            e.order = GroupOrder(e.group, &group);
+            e.groupName = group;
+            e.name = GameWeaponName(e.hash);
+        }
+        std::stable_sort(weapons_.begin(), weapons_.end(), [](const WeaponEntry& a, const WeaponEntry& b) {
+            if (a.order != b.order) return a.order < b.order;
+            const auto ka = SearchKey(a.name), kb = SearchKey(b.name);
+            return ka != kb ? ka < kb : a.hash < b.hash;
+        });
+    }
+
+    void LogWeaponCatalog() {
+        int hidden = 0, owned = 0;
+        for (const auto& w : weapons_) {
+            hidden += w.hidden ? 1 : 0;
+            owned += w.owned ? 1 : 0;
+        }
+        char b[192];
+        std::snprintf(b, sizeof(b), "trainer: weapon catalog: %zu weapons (%s), %d hidden by the game, %d carried; giving %s",
+                      weapons_.size(), weaponCatalogLive_ ? "from the game" : "the trainer's own list", hidden, owned,
+                      CanGiveWeapons() ? "available" : "unavailable (needs VI_GIVE_WEAPON)");
+        Log(b);
+    }
+
+    // Queues a weapon to give (from the search page or a command). False, with a notice, when it can't be.
+    bool QueueWeaponGive(std::uint32_t hash) {
+        if (!CanGiveWeapons()) {
+            Notify("Giving weapons needs ScriptHook VI 2.1.3 on game build 1.0.2.1");
+            return false;
+        }
+        if (!hash || hash == kHandsItem || hash == kUnarmedWeapon2) return false;
+        const std::string name = GameWeaponName(hash);
+        if (std::any_of(grants_.begin(), grants_.end(), [&](const WeaponGrant& g) { return g.hash == hash; })) {
+            Notify(name + " is already on its way");
+            return false;
+        }
+        if (grants_.size() >= kMaxQueuedWeapons) {
+            Notify("Wait for the weapons already requested");
+            return false;
+        }
+        WeaponGrant g;
+        g.hash = hash;
+        g.name = name;
+        grants_.push_back(std::move(g));
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: weapon requested: %s (0x%08X)", name.c_str(), hash);
+        Log(b);
+        return true;
+    }
+
+    // A command file's "weapon.givehash <hex>" or "weapon.givehash <name>": the first search result.
+    bool GiveWeaponByQuery(const std::string& text) {
+        if (weapons_.empty()) LoadWeaponCatalog();
+        const auto found = SearchWeapons(text);
+        if (!found.empty()) return QueueWeaponGive(found.front()->hash);
+        char* end = nullptr;
+        const unsigned long v = std::strtoul(text.c_str(), &end, 16);
+        if (end && *end == 0 && v) return QueueWeaponGive(static_cast<std::uint32_t>(v));
+        Notify("No weapon matches \"" + text + "\"");
+        return false;
+    }
+
+    // Game controls typed search text must not reach (movement, camera, actions, vehicle, phone, pause).
+    // Held for every frame a search page is open, and by the plugin until the closing key is released.
+    void BlockGameplayControls() {
+        if (!exists_("DISABLE_CONTROL_ACTION")) return;
+        static const std::vector<std::uint32_t> kBlocked = [] {
+            static const char* const kNames[] = {
+                "INPUT_MOVE_LR", "INPUT_MOVE_UD", "INPUT_MOVE_UP_ONLY", "INPUT_MOVE_DOWN_ONLY", "INPUT_MOVE_LEFT_ONLY",
+                "INPUT_MOVE_RIGHT_ONLY", "INPUT_LOOK_LR", "INPUT_LOOK_UD", "INPUT_LOOK_LEFT_ONLY", "INPUT_LOOK_RIGHT_ONLY",
+                "INPUT_LOOK_BEHIND", "INPUT_SPRINT", "INPUT_JUMP", "INPUT_DUCK", "INPUT_ENTER", "INPUT_ATTACK", "INPUT_AIM",
+                "INPUT_MELEE_ATTACK", "INPUT_MELEE_GRAPPLE", "INPUT_RELOAD", "INPUT_COVER", "INPUT_PICKUP", "INPUT_CONTEXT_A",
+                "INPUT_CONTEXT_B", "INPUT_CONTEXT_RT", "INPUT_INTERACT_LOCKON", "INPUT_DETONATE", "INPUT_PHONE",
+                "INPUT_OPEN_WHEEL_MENU", "INPUT_QUICK_EQUIP_ITEM", "INPUT_SELECT_WEAPON_UNARMED", "INPUT_CHARACTER_WHEEL",
+                "INPUT_VEH_ACCELERATE", "INPUT_VEH_BRAKE", "INPUT_VEH_CAR_ACCELERATE", "INPUT_VEH_CAR_BRAKE",
+                "INPUT_VEH_MOVE_LR", "INPUT_VEH_MOVE_LEFT_ONLY", "INPUT_VEH_MOVE_RIGHT_ONLY", "INPUT_VEH_HANDBRAKE",
+                "INPUT_VEH_EXIT", "INPUT_VEH_HORN", "INPUT_VEH_PASSENGER_AIM", "INPUT_VEH_FLY_THROTTLE_UP",
+                "INPUT_VEH_FLY_THROTTLE_DOWN", "INPUT_VEH_FLY_PITCH_UD", "INPUT_FRONTEND_PAUSE", "INPUT_FRONTEND_PAUSE_ALTERNATE",
+                "INPUT_GAME_MENU_ACCEPT", "INPUT_GAME_MENU_CANCEL",
+            };
+            std::vector<std::uint32_t> v;
+            for (const char* n : kNames) v.push_back(HashName32(n));
+            return v;
+        }();
+        for (std::uint32_t h : kBlocked) A::DISABLE_CONTROL_ACTION(0, h, false);
+    }
+
+private:
+    struct WeaponGrant {
+        enum class Phase { Give, Draw, InHand };
+        std::uint32_t hash = 0;
+        std::string name;
+        Ref player{};
+        Phase phase = Phase::Give;
+        std::uint32_t since = 0, phaseSince = 0;
+        std::int32_t ammo = kDefaultAmmo;
+        bool owned = false, started = false;
+    };
+
+    // The game's name for a weapon (VI_WEAPON_NAME), else the trainer's own list, else its hash.
+    std::string GameWeaponName(std::uint32_t hash) {
+        if (auto it = std::find_if(weaponNames_.begin(), weaponNames_.end(), [&](const auto& p) { return p.first == hash; });
+            it != weaponNames_.end())
+            return it->second;
+        if (exists_("VI_WEAPON_NAME")) {
+            char buf[96] = {};
+            const int n = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_WEAPON_NAME"), hash, shvi_p2u(buf),
+                                                     static_cast<std::int32_t>(sizeof(buf)));
+            std::string name(buf, n > 0 && n < static_cast<int>(sizeof(buf)) ? static_cast<std::size_t>(n) : 0);
+            while (!name.empty() && name.back() == ' ') name.pop_back();
+            if (!SearchKey(name).empty()) {
+                weaponNames_.emplace_back(hash, name);  // only real names are kept: text may not be loaded yet
+                return name;
+            }
+        }
+        for (const HashName& w : kWeapons)
+            if (w.hash == hash) return w.name;
+        char b[24];
+        std::snprintf(b, sizeof(b), "Weapon 0x%08X", hash);
+        return b;
+    }
+
+    // Z-ROX search_weapons, case- and punctuation-blind: exact name, then name prefix, then name contains, then
+    // group contains, then the hash (4+ hex digits, with or without 0x). Hidden weapons only when asked for.
+    std::vector<const WeaponEntry*> SearchWeapons(const std::string& text) const {
+        const std::string q = SearchKey(text);
+        const Feature* hiddenToggle = const_cast<Trainer*>(this)->Find("weapon.showhidden");
+        const bool showHidden = hiddenToggle && hiddenToggle->on;
+        std::vector<std::pair<int, const WeaponEntry*>> ranked;
+        for (const WeaponEntry& w : weapons_) {
+            if (w.hidden && !showHidden) continue;
+            int rank = -1;
+            if (q.empty()) rank = 0;
+            else {
+                const std::string name = SearchKey(w.name);
+                char hex[16];
+                std::snprintf(hex, sizeof(hex), "%08x", w.hash);
+                std::string hq = q;
+                if (hq.size() > 2 && hq[0] == '0' && hq[1] == 'x') hq.erase(0, 2);
+                if (name == q) rank = 0;
+                else if (name.rfind(q, 0) == 0) rank = 1;
+                else if (name.find(q) != std::string::npos) rank = 2;
+                else if (SearchKey(w.groupName).find(q) != std::string::npos) rank = 3;
+                else if (hq.size() >= 4 && std::string(hex).find(hq) != std::string::npos) rank = 4;
+            }
+            if (rank >= 0) ranked.emplace_back(rank, &w);
+        }
+        std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<const WeaponEntry*> out;
+        for (const auto& r : ranked) out.push_back(r.second);
+        return out;
+    }
+
+    void BuildWeaponSearch(shvi::ui::Menu& menu) {
+        if (!weaponSearchPage_) return;
+        auto& page = *weaponSearchPage_;
+        page.Clear();
+        const bool canGive = CanGiveWeapons();
+        if (!canGive) page.Section("Giving needs the matching shvi_core (game 1.0.2.1)");
+        page.Button("Read the game's weapon list again", [this, &menu] {
+            LoadWeaponCatalog();
+            BuildWeaponSearch(menu);
+        }).Hint("The list is read from the game once you are in your story save");
+        std::string group = "";
+        int shown = 0;
+        for (const WeaponEntry* w : SearchWeapons(weaponQuery_)) {
+            if (w->hidden && !FeatureOn("weapon.showhidden")) continue;
+            if (w->groupName != group) {
+                group = w->groupName;
+                page.Section(group.empty() ? "Other" : group);
+            }
+            const std::uint32_t hash = w->hash;
+            page.Button(w->name, [this, hash, &menu] {
+                if (QueueWeaponGive(hash)) menu.SetOpen(false);  // Z-ROX: the menu closes before the inventory work
+            });
+            const std::string img = WeaponImage(hash);
+            page.Image(img.empty() ? std::string("icons/weapons") : img);  // no picture in the game files: the weapons icon
+            if (w->owned) page.Tag("owned", kTagCount);
+            else if (w->hidden) page.Tag("hidden", kTagLocked);
+            char hint[64];
+            std::snprintf(hint, sizeof(hint), "0x%08X: Enter gives it, with full ammo", hash);
+            page.Hint(hint).Dim(!canGive);
+            ++shown;
+        }
+        if (!shown) page.Section(weapons_.empty() ? "No weapons listed yet: load your story save" : "No weapons");
+    }
+
+    void EndWeaponGrant(const std::string& notice) {
+        if (grants_.empty()) return;
+        Notify(notice);
+        grants_.erase(grants_.begin());
+    }
+
+    std::int32_t AmmoFor(std::uint32_t hash) const {
+        if (!exists_("GET_MAX_AMMO")) return kDefaultAmmo;
+        std::int32_t most = 0;
+        if (!A::GET_MAX_AMMO(ctx_.ped, shvi_p2u(&most), hash) || most <= 0) return kDefaultAmmo;
+        return most > 9999 ? 9999 : most;
+    }
+
+    bool CanRefill() const {
+        const char* n = "_REFILL_AMMO_IN_CURRENT_PED_WEAPON";
+        return exists_(n) && (settings.allowExperimental || static_cast<int>(ConfidenceOf(n)) <= static_cast<int>(Conf::Inferred));
+    }
+
+    // Every tick, the menu open or not: the front request goes give -> draw -> refill once in hand.
+    void StepWeaponGrant() {
+        if (grants_.empty() || !Valid(ctx_.ped)) return;
+        WeaponGrant& g = grants_.front();
+        const std::uint32_t now = ctx_.nowMs;
+        if (!g.started) {
+            g.started = true;
+            g.player = ctx_.ped;
+            g.since = g.phaseSince = now;
+            g.ammo = AmmoFor(g.hash);
+        }
+        if (!Same(g.player, ctx_.ped)) {
+            EndWeaponGrant("Weapon request for " + g.name + " dropped: the player changed");
+            return;
+        }
+        const bool anyThread = now - g.phaseSince >= kGiveAnyThreadMs;
+        char b[200];
+        switch (g.phase) {
+            case WeaponGrant::Phase::Give: {
+                const int r = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_GIVE_WEAPON"), g.hash, g.ammo, anyThread);
+                if (r == kGiveRetry) {
+                    if (now - g.phaseSince > kGiveTimeoutMs) EndWeaponGrant("Could not reach the inventory for " + g.name);
+                    return;
+                }
+                if (r == kGiveQueued || r == kGiveOwned) {
+                    g.owned = r == kGiveOwned;
+                    g.phase = WeaponGrant::Phase::Draw;
+                    g.phaseSince = now;
+                    std::snprintf(b, sizeof(b), "trainer: %s (0x%08X) %s", g.name.c_str(), g.hash,
+                                  g.owned ? "is already carried: drawing it instead of adding a second copy" : "added to the inventory");
+                    Log(b);
+                    return;
+                }
+                if (r == kGiveNoRoom) EndWeaponGrant("No free slot for " + g.name + ": drop a weapon of that kind first");
+                else if (r == kGiveUnknownWeapon) EndWeaponGrant(g.name + " is not a weapon this game can give");
+                else if (r == kGiveNoInventory) EndWeaponGrant("No inventory yet: try again once you can move");
+                else {
+                    // Z-ROX's single add was refused on larp 1.3.0: try M0's batch transaction (VI_GIVE_WEAPON_BATCH).
+                    const int m = exists_("VI_GIVE_WEAPON_BATCH")
+                                      ? shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_GIVE_WEAPON_BATCH"), g.hash) : -99;
+                    std::snprintf(b, sizeof(b), "trainer: VI_GIVE_WEAPON %s (0x%08X) returned %d; VI_GIVE_WEAPON_BATCH returned %d",
+                                  g.name.c_str(), g.hash, r, m);
+                    Log(b);
+                    if (m > 0) {
+                        g.phase = WeaponGrant::Phase::Draw;
+                        g.phaseSince = now;
+                        return;
+                    }
+                    EndWeaponGrant("The inventory refused " + g.name);
+                }
+                return;
+            }
+            case WeaponGrant::Phase::Draw: {
+                const int r = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_DRAW_WEAPON"), g.hash, anyThread);
+                if (r == kGiveRetry) return;
+                if (r == kGiveNotInInventory) {  // Z-ROX: the item lands on a later frame
+                    if (now - g.phaseSince > kArmTimeoutMs) EndWeaponGrant(g.name + " never appeared in the inventory");
+                    return;
+                }
+                if (r < 0) {
+                    EndWeaponGrant("Could not draw " + g.name);
+                    return;
+                }
+                for (WeaponEntry& w : weapons_)
+                    if (w.hash == g.hash) w.owned = true;
+                g.phase = WeaponGrant::Phase::InHand;
+                g.phaseSince = now;
+                return;
+            }
+            case WeaponGrant::Phase::InHand: {
+                std::uint32_t held = 0;
+                const bool canRead = exists_("GET_CURRENT_PED_WEAPON");
+                if (canRead) A::GET_CURRENT_PED_WEAPON(ctx_.ped, shvi_p2u(&held), 0, false);
+                if (canRead && held != g.hash && now - g.phaseSince <= kInHandTimeoutMs) return;
+                const bool inHand = canRead && held == g.hash;
+                // The game's own refill tops up the weapon in hand with its own ammo type, clip included.
+                const bool refill = inHand && CanRefill();
+                if (refill) A::_REFILL_AMMO_IN_CURRENT_PED_WEAPON(ctx_.ped);
+                if (!inHand && canRead)
+                    EndWeaponGrant(g.name + (g.owned ? " is already yours" : " given") + ": choose it from the weapon wheel");
+                else if (g.owned)
+                    EndWeaponGrant(g.name + ": already yours, equipped" + (refill ? " and refilled" : ""));
+                else {
+                    std::snprintf(b, sizeof(b), "%s: given with %d rounds and equipped", g.name.c_str(), static_cast<int>(g.ammo));
+                    EndWeaponGrant(b);
+                }
+                return;
+            }
+        }
+    }
+
+    std::vector<WeaponEntry> weapons_;
+    std::vector<std::pair<std::uint32_t, std::string>> weaponNames_;
+    std::vector<WeaponGrant> grants_;
+    shvi::ui::Page* weaponSearchPage_ = nullptr;
+    std::string weaponQuery_;
+    bool weaponCatalogLive_ = false;
+
+
+    // ---------------------------------------------------------------- Z-ROX money, strength, fly (via VIctoryTrainer 2.1.5)
+    static constexpr const char* kDamageTypeMultiplier = "_0x3E81CFC1C0233E07";  // SET_PED_DAMAGE_TYPE_MULTIPLIER (Z-ROX layout)
+    static constexpr std::int32_t kDamageFall = 10;                                // Z-ROX DamageType::FALL
+    static constexpr float kStrongRun = 2.0f, kJumpUp = 9.0f, kJumpAhead = 4.0f;  // Z-ROX STRONG_RUN, JUMP_UP, JUMP_AHEAD
+    static constexpr float kFlySpeed = 8.0f, kFlyFast = 25.0f, kFlyClimb = 6.0f;  // Z-ROX FLY_SPEED, FLY_FAST, FLY_CLIMB
+    static constexpr float kFlyFloor = 0.6f;  // a descent stops this high above the ground
+    static constexpr std::uint32_t kCashItem = 0x7C407083u;    // CURRENCY_CASH
+    static constexpr std::uint32_t kBodyArmour = 0xA4D3299Cu;  // "Body Armor" (Z-ROX ITEM_BODY_ARMOR)
+    static constexpr std::int64_t kWalletLimit = 20000, kFillNoLimit = 1000000, kMostBank = 999999999999ll;
+    static constexpr std::int64_t kCashAmounts[5] = {1000, 10000, 100000, 1000000, 10000000};
+    static constexpr std::int64_t kBankSteps[3] = {100000, 1000000, 100000000};
+    static constexpr std::uint32_t kMoneyAnyThreadMs = 750, kMoneyTimeoutMs = 6000, kMoneyCheckMs = 700;
+    bool FeatureOn(const char* id) {
+        const Feature* f = Find(id);
+        return f && f->on;
+    }
+    void SetFallProof(const Ref& ped, bool on) {
+        if (exists_(kDamageTypeMultiplier))
+            shvi::invoke<void>(shvi::sdk::EngineHash(kDamageTypeMultiplier), ped.lo, ped.hi, kDamageFall, on ? 0.0f : 1.0f);
+    }
+    float RunMultiplier(float set) {
+        return exists_("VI_RUN_MULTIPLIER") ? shvi::invoke<float>(shvi::sdk::EngineHash("VI_RUN_MULTIPLIER"), set) : -1.0f;
+    }
+    void ApplyStrength(Ctx& c, bool on) {
+        RunMultiplier(on ? kStrongRun : 1.0f);
+        SetFallProof(c.ped, on);
+        strengthApplied_ = c.nowMs;
+        Notify(on ? "Super strength: on (sprint twice as fast, Space jumps high, no fall damage)" : "Super strength: off");
+    }
+    void StepStrength(Ctx& c) {
+        if (c.nowMs - strengthApplied_ >= 750) {  // kept: a new player ped (death, another character) starts without it
+            strengthApplied_ = c.nowMs;
+            RunMultiplier(kStrongRun);
+            SetFallProof(c.ped, true);
+        }
+        const bool jump = noclipIn_.up > 0.5f;  // Space (or RT): Z-ROX jump, from the ground, on foot
+        const bool fresh = jump && !strengthJumpHeld_;
+        strengthJumpHeld_ = jump;
+        if (c.inVehicle || NoclipOn()) return;
+        // On larp the game's own movement overrides a velocity write on the ground. M0 Mod Menu (GPL-3.0,
+        // hook.rs step_super_run, step_jump_around) moves the ped a little with the game's teleport first, then
+        // sets the speed: the ped is off the ground, so the speed holds.
+        const bool tp = exists_("VI_PLAYER_TELEPORT");
+        const Vec3 fwd = A::GET_ENTITY_FORWARD_VECTOR(c.ped);
+        const float flat = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y);
+        if (fresh && !A::IS_ENTITY_IN_AIR(c.ped)) {  // jump
+            const float ahead = A::GET_ENTITY_SPEED(c.ped) + kJumpAhead;
+            if (tp) {
+                const Vec3 at = A::GET_ENTITY_COORDS(c.ped, true);
+                shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_PLAYER_TELEPORT"), at.x, at.y, at.z + 0.45f, 0.0f, false);
+            }
+            A::SET_ENTITY_VELOCITY(c.ped, V(fwd.x * ahead, fwd.y * ahead, kJumpUp));
+            return;
+        }
+        // run: W and Shift held, on the ground (M0: 0.34 m a frame, then 14 m/s)
+        if (!tp || flat < 0.1f || noclipIn_.fwd < 0.5f || noclipIn_.mult < 1.5f || A::IS_ENTITY_IN_AIR(c.ped)) return;
+        const float nx = fwd.x / flat, ny = fwd.y / flat;
+        const Vec3 at = A::GET_ENTITY_COORDS(c.ped, true);
+        shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_PLAYER_TELEPORT"), at.x + nx * 0.34f, at.y + ny * 0.34f, at.z, 0.0f, false);
+        A::SET_ENTITY_VELOCITY(c.ped, V(nx * 14.0f, ny * 14.0f, 0.0f));
+    }
+    // Fly: on larp the game's walking overrides a ped's speed, so pushing the velocity (Z-ROX) only drifted the
+    // player up. Fly moves by position like No-clip (one mover), but the player stays visible.
+    void ApplyFly(Ctx& c, bool on) {
+        if (!on) {
+            if (!FeatureOn("tp.noclip")) MoverRelease(c.nowMs);  // falls back to the ground, safe until landing
+            Notify("Fly: off");
+            return;
+        }
+        Notify(FeatureOn("tp.noclip") ? "Fly: on, once No-clip is off"
+                                      : "Fly: on (W A S D, look to steer, Space up, Ctrl down, Shift faster)");
+    }
+    void StepFly(Ctx& c) {
+        if (FeatureOn("tp.noclip")) return;  // No-clip is running the same mover
+        NoclipFly(c, true);
+    }
+    static std::string Dollars(std::int64_t n) {
+        const std::string digits = std::to_string(n < 0 ? -n : n);
+        std::string out = n < 0 ? "-$" : "$";
+        for (std::size_t i = 0; i < digits.size(); ++i) {
+            if (i > 0 && (digits.size() - i) % 3 == 0) out += ',';
+            out += digits[i];
+        }
+        return out;
+    }
+    // Z-ROX bank.rs after(): the balance after a step, within 0 and the most (a larger balance is kept when adding).
+    static std::int64_t BankAfter(std::int64_t now, std::int64_t step) {
+        if (step < 0) return now + step > 0 ? now + step : 0;
+        const std::int64_t most = now > kMostBank ? now : kMostBank;
+        return now > most - step ? most : now + step;
+    }
+    struct MoneyOp {
+        bool bank = false;
+        std::uint32_t item = 0;
+        std::int64_t amount = 0;  // give: how many; bank: the signed step
+        std::int64_t before = 0;
+        std::uint32_t start = 0, checkAt = 0;
+        bool sent = false, quiet = false;
+    };
+    std::int64_t CashNow(int which) {
+        return exists_("VI_CASH") ? shvi::invoke<std::int64_t>(shvi::sdk::EngineHash("VI_CASH"), which) : -1;
+    }
+    std::int64_t ItemCountNow(std::uint32_t item) {
+        return exists_("VI_ITEM_COUNT") ? shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_ITEM_COUNT"), item) : -1;
+    }
+    bool StartMoneyOp(const MoneyOp& op) {
+        if (moneyOp_) {
+            if (!op.quiet) Notify("Still busy with the last money request");
+            return false;
+        }
+        moneyOp_ = op;
+        moneyOp_->start = ctx_.nowMs;
+        StepMoney();
+        return true;
+    }
+    bool StartGive(std::uint32_t item, std::int64_t amount, bool quiet) {
+        MoneyOp op;
+        op.item = item;
+        op.amount = amount;
+        op.quiet = quiet;
+        op.before = item == kCashItem ? CashNow(0) : ItemCountNow(item);
+        return StartMoneyOp(op);
+    }
+    void StartBank(int sign) {
+        const Feature* s = Find("money.bankstep");
+        MoneyOp op;
+        op.bank = true;
+        op.amount = sign * kBankSteps[s && s->i >= 0 && s->i < 3 ? s->i : 1];
+        StartMoneyOp(op);
+    }
+    std::string GiveRefused(std::uint32_t item, int code) const {
+        const bool cash = item == kCashItem;
+        switch (code) {
+        case -4: return cash ? "The wallet takes no more cash: it is at the game's limit (No wallet limit lifts it). The bank is separate"
+                             : "No room for body armour yet: it needs the bag you get later in the story";
+        case -2: return "The player has no inventory right now";
+        case -1: return "The game has no such item";
+        case -7: return "That amount is out of range";
+        default: return std::string(cash ? "Giving cash" : "Giving body armour") + " failed (code " + std::to_string(code) + ")";
+        }
+    }
+    // One money request at a time. The inventory calls want the main story script's tick; after 0.75 s any
+    // script tick is used.
+    void StepMoney() {
+        if (!moneyOp_) return;
+        MoneyOp& op = *moneyOp_;
+        const std::uint32_t now = ctx_.nowMs;
+        const bool anyThread = now - op.start >= kMoneyAnyThreadMs;
+        if (!op.sent && now - op.start > kMoneyTimeoutMs) {
+            const bool quiet = op.quiet;
+            moneyOp_.reset();
+            if (!quiet) Notify("Money: the game did not take the request in time");
+            return;
+        }
+        if (op.bank) {
+            const std::int64_t cur = CashNow(1);
+            if (cur < 0) {
+                moneyOp_.reset();
+                Notify("The bank balance could not be read");
+                return;
+            }
+            const std::int64_t want = BankAfter(cur, op.amount);
+            const std::int64_t got = shvi::invoke<std::int64_t>(shvi::sdk::EngineHash("VI_SET_BANK"), want, anyThread);
+            if (got == -3) return;  // waits for the story tick
+            moneyOp_.reset();
+            if (got >= 0) {
+                Log("trainer: bank " + std::to_string(cur) + " -> " + std::to_string(got) + " (asked " + std::to_string(want) + ")");
+                Notify("Bank: " + Dollars(got));
+            } else if (got == -1) {
+                Notify("This character has no bank money to change (the bank belongs to Jason and Lucia)");
+            } else {
+                Notify("The bank balance could not be changed (code " + std::to_string(got) + ")");
+            }
+            return;
+        }
+        if (!op.sent) {
+            const int r = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_GIVE_ITEM"), op.item,
+                                                     static_cast<std::int32_t>(op.amount), anyThread);
+            if (r == 3) return;  // waits for the story tick
+            if (r != 1) {
+                const MoneyOp failed = op;
+                moneyOp_.reset();
+                if (!failed.quiet) Notify(GiveRefused(failed.item, r));
+                return;
+            }
+            op.sent = true;
+            op.checkAt = now + kMoneyCheckMs;  // it lands on a later frame: say what really arrived then
+            return;
+        }
+        if (static_cast<std::int32_t>(now - op.checkAt) < 0) return;
+        const MoneyOp done = op;
+        moneyOp_.reset();
+        if (done.quiet) return;
+        Log("trainer: money: gave " + std::to_string(done.amount) + " of item " + std::to_string(done.item));
+        if (done.item == kCashItem) {
+            const std::int64_t after = CashNow(0);
+            const std::int64_t got = after - done.before;
+            if (after < 0 || done.before < 0) Notify("Gave " + Dollars(done.amount));
+            else if (got >= done.amount) Notify("+" + Dollars(done.amount) + ": " + Dollars(after) + " on hand");
+            else Notify("+" + Dollars(got > 0 ? got : 0) + ": the wallet is full at " + Dollars(after) +
+                        ", the game's limit for cash on hand (No wallet limit lifts it)");
+        } else {
+            const std::int64_t n = ItemCountNow(done.item);
+            Notify(n > done.before ? "Body armour: " + std::to_string(n) + " in the inventory; put one on from there"
+                                   : "Body armour did not arrive (the inventory has no place for it yet)");
+        }
+    }
+    std::optional<MoneyOp> moneyOp_;
+    shvi::ui::Menu* menu_ = nullptr;
+    std::uint32_t weaponListTry_ = 0;
+    bool walletLifted_ = false, strengthJumpHeld_ = false;
+    std::uint32_t failArmedUntil_ = 0;
+    std::uint32_t strengthApplied_ = 0, flyLastMs_ = 0, flyAsserted_ = 0;
+
     // ---- no-clip (Kerosene 0.10, src/noclip.cpp) ----
     static Vec3 DirFrom(const Vec3& rot, bool degrees) {
         const float k = degrees ? 0.0174532925f : 1.0f;
@@ -8476,40 +9578,7 @@ public:
         if (!Valid(e) || !exists_("SET_ENTITY_ALPHA")) return;
         A::SET_ENTITY_ALPHA(e, 102, false);  // 60 % see-through
     }
-    void NoclipRelease(const Ref& e) {
-        if (!Valid(e) || !A::DOES_ENTITY_EXIST(e)) return;
-        if (exists_("RESET_ENTITY_ALPHA")) A::RESET_ENTITY_ALPHA(e);
-        A::SET_ENTITY_COLLISION(e, true, true, false);
-        A::FREEZE_ENTITY_POSITION(e, false);
-        if (exists_("SET_ENTITY_VELOCITY")) A::SET_ENTITY_VELOCITY(e, V(0, 0, 0));
-    }
-    void NoclipGrab(const Ref& e, const Ref& pedInside, std::uint32_t now) {
-        noclipEnt_ = e;
-        noclipPed_ = pedInside;
-        noclipPos_ = noclipLast_ = A::GET_ENTITY_COORDS(e, true);
-        noclipHas_ = true;
-        A::SET_ENTITY_COLLISION(e, false, false, false);
-        A::FREEZE_ENTITY_POSITION(e, true);
-        if (exists_("SET_ENTITY_INVINCIBLE")) A::SET_ENTITY_INVINCIBLE(e, true);
-        NoclipLook(e);
-        if (Valid(pedInside)) {
-            if (exists_("SET_ENTITY_INVINCIBLE")) A::SET_ENTITY_INVINCIBLE(pedInside, true);
-            NoclipLook(pedInside);
-        }
-        noclipAlphaAt_ = now + 500;
-    }
     // Let go; it stays invincible until it lands (or 8 s pass).
-    void NoclipLetGo(std::uint32_t now) {
-        if (!noclipHas_) return;
-        NoclipRelease(noclipEnt_);
-        if (Valid(noclipPed_) && A::DOES_ENTITY_EXIST(noclipPed_) && exists_("RESET_ENTITY_ALPHA")) A::RESET_ENTITY_ALPHA(noclipPed_);
-        noclipLandEnt_ = noclipEnt_;
-        noclipLandPed_ = noclipPed_;
-        noclipLandUntil_ = now + 8000;
-        noclipHas_ = false;
-        noclipEnt_ = Ref{};
-        noclipPed_ = Ref{};
-    }
     void NoclipEndLanding(Ctx& c) {
         if (!noclipLandUntil_) return;
         const bool air = Valid(noclipLandEnt_) && A::DOES_ENTITY_EXIST(noclipLandEnt_) && exists_("IS_ENTITY_IN_AIR") &&
@@ -8525,60 +9594,578 @@ public:
         noclipLandEnt_ = noclipLandPed_ = Ref{};
         noclipLandUntil_ = 0;
     }
-    void NoclipFly(Ctx& c) {
-        if (!Valid(c.ped)) return;
-        if (A::IS_ENTITY_DEAD(c.ped)) {
-            NoclipLetGo(c.nowMs);
-            if (Feature* f = Find("tp.noclip")) f->on = false;
+    // Let go of the player: seen as normal, and kept safe until landing (NoclipEndLanding).
+    // Kerosene freecam (no-clip mode): remember where you stood; on exit, back there (unless Move player to camera).
+    void FreecamSwitch(Ctx& c, bool on) {
+        if (on) {
+            freecamStart_ = A::GET_ENTITY_COORDS(c.ped, true);
+            freecamHeading_ = exists_("GET_ENTITY_HEADING") ? A::GET_ENTITY_HEADING(c.ped) : 0.0f;
+            freecamStay_ = false;
+            Notify("Freecam on: W A S D, look to steer, Space up, Ctrl down, Shift faster. You go back on exit.");
             return;
         }
+        if (!FeatureOn("tp.noclip") && !FeatureOn("player.fly")) MoverRelease(c.nowMs);
+        if (!freecamStay_ && OnMap(freecamStart_))
+            shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_PLAYER_TELEPORT"), freecamStart_.x, freecamStart_.y, freecamStart_.z,
+                                       freecamHeading_ * 0.0174532925f, true);
+        freecamStay_ = false;
+        if (!FeatureOn("cam.ghost")) Notify("Freecam off");
+    }
+    // Kerosene's Ghost Observer: one switch for invisible + everyone and police ignore you + freecam; off puts back
+    // what was on before.
+    void GhostSwitch(Ctx&, bool on) {
+        static const char* const kIds[] = {"player.invisible", "player.ignored", "player.policeignore"};
+        if (on) {
+            ghostHad_.clear();
+            for (const char* id : kIds)
+                if (Feature* f = Find(id)) {
+                    if (f->on) ghostHad_.push_back(id);
+                    else if (Usable(*f)) Set(id, true);
+                }
+            if (!FeatureOn("cam.freecam")) Set("cam.freecam", true);
+            Notify("Ghost observer on: invisible, ignored, freecam");
+            return;
+        }
+        for (const char* id : kIds)
+            if (std::find(ghostHad_.begin(), ghostHad_.end(), std::string(id)) == ghostHad_.end() && FeatureOn(id)) Set(id, false);
+        if (FeatureOn("cam.freecam")) Set("cam.freecam", false);
+        Notify("Ghost observer off");
+    }
+    // ================================================================ Visuals (ESP, radar, info), after Kerosene
+    // Kerosene 0.9 (MIT, src/visuals.cpp): boxes (corner brackets), health bars, dotted tracers, edge markers for
+    // hostiles off screen, a mini radar that turns with the camera and an info panel (position, heading, speed, FPS).
+    // Drawn from rectangles and text like Kerosene's overlay; the shapes, sizes and colours are Kerosene's.
+public:
+    const shvi::ui::DrawList& Overlay() const { return overlay_; }
+    void SetAspect(float a) { if (a > 0.1f) aspect_ = a; }
+private:
+    shvi::ui::DrawList overlay_;
+    float aspect_ = 16.0f / 9.0f;
+    std::uint32_t visFrames_ = 0, visFpsSince_ = 0, visScanAt_ = 0;
+    float visFps_ = 0;
+    struct VisPed { Ref h; float d; bool hostile; };
+    struct VisVeh { Ref h; float d; };
+    std::vector<VisPed> visPeds_;
+    std::vector<VisVeh> visVehs_;
+    std::vector<std::pair<Ref, std::uint32_t>> visHostile_;  // Kerosene: hostile for 4 s after IS_PED_IN_COMBAT last said so
+    static constexpr shvi::ui::Color kVisWhite{255, 255, 255, 255}, kVisRed{255, 72, 72, 255}, kVisCyan{62, 224, 240, 255},
+        kVisAccent{166, 107, 255, 255}, kVisGreen{76, 224, 106, 255}, kVisYellow{255, 225, 74, 255};
+    float PX(float n) const { return n / 1920.0f; }
+    float PY(float n) const { return n / 1080.0f; }
+    static shvi::ui::Color Alpha(shvi::ui::Color c, float a) {
+        a = std::max(0.0f, std::min(1.0f, a));
+        c.a = static_cast<std::uint8_t>(c.a * a + 0.5f);
+        return c;
+    }
+    void VRect(float x, float y, float w, float h, shvi::ui::Color c) {
+        shvi::ui::DrawCmd d;
+        d.kind = shvi::ui::DrawCmd::Rect;
+        d.x = x; d.y = y; d.w = w; d.h = h; d.color = c;
+        overlay_.push_back(std::move(d));
+    }
+    void VText(const std::string& t, float x, float y, shvi::ui::Color c, shvi::ui::Align al = shvi::ui::Align::Center) {
+        if (t.empty()) return;
+        shvi::ui::DrawCmd d;
+        d.kind = shvi::ui::DrawCmd::Text;
+        d.text = t; d.x = x; d.y = y; d.scale = 0.24f; d.color = c; d.align = al; d.font = 1;
+        shvi::ui::DrawCmd o = d;  // Kerosene: a dark outline one pixel down and right
+        o.x += PX(1); o.y += PY(1); o.color = Alpha({0, 0, 0, 255}, 0.75f * c.a / 255.0f);
+        overlay_.push_back(std::move(o));
+        overlay_.push_back(std::move(d));
+    }
+    bool Project(const Vec3& p, float* x, float* y) {
+        alignas(16) float sx[4] = {}, sy[4] = {};
+        if (!A::GET_SCREEN_COORD_FROM_WORLD_COORD(p, shvi_p2u(sx), shvi_p2u(sy))) return false;
+        if (!(sx[0] >= 0.0f && sx[0] <= 1.0f && sy[0] >= 0.0f && sy[0] <= 1.0f)) return false;
+        *x = sx[0]; *y = sy[0];
+        return true;
+    }
+    float CamYaw() {
+        const Vec3 r = A::GET_GAMEPLAY_CAM_ROT(2);
+        return camUnits_ == 2 ? r.z : r.z * 0.0174532925f;
+    }
+    static std::string Metres(float d) {
+        char b[32];
+        if (d >= 1000.0f) std::snprintf(b, sizeof(b), "%.1f km", d / 1000.0f);
+        else std::snprintf(b, sizeof(b), "%.0f m", d);
+        return b;
+    }
+    // Kerosene boxShape: corner brackets, with a dark outline.
+    void VBox(float x, float y, float w, float h, shvi::ui::Color c) {
+        const float tx = PX(1), ty = PY(1);
+        auto shape = [&](float ox, float oy, shvi::ui::Color col) {
+            const float X = x - ox, Y = y - oy, W = w + 2 * ox, H = h + 2 * oy, TX = tx + 2 * ox, TY = ty + 2 * oy;
+            const float lx = W * 0.28f, ly = H * 0.22f;
+            VRect(X, Y, lx, TY, col);             VRect(X, Y, TX, ly, col);
+            VRect(X + W - lx, Y, lx, TY, col);    VRect(X + W - TX, Y, TX, ly, col);
+            VRect(X, Y + H - TY, lx, TY, col);    VRect(X, Y + H - ly, TX, ly, col);
+            VRect(X + W - lx, Y + H - TY, lx, TY, col); VRect(X + W - TX, Y + H - ly, TX, ly, col);
+        };
+        shape(PX(1), PY(1), Alpha({0, 0, 0, 255}, 0.6f * c.a / 255.0f));
+        shape(0, 0, c);
+    }
+    void VHealth(float x, float y, float h, int hp, int maxHp, float a) {
+        if (maxHp <= 0) return;
+        const float f = std::max(0.0f, std::min(1.0f, static_cast<float>(hp) / static_cast<float>(maxHp)));
+        const float w = PX(3), gap = PX(4);
+        const shvi::ui::Color c = f > 0.6f ? kVisGreen : f > 0.3f ? kVisYellow : kVisRed;
+        VRect(x - gap - w - PX(1), y - PY(1), w + PX(2), h + PY(2), Alpha({0, 0, 0, 255}, 0.7f * a));
+        VRect(x - gap - w, y + h * (1.0f - f), w, h * f, Alpha(c, a));
+    }
+    void VDotted(float x0, float y0, float x1, float y1, shvi::ui::Color c) {
+        const float px = (x1 - x0) / PX(1), py = (y1 - y0) / PY(1);
+        const int n = std::max(2, std::min(24, static_cast<int>(std::sqrt(px * px + py * py) / 16.0f)));
+        const float sx = PX(2), sy = PY(2);
+        for (int i = 0; i <= n; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(n);
+            VRect(x0 + (x1 - x0) * t - sx * 0.5f, y0 + (y1 - y0) * t - sy * 0.5f, sx, sy, c);
+        }
+    }
+    void VEdgeArrow(const Vec3& p, const Vec3& cam, float yaw, shvi::ui::Color c, const std::string& text) {
+        const float dx = p.x - cam.x, dy = p.y - cam.y;
+        const float r = dx * std::cos(yaw) + dy * std::sin(yaw), f = -dx * std::sin(yaw) + dy * std::cos(yaw);
+        const float ang = std::atan2(r, f);
+        const float x = 0.5f + std::sin(ang) * 0.44f, y = 0.5f - std::cos(ang) * 0.40f;
+        const float s = PX(9), sy = PY(9);
+        VRect(x - s * 0.5f - PX(1), y - sy * 0.5f - PY(1), s + PX(2), sy + PY(2), Alpha({0, 0, 0, 255}, 0.7f * c.a / 255.0f));
+        VRect(x - s * 0.5f, y - sy * 0.5f, s, sy, c);
+        VText(text, x, y + sy + 0.008f, c);
+    }
+    bool VisHostile(const Ref& p, const Ref& me, std::uint32_t now) {
+        auto it = std::find_if(visHostile_.begin(), visHostile_.end(), [&](const auto& e) { return Same(e.first, p); });
+        if (A::IS_PED_IN_COMBAT(p, me)) {
+            if (it == visHostile_.end()) {
+                if (visHostile_.size() >= 128) visHostile_.erase(visHostile_.begin());
+                visHostile_.emplace_back(p, now);
+            } else {
+                it->second = now;
+            }
+            return true;
+        }
+        return it != visHostile_.end() && now - it->second < 4000;
+    }
+    void BuildOverlay(Ctx& c) {
+        overlay_.clear();
+        ++visFrames_;
+        if (c.nowMs - visFpsSince_ >= 500) {
+            visFps_ = visFpsSince_ ? visFrames_ * 1000.0f / static_cast<float>(c.nowMs - visFpsSince_) : 0.0f;
+            visFrames_ = 0;
+            visFpsSince_ = c.nowMs;
+        }
+        const bool peds = FeatureOn("vis.peds"), vehs = FeatureOn("vis.vehicles"), radar = FeatureOn("vis.radar"),
+                   info = FeatureOn("vis.info"), fps = FeatureOn("vis.fps");
+        if (!peds && !vehs && !radar && !info && !fps) return;
+        if (settings.cleanMode && !(menu_ && menu_->IsOpen())) return;  // Kerosene: clean recording draws nothing while the menu is closed
+        const Feature* df = Find("vis.distance");
+        const float range = df ? df->f : 100.0f;
+        const Vec3 me = A::GET_ENTITY_COORDS(c.ped, true);
         LearnCamUnits(c.ped);
-        // Got into or out of a vehicle, or switched character: fly the new one.
-        const Ref want = c.inVehicle ? c.veh : c.ped;
-        if (!noclipHas_ || !Same(want, noclipEnt_) || !A::DOES_ENTITY_EXIST(noclipEnt_)) {
-            NoclipLetGo(c.nowMs);
-            NoclipGrab(want, c.inVehicle ? c.ped : Ref{}, c.nowMs);
+        // Kerosene scans the world a few times a second, then draws every frame.
+        if ((peds || vehs || radar) && c.nowMs - visScanAt_ >= 250) {
+            visScanAt_ = c.nowMs;
+            visPeds_.clear();
+            visVehs_.clear();
+            if (peds || radar)
+                for (const Ref& p : Nearby(c, SHVI_ENTITY_PED, range, false)) {
+                    if (Same(p, c.ped) || A::IS_PED_DEAD_OR_DYING(p, true)) continue;
+                    const Vec3 at = A::GET_ENTITY_COORDS(p, true);
+                    visPeds_.push_back({p, std::sqrt(Dist2(at, me)), VisHostile(p, c.ped, c.nowMs)});
+                }
+            if (vehs || radar)
+                for (const Ref& v : Nearby(c, SHVI_ENTITY_VEHICLE, range, false)) {
+                    if (c.inVehicle && Same(v, c.veh)) continue;
+                    visVehs_.push_back({v, std::sqrt(Dist2(A::GET_ENTITY_COORDS(v, true), me))});
+                }
+            std::sort(visPeds_.begin(), visPeds_.end(), [](const VisPed& a, const VisPed& b) { return a.d < b.d; });
+            std::sort(visVehs_.begin(), visVehs_.end(), [](const VisVeh& a, const VisVeh& b) { return a.d < b.d; });
         }
-        // Something else moved it (a teleport, a waypoint): carry on from there.
-        const Vec3 at = A::GET_ENTITY_COORDS(noclipEnt_, true);
-        if (Dist2(at, noclipLast_) > 9.0f) noclipPos_ = at;
-        const Vec3 rot = A::GET_GAMEPLAY_CAM_ROT(2);
-        const bool deg = camUnits_ != 2;
-        const float k = deg ? 0.0174532925f : 1.0f;
-        const float yaw = rot.z * k;
-        const Vec3 fw = DirFrom(rot, deg), right = V(std::cos(yaw), std::sin(yaw), 0.0f);
-        const Feature* sp = Find("tp.noclipspeed");
-        const float v = 10.0f * (sp ? sp->f : 1.0f) * noclipIn_.mult * c.dt;
-        const NoclipIn& in = noclipIn_;
-        const Vec3 to = V(noclipPos_.x + (fw.x * in.fwd + right.x * in.side) * v, noclipPos_.y + (fw.y * in.fwd + right.y * in.side) * v,
-                          noclipPos_.z + (fw.z * in.fwd + in.up) * v);
-        if (OnMap(to)) noclipPos_ = to;
-        A::FREEZE_ENTITY_POSITION(noclipEnt_, true);
-        A::SET_ENTITY_COLLISION(noclipEnt_, false, false, false);
-        A::SET_ENTITY_COORDS(noclipEnt_, noclipPos_, false, false, false, false, -1.0f);
-        if (exists_("SET_ENTITY_HEADING")) A::SET_ENTITY_HEADING(noclipEnt_, deg ? yaw : rot.z);  // the setter takes radians
-        noclipLast_ = A::GET_ENTITY_COORDS(noclipEnt_, true);
-        if ((in.fwd != 0 || in.side != 0 || in.up != 0) && c.nowMs - noclipLogAt_ >= 1000) {
-            noclipLogAt_ = c.nowMs;
-            char b[128];
-            std::snprintf(b, sizeof(b), "trainer: no-clip wanted (%.1f, %.1f, %.1f), at (%.1f, %.1f, %.1f)", noclipPos_.x,
-                          noclipPos_.y, noclipPos_.z, noclipLast_.x, noclipLast_.y, noclipLast_.z);
-            Log(b);
+        const float yaw = CamYaw();
+        const Vec3 cam = exists_("GET_FINAL_RENDERED_CAM_COORD") ? A::GET_FINAL_RENDERED_CAM_COORD() : me;
+        const bool health = FeatureOn("vis.health"), tracers = FeatureOn("vis.tracers"), arrows = FeatureOn("vis.arrows");
+        if (peds) {
+            int drawn = 0;
+            for (const VisPed& e : visPeds_) {
+                if (drawn >= 15) break;  // Kerosene's default most at once
+                if (!A::DOES_ENTITY_EXIST(e.h)) continue;
+                const Vec3 p = A::GET_ENTITY_COORDS(e.h, true);
+                const float d = std::sqrt(Dist2(p, me));
+                if (d > range) continue;
+                ++drawn;
+                const float a = 1.0f - 0.55f * d / range;
+                const shvi::ui::Color col = Alpha(e.hostile ? kVisRed : kVisWhite, a);
+                float hx, hy, fx, fy;
+                if (!Project(V(p.x, p.y, p.z + 0.85f), &hx, &hy) || !Project(V(p.x, p.y, p.z - 1.0f), &fx, &fy)) {
+                    if (arrows && e.hostile) VEdgeArrow(p, cam, yaw, col, Metres(d));
+                    continue;
+                }
+                const float h = std::max(PY(6), fy - hy), w = h * 0.42f / aspect_;
+                const float x = (hx + fx) * 0.5f - w * 0.5f, y = hy;
+                VBox(x, y, w, h, col);
+                if (health) VHealth(x, y, h, A::GET_ENTITY_HEALTH(e.h), A::GET_ENTITY_MAX_HEALTH(e.h, false), a);
+                if (tracers) VDotted(0.5f, 1.0f, (hx + fx) * 0.5f, fy, Alpha(col, 0.8f));
+                VText(std::string(e.hostile ? "Hostile  " : "") + Metres(d), x + w * 0.5f, y - 0.018f, col);
+            }
         }
-        if (c.nowMs >= noclipAlphaAt_) {  // game scripts can reset these; put back twice a second
-            noclipAlphaAt_ = c.nowMs + 500;
-            NoclipLook(noclipEnt_);
-            if (exists_("SET_ENTITY_INVINCIBLE")) A::SET_ENTITY_INVINCIBLE(noclipEnt_, true);
-            if (Valid(noclipPed_)) {
-                NoclipLook(noclipPed_);
-                if (exists_("SET_ENTITY_INVINCIBLE")) A::SET_ENTITY_INVINCIBLE(noclipPed_, true);
+        if (vehs) {
+            int drawn = 0;
+            for (const VisVeh& e : visVehs_) {
+                if (drawn >= 10) break;
+                if (!A::DOES_ENTITY_EXIST(e.h)) continue;
+                const Vec3 p = A::GET_ENTITY_COORDS(e.h, true);
+                const float d = std::sqrt(Dist2(p, me));
+                if (d > range) continue;
+                ++drawn;
+                const float a = 1.0f - 0.55f * d / range;
+                const shvi::ui::Color col = Alpha(kVisCyan, a);
+                // Kerosene: the 8 corners of a car-sized box turned with it; the 2D box encloses them.
+                const float dim[3] = {4.6f, 2.0f, 1.5f};
+                const float hd = A::GET_ENTITY_HEADING(e.h) * 0.0174532925f;
+                const float fxv = -std::sin(hd), fyv = std::cos(hd), rxv = std::cos(hd), ryv = std::sin(hd);
+                float x0 = 2, y0 = 2, x1 = -1, y1 = -1;
+                int seen = 0;
+                for (int i = 0; i < 8; ++i) {
+                    const float l = (i & 1 ? 0.5f : -0.5f) * dim[0], wv = (i & 2 ? 0.5f : -0.5f) * dim[1], z = i & 4 ? dim[2] - 0.6f : -0.6f;
+                    float sx, sy;
+                    if (!Project(V(p.x + fxv * l + rxv * wv, p.y + fyv * l + ryv * wv, p.z + z), &sx, &sy)) continue;
+                    ++seen;
+                    x0 = std::min(x0, sx); x1 = std::max(x1, sx);
+                    y0 = std::min(y0, sy); y1 = std::max(y1, sy);
+                }
+                if (seen < 4) continue;
+                VBox(x0, y0, x1 - x0, y1 - y0, col);
+                if (health) VHealth(x0, y0, y1 - y0, A::GET_ENTITY_HEALTH(e.h), A::GET_ENTITY_MAX_HEALTH(e.h, false), a);
+                if (tracers) VDotted(0.5f, 1.0f, (x0 + x1) * 0.5f, y1, Alpha(col, 0.8f));
+                VText(CarLabel(ModelOf(e.h)) + "  " + Metres(d), (x0 + x1) * 0.5f, y0 - 0.016f, col);
+            }
+        }
+        if (radar) {  // Kerosene drawRadar: top right, medium, turns with the camera
+            const float rh = 0.21f, rw = rh / aspect_, rx = 1.0f - rw - 0.020f / aspect_, ry = 0.050f;
+            VRect(rx, ry, rw, rh, Alpha({10, 7, 19, 255}, 0.78f));
+            VRect(rx, ry, rw, PY(2), kVisAccent);
+            VRect(rx, ry + rh * 0.5f, rw, PY(1), Alpha(kVisWhite, 0.10f));
+            VRect(rx + rw * 0.5f, ry, PX(1), rh, Alpha(kVisWhite, 0.10f));
+            VText(Metres(range), rx + rw - PX(24), ry + rh - 0.022f, Alpha(kVisWhite, 0.6f));
+            const float cs = std::cos(yaw), sn = std::sin(yaw), cx = rx + rw * 0.5f, cy = ry + rh * 0.5f;
+            auto place = [&](const Vec3& p, float* px, float* py) {
+                const float dx = p.x - me.x, dy = p.y - me.y;
+                const float nx = (dx * cs + dy * sn) / range, ny = (-dx * sn + dy * cs) / range;
+                if (std::max(std::fabs(nx), std::fabs(ny)) > 0.94f) return false;
+                *px = cx + nx * rw * 0.5f;
+                *py = cy - ny * rh * 0.5f;
+                return true;
+            };
+            const float dot = 4.0f;
+            for (const VisVeh& e : visVehs_) {
+                float px, py;
+                if (!A::DOES_ENTITY_EXIST(e.h) || !place(A::GET_ENTITY_COORDS(e.h, true), &px, &py)) continue;
+                VRect(px - PX(dot), py - PY(dot * 0.6f), PX(dot * 2), PY(dot * 1.2f), Alpha(kVisCyan, 0.8f));
+            }
+            for (const VisPed& e : visPeds_) {
+                float px, py;
+                if (!A::DOES_ENTITY_EXIST(e.h) || !place(A::GET_ENTITY_COORDS(e.h, true), &px, &py)) continue;
+                VRect(px - PX(dot * 0.5f), py - PY(dot * 0.5f), PX(dot), PY(dot), e.hostile ? kVisRed : kVisWhite);
+            }
+            for (int r = 0; r < 6; ++r) {  // you: a small chevron
+                const float half = PX(r * 0.8f + 1.0f);
+                VRect(cx - half, cy - PY(3) + PY(static_cast<float>(r)), half * 2.0f, PY(1), kVisAccent);
+            }
+        }
+        if (info || fps) {  // Kerosene drawInfo: top right lines (under the radar when it is on)
+            std::vector<std::string> lines;
+            char b[96];
+            if (info) {
+                std::snprintf(b, sizeof(b), "X %.1f  Y %.1f  Z %.1f", me.x, me.y, me.z);
+                lines.emplace_back(b);
+                float hdg = A::GET_ENTITY_HEADING(c.ped);
+                std::snprintf(b, sizeof(b), "Heading %.0f", hdg);
+                lines.emplace_back(b);
+                const float sp = A::GET_ENTITY_SPEED(c.inVehicle ? c.veh : c.ped) * 3.6f;
+                std::snprintf(b, sizeof(b), "Speed %.0f km/h", sp);
+                lines.emplace_back(b);
+            }
+            if (fps || info) {
+                std::snprintf(b, sizeof(b), "FPS %.0f", visFps_);
+                lines.emplace_back(b);
+            }
+            const float x = 1.0f - 0.012f, line = 0.022f;
+            float y = radar ? 0.050f + 0.21f + 0.012f : 0.050f;
+            const float w = 0.12f;
+            VRect(x - w, y - 0.004f, w + 0.006f, line * lines.size() + 0.008f, Alpha({10, 7, 19, 255}, 0.70f));
+            for (const std::string& l : lines) {
+                VText(l, x, y + line * 0.5f - 0.008f, kVisWhite, shvi::ui::Align::Right);
+                y += line;
             }
         }
     }
+    // ================================================================ favourite options and their hotkeys
+    // Any option can be a favourite (Favourites > Add a favourite). Each one runs from its own key without opening the
+    // menu: a keyboard key and a controller combination, both chosen by the player (a new favourite gets the next free
+    // F key and LB combination). Kept in trainer_favourite_options.txt. Recently used: the last 8 options run from the menu.
+public:
+    struct HotKey { const char* name; int code; };
+    static const std::vector<HotKey>& KeyChoices() {
+        static const std::vector<HotKey> k = {
+            {"None", 0}, {"F5", 0x74}, {"F6", 0x75}, {"F7", 0x76}, {"F8", 0x77}, {"F9", 0x78}, {"F10", 0x79}, {"F11", 0x7A},
+            {"F12", 0x7B}, {"Insert", 0x2D}, {"Delete", 0x2E}, {"Home", 0x24}, {"End", 0x23}, {"Page Up", 0x21},
+            {"Page Down", 0x22}, {"Numpad 1", 0x61}, {"Numpad 2", 0x62}, {"Numpad 3", 0x63}, {"Numpad 4", 0x64},
+            {"Numpad 5", 0x65}, {"Numpad 6", 0x66}, {"Numpad 7", 0x67}, {"Numpad 8", 0x68}, {"Numpad 9", 0x69},
+            {"Numpad 0", 0x60}};
+        return k;
+    }
+    // XInput bits: D-pad up 0x1, down 0x2, left 0x4, right 0x8, LB 0x100, RB 0x200, A 0x1000, B 0x2000, X 0x4000, Y 0x8000.
+    // RB + D-pad left is left out: it opens the menu.
+    static const std::vector<HotKey>& PadChoices() {
+        static const std::vector<HotKey> k = {
+            {"None", 0}, {"LB + D-pad up", 0x0101}, {"LB + D-pad down", 0x0102}, {"LB + D-pad left", 0x0104},
+            {"LB + D-pad right", 0x0108}, {"LB + A", 0x1100}, {"LB + B", 0x2100}, {"LB + X", 0x4100}, {"LB + Y", 0x8100},
+            {"RB + D-pad up", 0x0201}, {"RB + D-pad down", 0x0202}, {"RB + D-pad right", 0x0208}, {"RB + A", 0x1200},
+            {"RB + B", 0x2200}, {"RB + X", 0x4200}, {"RB + Y", 0x8200}};
+        return k;
+    }
+    // From the plugin every frame: keyDown(vk) reads the keyboard, pad is the controller's buttons. Runs a favourite
+    // whose key or combination was just pressed. Not while the menu is open (its keys drive the menu) or typing.
+    void Hotkeys(const std::function<bool(int)>& keyDown, std::uint16_t pad, bool menuOpen, bool typing) {
+        for (FavOption& o : favOptions_) {
+            const int vk = KeyChoices()[static_cast<std::size_t>(std::clamp(o.key, 0, static_cast<int>(KeyChoices().size()) - 1))].code;
+            const int combo = PadChoices()[static_cast<std::size_t>(std::clamp(o.pad, 0, static_cast<int>(PadChoices().size()) - 1))].code;
+            const bool k = vk && keyDown && keyDown(vk);
+            const bool b = combo && (pad & combo) == combo;
+            if (!menuOpen && !typing && ((k && !o.keyHeld) || (b && !o.padHeld))) RunFavOption(o.id);
+            o.keyHeld = k;
+            o.padHeld = b;
+        }
+    }
+private:
+    struct FavOption {
+        std::string id;
+        int key = 0, pad = 0;  // indexes into KeyChoices / PadChoices
+        bool keyHeld = false, padHeld = false;
+    };
+    std::list<FavOption> favOptions_;  // a list: the Hotkeys page points at each one's key and pad
+    std::list<FavOption> favGrave_;    // removed ones stay alive (the menu may still point at them until it refills)
+    shvi::ui::Page* favKeysPage_ = nullptr;
+    std::vector<std::string> recent_;
+    std::string favOptionsFile_;
+    shvi::ui::Page* favOptPage_ = nullptr;
+    bool favOptDirty_ = false;
+    void RunFavOption(const std::string& id) {
+        Feature* f = Find(id);
+        if (!f) return;
+        if (f->kind == Kind::Toggle) {
+            f->on = !f->on;
+            Activate(*f);
+            Notify(f->label + (f->on ? ": on" : ": off"));
+        } else {
+            Activate(*f);
+        }
+    }
+    void NoteRecent(const std::string& id) {
+        recent_.erase(std::remove(recent_.begin(), recent_.end(), id), recent_.end());
+        recent_.insert(recent_.begin(), id);
+        if (recent_.size() > 8) recent_.resize(8);
+        favOptDirty_ = true;
+    }
+    bool IsFavOption(const std::string& id) const {
+        return std::any_of(favOptions_.begin(), favOptions_.end(), [&](const FavOption& o) { return o.id == id; });
+    }
+    void AddFavOption(const std::string& id) {
+        if (IsFavOption(id)) { Notify("Already a favourite"); return; }
+        FavOption o;
+        o.id = id;
+        for (int i = 1; i <= 8 && !o.key; ++i)  // the next free F5..F12
+            if (std::none_of(favOptions_.begin(), favOptions_.end(), [&](const FavOption& x) { return x.key == i; })) o.key = i;
+        for (int i = 1; i <= 8 && !o.pad; ++i)  // the next free LB combination
+            if (std::none_of(favOptions_.begin(), favOptions_.end(), [&](const FavOption& x) { return x.pad == i; })) o.pad = i;
+        favOptions_.push_back(o);
+        SaveFavOptions();
+        favOptDirty_ = true;
+        const Feature* f = Find(id);
+        Notify((f ? f->label : id) + ": added to Favourites (" + KeyChoices()[static_cast<std::size_t>(o.key)].name + ", " +
+               PadChoices()[static_cast<std::size_t>(o.pad)].name + ")");
+    }
+    void RemoveFavOption(const std::string& id) {
+        for (auto it = favOptions_.begin(); it != favOptions_.end(); ++it)
+            if (it->id == id) { favGrave_.splice(favGrave_.end(), favOptions_, it); break; }
+        SaveFavOptions();
+        favOptDirty_ = true;
+    }
+    void SaveFavOptions() const {
+        if (favOptionsFile_.empty()) return;
+        std::FILE* f = std::fopen(favOptionsFile_.c_str(), "w");
+        if (!f) return;
+        std::fprintf(f, "# Chiev VI favourite options: id, keyboard key, controller combination (indexes of the menu's lists)\n");
+        for (const FavOption& o : favOptions_) std::fprintf(f, "%s %d %d\n", o.id.c_str(), o.key, o.pad);
+        std::fclose(f);
+    }
+public:
+    void SetFavOptionsFile(std::string path) {
+        favOptionsFile_ = std::move(path);
+        favOptions_.clear();
+        std::FILE* f = std::fopen(favOptionsFile_.c_str(), "r");
+        if (!f) return;
+        char line[256], id[200];
+        int k = 0, pd = 0;
+        while (std::fgets(line, sizeof(line), f))
+            if (line[0] != '#' && std::sscanf(line, "%199s %d %d", id, &k, &pd) == 3) {
+                FavOption o;
+                o.id = id;
+                o.key = std::clamp(k, 0, static_cast<int>(KeyChoices().size()) - 1);
+                o.pad = std::clamp(pd, 0, static_cast<int>(PadChoices().size()) - 1);
+                favOptions_.push_back(o);
+            }
+        std::fclose(f);
+    }
+private:
+    // The Favourites page: Recently used, then each favourite (Enter runs it; its own page sets its keys), then Add.
+    void FillFavOptions(shvi::ui::Page& page) {
+        using shvi::ui::Page;
+        if (!recent_.empty()) {
+            page.Section("Recently used");
+            for (const std::string& id : recent_) {
+                Feature* f = Find(id);
+                if (!f || !f->available || f->hidden) continue;
+                if (f->kind == Kind::Toggle) page.Toggle(f->label, &f->on, [this, f] { Activate(*f); });
+                else page.Button(f->label, [this, f] { Activate(*f); });
+                page.Dim(!Usable(*f));
+            }
+        }
+        page.Section("Favourites");
+        if (favOptions_.empty())
+            page.Button("No favourites yet", nullptr).Dim().Hint("Add a favourite below: it then runs from its own key, without opening the menu.");
+        for (FavOption& o : favOptions_) {
+            Feature* f = Find(o.id);
+            if (!f) continue;
+            const std::string id = o.id;
+            if (f->kind == Kind::Toggle) page.Toggle(f->label, &f->on, [this, f] { Activate(*f); });
+            else page.Button(f->label, [this, f] { Activate(*f); });
+            page.TagFn([this, id] {
+                for (const FavOption& x : favOptions_)
+                    if (x.id == id) {
+                        std::string t;
+                        if (x.key) t = KeyChoices()[static_cast<std::size_t>(x.key)].name;
+                        if (x.pad) t += std::string(t.empty() ? "" : " / ") + PadChoices()[static_cast<std::size_t>(x.pad)].name;
+                        return t;
+                    }
+                return std::string();
+            });
+            page.Hint("Enter: run it now. Its keys are set on the Hotkeys page below.").Dim(!Usable(*f));
+        }
+        if (!favOptions_.empty() && favKeysPage_) {
+            Page& keys = *favKeysPage_;
+            keys.Clear();
+            for (FavOption& o : favOptions_) {
+                Feature* f = Find(o.id);
+                if (!f) continue;
+                const std::string id = o.id;
+                std::vector<std::string> kn, pn;
+                for (const HotKey& h : KeyChoices()) kn.emplace_back(h.name);
+                for (const HotKey& h : PadChoices()) pn.emplace_back(h.name);
+                keys.Section(f->label);
+                keys.Choice("Keyboard", &o.key, kn, [this] { SaveFavOptions(); }).Hint("Runs it with the menu closed.");
+                keys.Choice("Controller", &o.pad, pn, [this] { SaveFavOptions(); }).Hint("Hold the first button, press the second. Menu closed.");
+                keys.Button("Remove from favourites", [this, id] { RemoveFavOption(id); });
+            }
+            page.Submenu("Hotkeys (keyboard and controller)", keys).Hint("Pick each favourite's key and controller combination.");
+        }
+        page.Submenu("Add a favourite", *favAddPage_).Hint("Every option of the menu: Enter adds it. Type to search.");
+    }
+    shvi::ui::Page* favAddPage_ = nullptr;
+    void FillFavAdd(shvi::ui::Page& page) {
+        page.Searchable();
+        for (int c = 0; c < static_cast<int>(Category::Count); ++c) {
+            bool head = false;
+            for (auto& f : features_) {
+                if (static_cast<int>(f.cat) != c || !f.available || f.hidden) continue;
+                if (f.kind != Kind::Toggle && f.kind != Kind::Action) continue;
+                if (!ShownInMenu(f)) continue;
+                if (!head) { page.Section(CategoryName(static_cast<Category>(c))); head = true; }
+                const std::string id = f.id;
+                page.Button(f.label, [this, id] { AddFavOption(id); }).Hint("Enter: add to Favourites, with a key.");
+            }
+        }
+    }
+    void RefillFavOptions() {
+        favOptDirty_ = false;
+        if (!favOptPage_) return;
+        favOptPage_->Clear();
+        FillFavOptions(*favOptPage_);
+    }
+    ModelKey squadPick_ = 0;  // Spawn a bodyguard: the person picked last (0: a copy of you)
+    std::uint32_t defendAt_ = 0;
+    std::vector<Ref> defendFoes_;
+    Vec3 freecamStart_{};
+    float freecamHeading_ = 0;
+    bool freecamStay_ = false;
+    std::vector<std::string> ghostHad_;
+    void MoverRelease(std::uint32_t now) {
+        if (!Valid(moverPed_)) return;
+        if (A::DOES_ENTITY_EXIST(moverPed_)) {
+            if (exists_("RESET_ENTITY_ALPHA")) A::RESET_ENTITY_ALPHA(moverPed_);
+            noclipLandEnt_ = moverPed_;
+            noclipLandPed_ = Ref{};
+            noclipLandUntil_ = now + 8000;
+        }
+        moverPed_ = Ref{};
+    }
+    // No-clip and Fly, after M0 Mod Menu (GPL-3.0, trainer-engine/src/hook.rs step_noclip_flight): the speed is
+    // cleared every frame, and the player is moved with the game's own ped teleport (VI_PLAYER_TELEPORT) only
+    // while a key is held. No freeze, no collision change, no SET_ENTITY_COORDS: those crashed larp 1.3.0
+    // (2026-12-09). On foot only for now (M0's vehicle path is not ported). visible: Fly (no see-through look).
+    void NoclipFly(Ctx& c, bool visible = false) {
+        if (!Valid(c.ped)) return;
+        if (A::IS_ENTITY_DEAD(c.ped)) {
+            MoverRelease(c.nowMs);
+            if (Feature* f = Find(visible ? "player.fly" : "tp.noclip")) f->on = false;
+            return;
+        }
+        if (c.inVehicle) {
+            if (!moverCarSaid_) {
+                moverCarSaid_ = true;
+                Notify(visible ? "Fly works on foot only for now" : "No-clip works on foot only for now");
+            }
+            return;
+        }
+        moverCarSaid_ = false;
+        LearnCamUnits(c.ped);
+        if (!Same(moverPed_, c.ped)) {  // first frame, or another character
+            MoverRelease(c.nowMs);
+            moverPed_ = c.ped;
+            moverLookAt_ = 0;
+        }
+        if (c.nowMs >= moverLookAt_) {  // game scripts can reset these; put back twice a second
+            moverLookAt_ = c.nowMs + 500;
+            if (!visible) NoclipLook(c.ped);
+            else if (exists_("RESET_ENTITY_ALPHA")) A::RESET_ENTITY_ALPHA(c.ped);
+            if (exists_("SET_ENTITY_INVINCIBLE")) A::SET_ENTITY_INVINCIBLE(c.ped, true);
+        }
+        A::SET_ENTITY_VELOCITY(c.ped, V(0, 0, 0));  // M0: no fall while floating
+        const NoclipIn& in = noclipIn_;
+        if (in.fwd == 0 && in.side == 0 && in.up == 0) return;  // M0: no key, no move
+        const Vec3 rot = A::GET_GAMEPLAY_CAM_ROT(2);
+        const bool deg = camUnits_ != 2;
+        const float yaw = rot.z * (deg ? 0.0174532925f : 1.0f);
+        const Vec3 fw = DirFrom(rot, deg), right = V(std::cos(yaw), std::sin(yaw), 0.0f);
+        const Feature* sp = Find("tp.noclipspeed");
+        const float v = (visible ? kFlySpeed : 10.0f * (sp ? sp->f : 1.0f)) * in.mult * c.dt;
+        const Vec3 at = A::GET_ENTITY_COORDS(c.ped, true);
+        const Vec3 to = V(at.x + (fw.x * in.fwd + right.x * in.side) * v, at.y + (fw.y * in.fwd + right.y * in.side) * v,
+                          at.z + (fw.z * in.fwd + in.up) * v);
+        if (!OnMap(to)) return;
+        const float heading = std::atan2(-fw.x, fw.y);  // M0: radians, facing where the camera looks
+        const int r = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_PLAYER_TELEPORT"), to.x, to.y, to.z, heading, true);
+        if (c.nowMs - noclipLogAt_ >= 1000) {
+            noclipLogAt_ = c.nowMs;
+            char b[160];
+            std::snprintf(b, sizeof(b), "trainer: %s to (%.1f, %.1f, %.1f): VI_PLAYER_TELEPORT %d", visible ? "fly" : "no-clip",
+                          to.x, to.y, to.z, r);
+            Log(b);
+        }
+    }
 
+public:
     // No-clip input, each -1..1, from the plugin's input handling; mult: Shift x4, Alt x0.25.
     void SetNoclipInput(float fwd, float side, float up, float mult) { noclipIn_ = {fwd, side, up, mult}; }
-    bool NoclipOn() { const Feature* f = Find("tp.noclip"); return f && f->on; }
+    bool NoclipOn() { return FeatureOn("tp.noclip") || FeatureOn("player.fly") || FeatureOn("cam.freecam"); }  // a mover has WASD
 
 private:
     static constexpr int kSlots = 9;
@@ -8675,14 +10262,11 @@ private:
     bool ammoLockSent_ = false, jamSent_ = false;
     std::uint32_t morphRefreshUntil_ = 0;
     struct NoclipIn { float fwd = 0, side = 0, up = 0, mult = 1; } noclipIn_;
-    Ref noclipPed_{};          // you, when noclipEnt_ is a vehicle
-    Vec3 noclipLast_{};        // where it was placed last frame: a bigger jump is a teleport, carried on from
+    Ref moverPed_{};           // the player No-clip or Fly is moving
     Ref noclipLandEnt_{}, noclipLandPed_{};
-    std::uint32_t noclipLandUntil_ = 0, noclipAlphaAt_ = 0;
+    std::uint32_t noclipLandUntil_ = 0, moverLookAt_ = 0;
     int camUnits_ = 0, camDegVotes_ = 0, camRadVotes_ = 0;  // 1 degrees, 2 radians (Kerosene learnRotationUnits)
-    bool noclipHas_ = false;
-    Ref noclipEnt_{};
-    Vec3 noclipPos_{};
+    bool moverCarSaid_ = false;
     std::uint32_t noclipLogAt_ = 0;
     bool haveCore_ = false;
 };

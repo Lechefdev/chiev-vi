@@ -62,13 +62,11 @@ inline constexpr std::array<std::uint32_t, 22> kPadMenuControls{{
     Joaat("INPUT_VEH_HORN"),
 }};
 
-// What the mouse drives through larp (look, LMB = right trigger, RMB = left trigger, wheel), held back while a
-// menu has the pointer. Names from GTA V; a name this build lacks disables nothing.
-inline constexpr std::array<std::uint32_t, 16> kMouseControls{{
-    Joaat("INPUT_LOOK_LR"),        Joaat("INPUT_LOOK_UD"),         Joaat("INPUT_ATTACK"),        Joaat("INPUT_ATTACK2"),
-    Joaat("INPUT_AIM"),            Joaat("INPUT_VEH_ACCELERATE"),  Joaat("INPUT_VEH_BRAKE"),     Joaat("INPUT_VEH_ATTACK"),
-    Joaat("INPUT_VEH_ATTACK2"),    Joaat("INPUT_VEH_AIM"),         Joaat("INPUT_VEH_LOOK_LR"),   Joaat("INPUT_VEH_LOOK_UD"),
-    Joaat("INPUT_WEAPON_WHEEL_NEXT"), Joaat("INPUT_WEAPON_WHEEL_PREV"), Joaat("INPUT_LOOK_BEHIND"), Joaat("INPUT_VEH_LOOK_BEHIND"),
+// Held back while a menu has the pointer: only the weapon wheel's next / previous (the mouse wheel scrolls the
+// menu). Look, shoot and aim are not: larp lets go of mouse look itself (shvi_menu_wants_pointer), and a
+// controller's sticks and triggers keep working.
+inline constexpr std::array<std::uint32_t, 2> kMouseControls{{
+    Joaat("INPUT_WEAPON_WHEEL_NEXT"), Joaat("INPUT_WEAPON_WHEEL_PREV"),
 }};
 
 // Calls DISABLE_CONTROL_ACTION(group, control, disableRelated) the way the VM does:

@@ -100,6 +100,7 @@ inline void DisableMenuControls() { invoke<void>(engine::UI_DISABLE_MENU_CONTROL
 struct Pointer {
     float x = 0, y = 0;
     bool left = false, right = false, valid = false;
+    int wheel = 0;  // notches since last frame, + away from the user
 };
 inline Pointer Mouse(bool want) {
     static const bool has = native_exists(engine::UI_MOUSE);
@@ -112,6 +113,7 @@ inline Pointer Mouse(bool want) {
     p.y = static_cast<float>((m >> 16) & 0xFFFF) / 65535.0f;
     p.left = (m >> 32) & 1;
     p.right = (m >> 33) & 1;
+    p.wheel = static_cast<std::int8_t>((m >> 48) & 0xFF);
     return p;
 }
 // While the user types into a menu search: letter keys stop moving the player. No-op on older hosts.

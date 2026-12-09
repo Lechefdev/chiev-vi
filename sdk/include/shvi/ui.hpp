@@ -168,6 +168,9 @@ struct Style {
     // and a thin bright edge; a banner on a three-stop gradient with `bannerName` centred on it (the page
     // title when empty) and `bannerTag` under it; the selected row as a gradient pill.
     bool glass = false;
+    bool sidebar = false;       // Settings > Experimental UI: a window with the main pages in a sidebar, options in cards
+    bool buttonBar = false;     // glass: a bar under the footer with the keys, like the game's own menus
+    float barHeight = 0.030f;
     float rounding = 0.012f, tagLineScale = 0.22f;
     Color sunset1{255, 45, 149, 255}, sunset2{255, 94, 110, 255}, sunset3{255, 159, 67, 255};  // banner, left to right
     Color glassTop{30, 20, 46, 150}, glassBottom{12, 10, 24, 196};
@@ -343,6 +346,20 @@ inline Style ViceGlassStyle(std::string name, std::string tag = "MOD MENU") {
     s.hint = {180, 176, 200, 255}; s.accent = s.sunset1; s.highlight = s.pillLeft;
     s.switchOn = s.ocean; s.switchOff = {255, 255, 255, 38};
     s.dock = false;  // 2026-12-08: tabs and the icon rail tried, then taken off at the user's request
+    // 2026-12-09 menu plan: rows a bit taller and text one step bigger (TV, ultrawide); the key bar under the menu
+    s.itemHeight = 0.039f; s.itemScale = 0.34f; s.hintScale = 0.25f;
+    s.buttonBar = true;
+    return s;
+}
+// Settings > Experimental UI (2026-12-09): a dark window in the middle of the screen, the main pages listed in a sidebar
+// under group headings, the open page's options in cards (one per section) in two columns, a search box on top.
+inline Style SidebarStyle(std::string name) {
+    Style s = ViceGlassStyle(std::move(name));  // the list menu's colours and glass
+    s.glass = false;
+    s.buttonBar = false;
+    s.sidebar = true;
+    s.itemHeight = 0.036f;
+    s.itemScale = 0.31f;
     return s;
 }
 
@@ -1015,7 +1032,365 @@ public:
         return out;
     }
 
+    // Settings > Experimental UI: the sidebar window (2026-12-09). The list menu's glass look (same colours, same
+    // see-through gradient, the pink-orange pill), 30% smaller than the first try and held at the top left. Pages whose
+    // rows carry pictures (cars, weapons) are a gallery of tiles. Every row, tile and page is a mouse target (Pointer).
+    struct Hit { float x, y, w, h; int kind, index; };  // kind 0: a main page in the sidebar, 1: a row or tile
+    mutable std::vector<Hit> hits_;
+    mutable bool hitsOnRoot_ = false;
+    float lastPx_ = -1, lastPy_ = -1;
+    bool lastLeft_ = false, lastRight_ = false;
+
+    DrawList LayoutSidebar(const Style& st) const {
+        DrawList out;
+        hits_.clear();
+        if (!open_ || stack_.empty()) return out;
+        const float k = 0.7f * (st.itemHeight > 0 ? st.itemHeight / 0.036f : 1.0f);  // 30% smaller; Menu size scales it
+        const float ax = 1.0f / st.aspect;
+        auto box = [&](float x, float y, float w, float h, Color a, Color b = {}, std::uint32_t mode = rect::Solid, float rounding = 0) {
+            DrawCmd d;
+            d.kind = DrawCmd::Rect;
+            d.x = x; d.y = y; d.w = w; d.h = h; d.color = a; d.color2 = b;
+            const std::uint32_t fill = mode & 0xFu;
+            d.gradient = fill == rect::Vertical || fill == rect::Horizontal || (fill == rect::Outline && b != Color{});
+            d.vertical = fill != rect::Horizontal;
+            d.thickness = fill == rect::Outline ? 0.0011f : 0.0f;
+            d.radius = rounding;
+            d.corners = mode & 0xF0u;
+            out.push_back(std::move(d));
+        };
+        auto text = [&](std::string s, float x, float y, float scale, int face, Color c, Align al) {
+            DrawCmd d;
+            d.kind = DrawCmd::Text;
+            d.text = std::move(s);
+            d.x = x; d.y = y; d.scale = scale; d.font = face; d.color = c; d.align = al;
+            out.push_back(std::move(d));
+        };
+        auto image = [&](const std::string& path, float x, float y, float w, float h) {
+            DrawCmd d;
+            d.kind = DrawCmd::Image;
+            d.text = path;
+            d.x = x; d.y = y; d.w = w; d.h = h; d.color = {255, 255, 255, 255}; d.fit = 1;
+            out.push_back(std::move(d));
+        };
+        auto mid = [&](float y, float h, float scale) { return y + (h - scale * st.textHeight) * 0.5f; };
+        auto pill = [&](float x, float y, float w, float h) {  // the list menu's selected row: a glow, then the pink-orange pill
+            box(x - 0.002f * ax, y - 0.002f, w + 0.004f * ax, h + 0.004f, st.glow, {}, rect::Solid, h * 0.5f + 0.002f);
+            box(x, y, w, h, st.pillLeft, st.pillRight, rect::Horizontal, h * 0.5f);
+            box(x, y, w, h * 0.5f, Color{255, 255, 255, 50}, Color{255, 255, 255, 0}, rect::Vertical | rect::Top, h * 0.5f);
+        };
+        const Color card{255, 255, 255, 12}, line{255, 255, 255, 18};
+        const float itemScale = st.itemScale * k;  // item text, 30% smaller
+        // the window: top right whatever its size
+        const float ww = 0.49f * k / 0.7f, wx = 1.0f - 0.012f - ww, wy = 0.020f, wh = 0.56f * k / 0.7f, sw = 0.088f * k / 0.7f, pad = 0.009f * k / 0.7f;
+        const float r = st.rounding;
+        box(wx + 0.003f, wy + 0.006f, ww, wh, st.shadow, {}, rect::Solid, r);
+        box(wx, wy, ww, wh, st.glassTop, st.glassBottom, rect::Vertical, r);
+        box(wx, wy, sw, wh, Color{0, 0, 0, 40}, Color{0, 0, 0, 70}, rect::Vertical | rect::TopLeft | rect::BottomLeft, r);
+        box(wx + sw, wy + pad, 0.0008f, wh - 2 * pad, line);
+        box(wx, wy, ww, 0.0035f, st.sunset1, st.sunset3, rect::Horizontal | rect::Top, r);  // the banner's stripe
+        text(st.bannerName, wx + sw * 0.5f, wy + 0.016f * k / 0.7f, 0.42f * k, font::Display, Color{255, 255, 255, 255}, Align::Center);
+        // the sidebar: the main pages under group headings, the open one on the pill
+        const bool onRoot = stack_.size() == 1;
+        hitsOnRoot_ = onRoot;
+        const Page& root = *stack_.front().page;
+        const int rootCur = stack_.front().cursor;
+        auto group = [](const std::string& label) -> const char* {
+            if (label == "Player") return "PLAYER";
+            if (label == "Vehicles") return "VEHICLES";
+            if (label == "Spawn") return "WORLD";
+            if (label == "Settings" || label == "Beta test") return "OTHERS";
+            return nullptr;
+        };
+        float sy = wy + 0.058f * k / 0.7f;
+        const float srh = 0.030f * k / 0.7f, headH = 0.020f * k / 0.7f;
+        const auto& roots = root.Items();
+        for (int i = 0; i < static_cast<int>(roots.size()); ++i) {
+            const Item& it = roots[static_cast<std::size_t>(i)];
+            if (it.kind != Item::Submenu) continue;
+            if (const char* g = group(it.label)) {
+                sy += 0.004f * k;
+                text(Tr(g), wx + pad, mid(sy, headH, 0.19f * k), 0.19f * k, font::Bold, st.sunset3, Align::Left);
+                sy += headH;
+            }
+            if (sy + srh > wy + wh - pad) break;
+            const bool lit = i == rootCur;
+            const float px = wx + pad * 0.6f, pw = sw - pad * 1.2f, ph = srh * 0.82f, py = sy + (srh - ph) * 0.5f;
+            if (lit) pill(px, py, pw, ph);
+            text(FitText(Tr(it.label), pw - pad * 1.5f, itemScale, st.font, st), px + pad, mid(sy, srh, itemScale), itemScale,
+                 lit ? st.boldFont : st.font, lit ? st.textSelected : st.text, Align::Left);
+            hits_.push_back({px, sy, pw, srh, 0, i});
+            sy += srh;
+        }
+        // the content: on the main menu, the page under the sidebar's cursor; else the open page
+        const Page* pp = stack_.back().page;
+        if (onRoot && rootCur >= 0 && rootCur < static_cast<int>(roots.size()) && roots[static_cast<std::size_t>(rootCur)].page)
+            pp = roots[static_cast<std::size_t>(rootCur)].page;
+        const Page& p = *pp;
+        const int cur = onRoot ? -1 : stack_.back().cursor;
+        const float cx0 = wx + sw + pad * 1.4f, cx1 = wx + ww - pad * 1.4f;
+        // the search box and the page's name
+        const float sbH = 0.026f * k / 0.7f, sbY = wy + pad * 1.2f, sbW = (cx1 - cx0) * 0.45f;
+        box(cx0, sbY, sbW, sbH, Color{255, 255, 255, 18}, {}, rect::Solid, sbH * 0.5f);
+        const bool searching = !p.Filter().empty();
+        const float ss = 0.22f * k / 0.7f;
+        text(searching ? p.Filter() : Tr(p.IsSearchable() ? "Type to search" : "Search option"), cx0 + pad, mid(sbY, sbH, ss), ss, st.font,
+             searching ? st.text : st.textDim, Align::Left);
+        float ty = sbY + sbH + 0.010f * k / 0.7f;
+        const std::string title = onRoot && rootCur >= 0 && rootCur < static_cast<int>(roots.size()) ? roots[static_cast<std::size_t>(rootCur)].label
+                                                                                                       : p.Title();
+        const float ts = 0.30f * k / 0.7f;
+        text(Tr(title), cx0, mid(ty, 0.024f * k / 0.7f, ts), ts, st.boldFont, Color{255, 255, 255, 255}, Align::Left);
+        ty += 0.030f * k / 0.7f;
+        const float areaTop = ty, areaBottom = wy + wh - 0.034f * k / 0.7f;
+        const auto& items = p.Items();
+        const int n = static_cast<int>(items.size());
+        // a gallery when most rows carry a picture (cars, weapons)
+        int pictured = 0, rows = 0;
+        for (const Item& it : items)
+            if (it.Selectable()) { ++rows; pictured += it.image.empty() ? 0 : 1; }
+        if (rows > 0 && pictured * 2 >= rows) {
+            const int cols = 4;
+            const float gap = 0.008f * k / 0.7f, tw = (cx1 - cx0 - gap * (cols - 1)) / cols;
+            const float picH = (tw - 2 * 0.004f) * st.aspect * (9.0f / 16.0f), nameH = 0.022f * k / 0.7f, th = picH + nameH + 0.010f;
+            // rows of tiles under each section's heading (weapons: Pistols, Rifles, ...)
+            struct Row { std::string head; std::vector<int> tiles; };
+            std::vector<Row> lines;
+            std::vector<int> tiles;
+            {
+                std::string head;
+                bool open = false;
+                for (int i = 0; i < n; ++i) {
+                    const Item& it = items[static_cast<std::size_t>(i)];
+                    if (it.kind == Item::Section) { head = it.label; open = false; continue; }
+                    if (!it.Selectable()) continue;
+                    tiles.push_back(i);
+                    if (!head.empty() && !open) { lines.push_back({head, {}}); head.clear(); }
+                    if (!open || lines.back().tiles.size() >= static_cast<std::size_t>(cols)) lines.push_back({"", {}});
+                    open = true;
+                    lines.back().tiles.push_back(i);
+                }
+            }
+            const float headH = 0.026f * k / 0.7f;
+            auto lineH = [&](const Row& l) { return l.tiles.empty() ? headH : th + gap; };
+            int curLine = 0;
+            for (int l = 0; l < static_cast<int>(lines.size()); ++l)
+                for (int t : lines[static_cast<std::size_t>(l)].tiles)
+                    if (t == cur) curLine = l;
+            if (curLine > 0 && lines[static_cast<std::size_t>(curLine - 1)].tiles.empty()) --curLine;  // keep its heading in view
+            int first = 0;
+            {
+                float h = 0;
+                for (int l = curLine; l >= 0; --l) {
+                    h += lineH(lines[static_cast<std::size_t>(l)]);
+                    if (h > areaBottom - areaTop + gap) break;
+                    first = l;
+                }
+            }
+            float yy = areaTop;
+            const float hs3 = st.subScale * k / 0.7f * 0.9f;
+            for (int l = first; l < static_cast<int>(lines.size()); ++l) {
+                const Row& row = lines[static_cast<std::size_t>(l)];
+                if (yy + lineH(row) > areaBottom + gap + 0.001f) break;
+                if (row.tiles.empty()) {
+                    text(Tr(row.head), cx0, mid(yy, headH, hs3), hs3, st.boldFont, st.sunset3, Align::Left);
+                    yy += headH;
+                    continue;
+                }
+                for (std::size_t c = 0; c < row.tiles.size(); ++c) {
+                    const int idx = row.tiles[c];
+                    const Item& it = items[static_cast<std::size_t>(idx)];
+                    const float x = cx0 + static_cast<float>(c) * (tw + gap), y = yy;
+                    const bool sel = idx == cur;
+                    if (sel) {
+                        box(x - 0.002f * ax, y - 0.002f, tw + 0.004f * ax, th + 0.004f, st.glow, {}, rect::Solid, 0.010f);
+                        box(x, y, tw, th, st.pillLeft, st.pillRight, rect::Horizontal, 0.008f);
+                    } else {
+                        box(x, y, tw, th, card, {}, rect::Solid, 0.008f);
+                    }
+                    box(x + 0.004f, y + 0.004f, tw - 0.008f, picH, Color{0, 0, 0, 90}, {}, rect::Solid, 0.006f);
+                    if (!it.image.empty()) image(it.image, x + 0.004f, y + 0.004f, tw - 0.008f, picH);
+                    const float ns = itemScale * 0.92f;
+                    text(FitText(Tr(it.label), tw - 0.012f, ns, st.boldFont, st), x + tw * 0.5f, mid(y + picH + 0.006f, nameH, ns), ns, st.boldFont,
+                         sel ? st.textSelected : st.text, Align::Center);
+                    if (const std::string b = it.Badge(); !b.empty() && it.tagIcon)
+                        text(b, x + tw - 0.008f, y + 0.008f, ns, st.boldFont, st.sunset1, Align::Right);
+                    hits_.push_back({x, y, tw, th, 1, idx});
+                }
+                yy += th + gap;
+            }
+            if (tiles.empty())
+                text(Tr("Nothing here yet"), cx0, mid(areaTop, 0.03f, itemScale), itemScale, st.font, st.textDim, Align::Left);
+        } else {
+            // cards: one per section, placed in the shorter of two columns
+            struct Card { std::string head; int first, end; int col; float y, h; };
+            std::vector<Card> cards;
+            {
+                int start = 0;
+                std::string head;
+                for (int i = 0; i <= n; ++i) {
+                    const bool sec = i < n && items[static_cast<std::size_t>(i)].kind == Item::Section;
+                    if (i == n || sec) {
+                        if (i > start) cards.push_back({head, start, i, 0, 0, 0});
+                        if (sec) { head = items[static_cast<std::size_t>(i)].label; start = i + 1; }
+                    }
+                }
+            }
+            const float colGap = 0.009f * k / 0.7f, colW = (cx1 - cx0 - colGap) * 0.5f, rh = st.itemHeight * k,
+                        cardHead = 0.022f * k / 0.7f, cardGap = 0.010f * k / 0.7f;
+            float colY[2] = {0, 0};
+            for (Card& c : cards) {
+                c.col = colY[1] < colY[0] - 0.001f ? 1 : 0;
+                c.h = (c.head.empty() ? 0.0f : cardHead) + rh * static_cast<float>(c.end - c.first);
+                c.y = colY[c.col];
+                colY[c.col] += c.h + cardGap;
+            }
+            float offset = 0;  // scroll so the cursor's row is in view
+            for (const Card& c : cards)
+                if (cur >= c.first && cur < c.end) {
+                    const float ry = c.y + (c.head.empty() ? 0.0f : cardHead) + rh * static_cast<float>(cur - c.first);
+                    if (ry + rh > areaBottom - areaTop) offset = ry + rh - (areaBottom - areaTop);
+                }
+            const float hs = st.subScale * k / 0.7f * 0.85f;
+            for (const Card& c : cards) {
+                const float x = cx0 + static_cast<float>(c.col) * (colW + colGap);
+                float y = areaTop + c.y - offset;
+                if (!c.head.empty()) {
+                    if (y >= areaTop - 0.001f && y + cardHead <= areaBottom)
+                        text(FitText(Tr(c.head), colW, hs, st.boldFont, st), x, mid(y, cardHead, hs), hs, st.boldFont, st.sunset3, Align::Left);
+                    y += cardHead;
+                }
+                const float bodyH = rh * static_cast<float>(c.end - c.first);
+                const bool whole = y >= areaTop - 0.001f && y + bodyH <= areaBottom + 0.001f;
+                if (whole) box(x, y, colW, bodyH, card, {}, rect::Solid, 0.007f);
+                for (int i = c.first; i < c.end; ++i, y += rh) {
+                    if (y < areaTop - 0.001f || y + rh > areaBottom + 0.001f) continue;
+                    const Item& it = items[static_cast<std::size_t>(i)];
+                    const bool sel = i == cur;
+                    if (!whole) box(x, y, colW, rh, card);
+                    if (i > c.first && !sel) box(x + 0.006f, y, colW - 0.012f, 0.0008f, line);
+                    if (sel) pill(x + 0.002f, y + rh * 0.08f, colW - 0.004f, rh * 0.84f);
+                    const Color tc = sel ? st.textSelected : (it.dim ? st.textDim : st.text);
+                    float right = x + colW - 0.008f;
+                    const float vs = itemScale * 0.85f;
+                    switch (it.kind) {
+                        case Item::Toggle: {  // the list menu's switch: ocean when on
+                            const float th = rh * 0.46f, tw = th * 1.9f * ax, kh = th * 0.74f, kw = kh * ax, kp = (th - kh) * 0.5f;
+                            const bool on = it.flag && *it.flag;
+                            const float tx = right - tw, tyy = y + (rh - th) * 0.5f;
+                            if (on) box(tx, tyy, tw, th, st.ocean, st.ocean2, rect::Horizontal, th * 0.5f);
+                            else box(tx, tyy, tw, th, Color{255, 255, 255, 38}, {}, rect::Solid, th * 0.5f);
+                            box(on ? tx + tw - kw - kp * ax : tx + kp * ax, tyy + kp, kw, kh, st.knob, Color{220, 220, 230, 255}, rect::Vertical,
+                                kh * 0.5f);
+                            right = tx - 0.006f;
+                            break;
+                        }
+                        case Item::Button: {
+                            const std::string b = Tr("Run");
+                            const float bw = TextWidth(b, vs, st.boldFont, st) + 0.012f, bh = rh * 0.60f;
+                            box(right - bw, y + (rh - bh) * 0.5f, bw, bh, Color{255, 255, 255, static_cast<std::uint8_t>(sel ? 60 : 26)}, {}, rect::Solid, bh * 0.5f);
+                            text(b, right - bw * 0.5f, mid(y, rh, vs), vs, st.boldFont, tc, Align::Center);
+                            right -= bw + 0.006f;
+                            break;
+                        }
+                        case Item::Submenu: {
+                            text("\xE2\x80\xBA", right, mid(y, rh, itemScale), itemScale, st.boldFont, sel ? st.textSelected : st.textDim, Align::Right);
+                            right -= 0.010f;
+                            break;
+                        }
+                        default: {
+                            const std::string v = std::string(sel ? "\xE2\x80\xB9  " : "") + ValueText(it, sel) + (sel ? "  \xE2\x80\xBA" : "");
+                            text(v, right, mid(y, rh, vs), vs, st.boldFont, sel ? st.textSelected : st.textDim, Align::Right);
+                            right -= TextWidth(v, vs, st.boldFont, st) + 0.006f;
+                            break;
+                        }
+                    }
+                    text(FitText(Tr(it.label), right - x - 0.014f, itemScale, st.font, st), x + 0.008f, mid(y, rh, itemScale), itemScale,
+                         sel ? st.boldFont : st.font, tc, Align::Left);
+                    hits_.push_back({x, y, colW, rh, 1, i});
+                }
+            }
+        }
+        // the selected option's hint, and the keys
+        std::string hint = onRoot ? Tr("Click a page, or Up / Down and Enter") : std::string();
+        if (!onRoot && cur >= 0 && cur < n) hint = items[static_cast<std::size_t>(cur)].hint;
+        const float fy = wy + wh - 0.030f * k / 0.7f, fh = 0.030f * k / 0.7f, hs2 = st.hintScale * k / 0.7f * 0.85f;
+        box(wx + sw + pad, fy, ww - sw - 2 * pad, 0.0008f, line);
+        if (!hint.empty())
+            text(FitText(hint, (cx1 - cx0) * 0.62f, hs2, st.font, st), cx0, mid(fy, fh, hs2), hs2, st.font, st.hint, Align::Left);
+        text(Tr("Click / A  Select") + "    " + Tr("Right-click / B  Back"), cx1, mid(fy, fh, hs2), hs2, st.boldFont,
+             Color{255, 255, 255, 190}, Align::Right);
+        box(wx, wy, ww, wh, st.edgeTop, st.edgeBottom, rect::Outline, r);  // the glass edge over everything
+        return out;
+    }
+
+public:
+    // The mouse, for the sidebar window (Settings > Experimental UI): x, y in screen fractions; left and right held.
+    // Moving over a row or tile selects it; a left click runs it (a value goes one step up), a right click goes back
+    // (on a value: one step down). A click on a main page in the sidebar opens it. The wheel moves the selection:
+    // a row of tiles in a gallery, a row in the cards, a page in the sidebar (wheel > 0: away from the user, up).
+    void Pointer(float x, float y, bool left, bool right, int wheel = 0) {
+        if (!open_ || stack_.empty()) return;
+        if (wheel != 0) {
+            bool overSidebar = false;
+            for (const Hit& h : hits_)
+                if (h.kind == 0 && x >= h.x && x < h.x + h.w && y >= h.y - 0.05f && y < h.y + h.h + 0.05f) overSidebar = true;
+            if (overSidebar && stack_.size() > 1) stack_.resize(1);
+            int step = 1;
+            if (!overSidebar && stack_.size() > 1) {
+                int pictured = 0, rows = 0;
+                for (const Item& it : stack_.back().page->Items())
+                    if (it.Selectable()) { ++rows; pictured += it.image.empty() ? 0 : 1; }
+                if (rows > 0 && pictured * 2 >= rows) step = 4;  // the gallery's columns
+            }
+            const Action a = wheel > 0 ? Action::Up : Action::Down;
+            for (int i = 0; i < std::abs(wheel) * step; ++i) Handle(a);
+        }
+        const bool moved = x != lastPx_ || y != lastPy_;
+        const bool click = left && !lastLeft_, rclick = right && !lastRight_;
+        lastPx_ = x; lastPy_ = y; lastLeft_ = left; lastRight_ = right;
+        const Hit* hit = nullptr;
+        for (const Hit& h : hits_)
+            if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) { hit = &h; break; }
+        if (!hit) {
+            if (rclick && stack_.size() > 1) stack_.pop_back();
+            return;
+        }
+        const Hit h = *hit;
+        if (h.kind == 0) {  // a main page
+            if (moved && stack_.size() == 1) stack_.front().cursor = h.index;
+            if (click) {
+                stack_.resize(1);
+                stack_.front().cursor = h.index;
+                const auto& roots = stack_.front().page->Items();
+                if (h.index >= 0 && h.index < static_cast<int>(roots.size())) Activate(roots[static_cast<std::size_t>(h.index)]);
+            }
+            return;
+        }
+        if (hitsOnRoot_) {  // the content of the page under the sidebar's cursor: a click opens it first
+            if (!click && !rclick) return;
+            const auto& roots = stack_.front().page->Items();
+            const int rc = stack_.front().cursor;
+            if (rc < 0 || rc >= static_cast<int>(roots.size())) return;
+            Activate(roots[static_cast<std::size_t>(rc)]);
+            if (stack_.size() < 2) return;
+        }
+        Frame& f = stack_.back();
+        const auto& items = f.page->Items();
+        if (h.index < 0 || h.index >= static_cast<int>(items.size())) return;
+        if (moved || click || rclick) f.cursor = h.index;
+        const Item& it = items[static_cast<std::size_t>(h.index)];
+        if (click) {
+            if (it.kind == Item::Int || it.kind == Item::Float || it.kind == Item::Choice) Adjust(it, +1);
+            else Activate(it);
+        } else if (rclick) {
+            if (it.kind == Item::Int || it.kind == Item::Float || it.kind == Item::Choice) Adjust(it, -1);
+            else if (stack_.size() > 1) stack_.pop_back();
+        }
+    }
+
     DrawList Layout(const Style& st) const {
+        if (st.sidebar) return LayoutSidebar(st);
         if (st.glass) return LayoutGlass(st);
         if (st.look == Style::Look::Vi) return LayoutVi(st);
         DrawList out;
@@ -1286,7 +1661,7 @@ public:
         const float bodyTop = st.y + st.headerHeight + st.accentHeight;
         const float listTop = bodyTop + st.subHeight;
         const float fy = listTop + static_cast<float>(shown) * st.itemHeight;
-        const float bottom = fy + st.footerHeight, H = bottom - st.y;
+        const float bottom = fy + st.footerHeight + (st.buttonBar ? st.barHeight : 0.0f), H = bottom - st.y;
 
         // the rail: the root's pages as icons, the open one lit
         if (st.dock && st.rail) {
@@ -1418,7 +1793,7 @@ public:
 
             float right = xv;
             if (it.kind == Item::Toggle) {
-                const float th = st.itemHeight * 0.46f, tw = th * 1.9f * ax, kh = th * 0.74f, kw = kh * ax;
+                const float th = st.itemHeight * 0.50f, tw = th * (st.buttonBar ? 2.5f : 1.9f) * ax, kh = th * 0.74f, kw = kh * ax;
                 const bool on = it.flag && *it.flag;
                 const float tx = right - tw, tyy = ry + (st.itemHeight - th) * 0.5f;
                 if (on) box(tx, tyy, tw, th, st.ocean, st.ocean2, rect::Horizontal, th * 0.5f);
@@ -1427,6 +1802,12 @@ public:
                 const float pad = (th - kh) * 0.5f;
                 const float kx = on ? tx + tw - kw - pad * ax : tx + pad * ax;
                 box(kx, tyy + pad, kw, kh, st.knob, Color{220, 220, 230, 255}, rect::Vertical, kh * 0.5f);
+                if (st.buttonBar) {  // ON / OFF in the pill, on the side away from the knob (2026-12-09 menu plan)
+                    const float ls = st.tagScale * 0.95f;
+                    const float lx = on ? tx + (tw - kw - pad * ax) * 0.5f : kx + kw + (tx + tw - kx - kw) * 0.5f;
+                    text(on ? Tr("ON") : Tr("OFF"), lx, mid(tyy, th, ls), ls, st.boldFont,
+                         on ? Color{255, 255, 255, 255} : Color{255, 255, 255, 170}, Align::Center);
+                }
                 right = tx - st.padX;
             } else {
                 std::string v = ValueText(it, sel);
@@ -1484,6 +1865,14 @@ public:
             text(FitText(hint, w - 2 * st.padX, st.hintScale, st.font, st), x + st.padX, mid(fy, st.footerHeight, st.hintScale),
                  st.hintScale, st.font, st.hint, Align::Left);
 
+        if (st.buttonBar) {  // the keys, like the game's own menus
+            const float by = fy + st.footerHeight;
+            box(x, by, w, st.barHeight, Color{0, 0, 0, 60}, Color{0, 0, 0, 90}, rect::Vertical | rect::Bottom, r);
+            const std::string keys = Tr("A / Enter  Select") + "      " + Tr("B / Backspace  Back") + "      " + Tr("\xE2\x97\x80 \xE2\x96\xB6  Change");
+            const float ks = st.hintScale * 0.92f;
+            text(FitText(keys, w - 2 * st.padX, ks, st.boldFont, st), x + w * 0.5f, mid(by, st.barHeight, ks), ks, st.boldFont,
+                 Color{255, 255, 255, 200}, Align::Center);
+        }
         // the glass edge over everything
         box(x, st.y, w, H, st.edgeTop, st.edgeBottom, rect::Outline, r);
         return out;

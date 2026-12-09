@@ -180,7 +180,7 @@ void TestExperimentalGate() {
         if (it.label == "Settings") settings = it.page;
     CHECK(settings != nullptr);
     bool hasSwitch = false;
-    for (const auto& it : settings->Items()) hasSwitch = hasSwitch || it.label.find("xperimental") != std::string::npos;
+    for (const auto& it : settings->Items()) hasSwitch = hasSwitch || it.flag == &fx.t.settings.allowExperimental;
     CHECK(!hasSwitch);
 }
 
@@ -450,54 +450,7 @@ void TestCashFindsJasonsCarriedItem() {
     CHECK(found.total == 48609 && found.parts == 2 && found.main == at(cashB) + 0x18);
     CHECK(trainer::cash::FindBank(0).parts == 0);
 
-    auto amount = [](Mem& m) { std::uint32_t v; std::memcpy(&v, m.b + 0x18, 4); return v; };
-    auto others = [&] { return amount(elsewhere) == 15000 && amount(fish) == 3 && amount(gone) == 7 && amount(decoyCash) == 95000; };
-    Fixture fx;
-    fx.t.SetCashManager([&] { return at(mgr); });
-    fx.t.Activate("player.cashfill");
-    CHECK(amount(carried) == 20000 && amount(luciaCash) == 250 && amount(cashB) == 42626 && others());
-    CHECK(!g_log.empty() && g_log.back() == "trainer: Jason's cash 49 -> 20000");
-    fx.t.Activate("player.cashfill");
-    CHECK(g_log.back() == "trainer: Jason's cash already 20000, the cap is 20000");
-    fx.t.Activate("player.cashfill.lucia");
-    CHECK(amount(luciaCash) == 20000 && amount(cashA) == 5983 && amount(cashB) == 42626 && others());
-    CHECK(g_log.back() == "trainer: Lucia's cash 250 -> 20000");
-
-    // The bank: the main part is filled so that the total reaches the BuckMe limit picked, never more; the
-    // lowest limit is the default.
-    CHECK(fx.t.Find("player.banklevel")->i == 0);
-    fx.t.Activate("player.bankfill");
-    CHECK(amount(cashB) == 42626 && amount(cashA) == 5983 && others());
-    CHECK(g_log.back() == "trainer: bank already 48609, the limit picked is 15000");
-    fx.t.Find("player.banklevel")->i = 1;
-    fx.t.Activate("player.bankfill");
-    CHECK(amount(cashB) == 94017 && amount(cashA) == 5983 && others());
-    CHECK(g_log.back() == "trainer: bank 48609 -> 100000");
-    fx.t.Activate("player.bankfill");
-    CHECK(amount(cashB) == 94017 && g_log.back() == "trainer: bank already 100000, the limit picked is 100000");
-    fx.t.Find("player.banklevel")->i = 3;
-    fx.t.Activate("player.bankfill");
-    CHECK(amount(cashB) == 1994017 && amount(cashA) == 5983 && g_log.back() == "trainer: bank 100000 -> 2000000");
-    put32(cashB, 0x18, 1999994017);  // over every limit (what the trainer wrote before): left as it is
-    fx.t.Activate("player.bankfill");
-    CHECK(amount(cashB) == 1999994017 && g_log.back() == "trainer: bank already 2000000000, the limit picked is 2000000");
-    put32(cashB, 0x18, 42626);
-    put32(decoyDef, 0x08, 0x33D93B8Cu);  // two main parts: which one is the bank is no longer known
-    fx.t.Activate("player.bankfill");
-    CHECK(amount(cashB) == 42626 && amount(decoyCash) == 95000 && g_log.back() == "trainer: bank: account not found in the inventory");
-
-    itemGroups.b[7] = 0x80;  // the carried item gone: nothing written anywhere
-    fx.t.Activate("player.cashfill");
-    // No cash item: the bank is filled instead (here it cannot be told apart from the decoy, so it is not found).
-    CHECK(g_log.size() >= 2 &&
-          g_log[g_log.size() - 2] == "trainer: cash: no cash item for Jason (the game removes it at 0 $); filling the bank instead: withdraw at an ATM, then fill cash again" &&
-          g_log.back() == "trainer: bank: account not found in the inventory");
-    CHECK(amount(elsewhere) == 15000 && amount(luciaCash) == 20000);
-    fx.t.SetCashManager([] { return std::uintptr_t{0}; });
-    fx.t.Activate("player.cashfill.lucia");
-    CHECK(g_log.back() == "trainer: cash: the game's inventory is not there yet");
-    fx.t.Activate("player.bankfill");
-    CHECK(g_log.back() == "trainer: cash: the game's inventory is not there yet");
+    // The rows that wrote these were replaced by the Z-ROX money rows (2026-12-09); the reads above stay tested.
 #endif
 }
 
@@ -514,10 +467,17 @@ void TestMenuBuilds() {
         sawPlayer = sawPlayer || d.text == "Player";
         sawCount = sawCount || (!d.text.empty() && d.text.find_first_not_of("0123456789") == std::string::npos);  // a page's option count
     }
-    CHECK(sawPlayer && sawCount);
+    CHECK(sawPlayer && !sawCount);  // no option counts next to the pages (2026-12-09 menu plan)
     // the vehicle page comes first; without a catalog it says it is waiting for one
-    CHECK(menu.Root().Items()[0].label == "Spawn vehicle");
-    CHECK(menu.Root().Items()[0].page->Items().size() == 1 && menu.Root().Items()[0].page->Items()[0].dim);
+    CHECK(menu.Root().Items()[0].label == "Favourites");  // favourites first (2026-12-09 menu plan), then the vehicles
+    CHECK(menu.Root().Items()[1].label == "Player");
+    {  // Spawn vehicle is the first row of Vehicles (17 pages down to 8)
+        const shvi::ui::Page* veh = nullptr;
+        for (const auto& it : menu.Root().Items())
+            if (it.label == "Vehicles") veh = it.page;
+        CHECK(veh && veh->Items()[0].label == "Spawn vehicle");
+        CHECK(veh && veh->Items()[0].page->Items().size() == 1 && veh->Items()[0].page->Items()[0].dim);
+    }
     // open the Player page (its first row is a section heading) and toggle its first item through the menu
     menu.Handle(shvi::ui::Action::Down);
     menu.Handle(shvi::ui::Action::Select);
@@ -792,14 +752,17 @@ void TestVehicleCatalogPages() {
     fx.t.BuildMenu(menu);
     using shvi::ui::Action;
     using shvi::ui::Item;
-    const auto& kinds = menu.Root().Items()[0].page->Items();
+    int vehAt = 0;
+    for (std::size_t i = 0; i < menu.Root().Items().size(); ++i)
+        if (menu.Root().Items()[i].label == "Vehicles") vehAt = static_cast<int>(i);
+    const auto& kinds = menu.Root().Items()[static_cast<std::size_t>(vehAt)].page->Items()[0].page->Items();
     // Favorites, All vehicles, Police & military, one page per kind present, then the spawning options (four switches,
     // "mark as mine" and "delete my last spawned vehicle")
-    CHECK(kinds.size() == 11 && kinds[0].label == "Favorites" && kinds[0].Badge() == "0");
+    CHECK(kinds.size() == 12 && kinds[0].label == "Favorites" && kinds[0].Badge() == "0");
     CHECK(kinds[1].label == "All vehicles" && kinds[2].label == "Police & military" && kinds[3].label == "Planes" && kinds[3].tag == "1");
     CHECK(kinds[4].kind == Item::Section && kinds[5].kind == Item::Toggle && kinds[6].kind == Item::Toggle &&
-          kinds[7].kind == Item::Toggle && kinds[8].kind == Item::Toggle && kinds[9].kind == Item::Button &&
-          kinds[10].label == "Delete my last spawned vehicle");
+          kinds[7].kind == Item::Int && kinds[8].kind == Item::Toggle && kinds[9].kind == Item::Toggle && kinds[10].kind == Item::Button &&
+          kinds[11].label == "Delete my last spawned vehicle");
     const shvi::ui::Page& favs = *kinds[0].page;
     CHECK(favs.IsSearchable() && favs.Items().size() == 1 && favs.Items()[0].dim);  // "No favourites yet"
     const shvi::ui::Page& all = *kinds[1].page;
@@ -808,7 +771,9 @@ void TestVehicleCatalogPages() {
     CHECK(all.Items()[1].Badge().empty() && kinds[3].page->Items()[1].detail == "Nagasaki");
 
     menu.SetOpen(true);
+    while (menu.Cursor() < vehAt) menu.Handle(Action::Down);
     menu.Handle(Action::Select);  // Vehicles
+    menu.Handle(Action::Select);  // Spawn vehicle
     menu.Handle(Action::Down);
     menu.Handle(Action::Select);  // All vehicles
     for (char c : std::string("velu")) menu.Type(c);
@@ -945,6 +910,7 @@ void TestAsyncFeaturesAreBlocked() {
 
 void TestSpawnThroughScriptWrappers() {
     Fixture fx;
+    g_bound.erase(H("VI_SPAWN_PED"));  // this test covers the script-wrapper creation (without M0's)
     struct Rec { std::uint32_t prog, off; std::vector<std::uint64_t> args; std::uint32_t retc; };
     static std::vector<Rec> calls;
     calls.clear();
@@ -1272,24 +1238,19 @@ void TestStatusLine() {
 // position a little off is not added up (reading it back lifted a vehicle 0.55 m a frame, 2026-12-04 18:33).
 void TestNoclipHoldsStillWithoutInput() {
     Fixture fx;
-    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
     g_results[H("GET_ENTITY_COORDS")] = {PackXY(10.0f, 20.0f), F(30.0f)};
     g_results[H("DOES_ENTITY_EXIST")] = {1};
     fx.Frame();
     fx.t.Set("tp.noclip", true);
     for (int i = 0; i < 30; ++i) fx.Frame(100);
-    const Call* c = Last("SET_ENTITY_COORDS");
-    CHECK(c && c->args[0] == kVeh.lo && c->args[1] == kVeh.hi && c->args[2] == PackXY(10.0f, 20.0f) && c->args[3] == F(30.0f));
-    CHECK(Count("SET_ENTITY_COLLISION") > 0);  // flies through things
-    // the game now reports the vehicle higher than where it was put; it must not climb
-    g_results[H("GET_ENTITY_COORDS")] = {PackXY(10.0f, 20.0f), F(30.55f)};
-    for (int i = 0; i < 10; ++i) fx.Frame(100);
-    c = Last("SET_ENTITY_COORDS");
-    CHECK(c && c->args[3] == F(30.0f));
+    // M0's way: no key, no move; the speed is cleared every frame; never the crashing setters
+    CHECK(Count("VI_PLAYER_TELEPORT") == 0);
+    CHECK(Count("SET_ENTITY_VELOCITY") >= 30);
+    CHECK(Count("SET_ENTITY_COORDS") == 0 && Count("SET_ENTITY_COORDS_NO_OFFSET") == 0 && Count("FREEZE_ENTITY_POSITION") == 0);
     fx.t.SetNoclipInput(0.0f, 0.0f, 1.0f, 1.0f);  // up: 10 m/s x 0.1 s a frame
     fx.Frame(100);
-    c = Last("SET_ENTITY_COORDS");
-    CHECK(c && c->args[3] == F(31.0f));
+    const Call* c = Last("VI_PLAYER_TELEPORT");
+    CHECK(c && c->args[0] == F(10.0f) && c->args[1] == F(20.0f) && c->args[2] == F(31.0f));
     fx.t.SetNoclipInput(0.0f, 0.0f, 0.0f, 1.0f);
     fx.t.Set("tp.noclip", false);
 }
@@ -1400,39 +1361,40 @@ void TestBecomeSomeone() {
 }
 
 int main() {
-    TestMetaTable();
-    TestEveryNeedIsANamedNative();
-    TestNothingBoundMeansNothingCalled();
-    TestMissingNativeDisablesOnlyItsFeatures();
-    TestExperimentalGate();
-    TestGodModeCellsAndReapply();
-    TestHeal();
-    TestNeverWanted();
-    TestVehicleFeaturesNeedAVehicle();
-    TestTeleportMovesTheVehicleWhenDriving();
-    TestWaypoint();
-    TestTimeAndWeather();
-    TestWorldUsesNearbyEntitiesOnly();
-    TestPedCashBlocked();
-    TestCashFindsJasonsCarriedItem();
-    TestMenuBuilds();
-    TestMenuSizeIsKept();
-    TestFirstPerson();
-    TestFirstPersonEntry();
-    TestRememberMods();
-    TestVehicleCatalogPages();
-    TestStatusLine();
-    TestWeaponGiveThroughWrapper();
-    TestCarClasses();
-    TestJasonVehicleRegistration();
-    TestSetWantedAndVitals();
-    TestAsyncFeaturesAreBlocked();
-    TestSpawnThroughScriptWrappers();
-    TestExperimentalVehicleUsesScriptAndPinOnly();
-    TestNoclipHoldsStillWithoutInput();
-    TestLanguages();
-    TestLookThroughModelWrapper();
-    TestBecomeSomeone();
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the tests that ran
+    std::printf("> TestMetaTable\n"); TestMetaTable();
+    std::printf("> TestEveryNeedIsANamedNative\n"); TestEveryNeedIsANamedNative();
+    std::printf("> TestNothingBoundMeansNothingCalled\n"); TestNothingBoundMeansNothingCalled();
+    std::printf("> TestMissingNativeDisablesOnlyItsFeatures\n"); TestMissingNativeDisablesOnlyItsFeatures();
+    std::printf("> TestExperimentalGate\n"); TestExperimentalGate();
+    std::printf("> TestGodModeCellsAndReapply\n"); TestGodModeCellsAndReapply();
+    std::printf("> TestHeal\n"); TestHeal();
+    std::printf("> TestNeverWanted\n"); TestNeverWanted();
+    std::printf("> TestVehicleFeaturesNeedAVehicle\n"); TestVehicleFeaturesNeedAVehicle();
+    std::printf("> TestTeleportMovesTheVehicleWhenDriving\n"); TestTeleportMovesTheVehicleWhenDriving();
+    std::printf("> TestWaypoint\n"); TestWaypoint();
+    std::printf("> TestTimeAndWeather\n"); TestTimeAndWeather();
+    std::printf("> TestWorldUsesNearbyEntitiesOnly\n"); TestWorldUsesNearbyEntitiesOnly();
+    std::printf("> TestPedCashBlocked\n"); TestPedCashBlocked();
+    std::printf("> TestCashFindsJasonsCarriedItem\n"); TestCashFindsJasonsCarriedItem();
+    std::printf("> TestMenuBuilds\n"); TestMenuBuilds();
+    std::printf("> TestMenuSizeIsKept\n"); TestMenuSizeIsKept();
+    std::printf("> TestFirstPerson\n"); TestFirstPerson();
+    std::printf("> TestFirstPersonEntry\n"); TestFirstPersonEntry();
+    std::printf("> TestRememberMods\n"); TestRememberMods();
+    std::printf("> TestVehicleCatalogPages\n"); TestVehicleCatalogPages();
+    std::printf("> TestStatusLine\n"); TestStatusLine();
+    std::printf("> TestWeaponGiveThroughWrapper\n"); TestWeaponGiveThroughWrapper();
+    std::printf("> TestCarClasses\n"); TestCarClasses();
+    std::printf("> TestJasonVehicleRegistration\n"); TestJasonVehicleRegistration();
+    std::printf("> TestSetWantedAndVitals\n"); TestSetWantedAndVitals();
+    std::printf("> TestAsyncFeaturesAreBlocked\n"); TestAsyncFeaturesAreBlocked();
+    std::printf("> TestSpawnThroughScriptWrappers\n"); TestSpawnThroughScriptWrappers();
+    std::printf("> TestExperimentalVehicleUsesScriptAndPinOnly\n"); TestExperimentalVehicleUsesScriptAndPinOnly();
+    std::printf("> TestNoclipHoldsStillWithoutInput\n"); TestNoclipHoldsStillWithoutInput();
+    std::printf("> TestLanguages\n"); TestLanguages();
+    std::printf("> TestLookThroughModelWrapper\n"); TestLookThroughModelWrapper();
+    std::printf("> TestBecomeSomeone\n"); TestBecomeSomeone();
     std::printf("trainer tests: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

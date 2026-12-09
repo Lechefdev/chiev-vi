@@ -1694,6 +1694,25 @@ void MoveGuardThunk(void* fn, rage::NativeCallContext* ctx) {
     if (!MoveGuardLeaveOut(ctx)) g_moveGuard.real.thunk(fn, ctx);
 }
 
+// SET_ENTITY_COORDS_NO_OFFSET behind the same question (2026-12-09: no-clip and Fly move with it every frame;
+// without this the job wait above was left by exception about 50 times a second and the game crashed within
+// seconds). A move asked for while a job is pending is simply left out: the next frame moves again.
+NativeTarget g_noOffsetReal;
+std::atomic<std::uint32_t> g_noOffsetLeft{0};
+bool NoOffsetLeaveOut(rage::NativeCallContext* ctx) {
+    if (!t_tickThread || !SehMoveGuardBusy(ctx)) return false;
+    const std::uint32_t n = g_noOffsetLeft.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n == 1 || n % 500 == 0)
+        SHVI_LOG("gta6: SET_ENTITY_COORDS_NO_OFFSET left out while an update job of the entity is pending (%u time(s))", n);
+    return true;
+}
+void NoOffsetHandler(rage::NativeCallContext* ctx) {
+    if (!NoOffsetLeaveOut(ctx)) g_noOffsetReal.handler(ctx);
+}
+void NoOffsetThunk(void* fn, rage::NativeCallContext* ctx) {
+    if (!NoOffsetLeaveOut(ctx)) g_noOffsetReal.thunk(fn, ctx);
+}
+
 bool InstallJobWaitHook(std::uintptr_t fn) {
     if (!fn || g_jobWaitOriginal) return false;
     MH_STATUS st = MH_Initialize();
@@ -1769,13 +1788,10 @@ rage::ViNativeHandler g_disableControlAction = nullptr;
 class Gta6Controls final : public draw::Platform {
 public:
     void DisableMenuControls() override { gta6::DisableControls(g_disableControlAction); }
-    // While the menu has the pointer: the menu keys, plus what larp feeds from the mouse (look, shoot,
-    // aim, gas and brake), stay away from the game.
+    // While the menu has the pointer: the weapon wheel's mouse-wheel steps stay away from the game. Mouse
+    // look is let go by larp itself (shvi_menu_wants_pointer); a controller keeps its camera.
     std::uint64_t Mouse(bool want) override {
-        if (want) {
-            gta6::DisableControls(g_disableControlAction);
-            gta6::DisableControls(g_disableControlAction, 0, gta6::kMouseControls);
-        }
+        if (want) gta6::DisableControls(g_disableControlAction, 0, gta6::kMouseControls);
         return uiwin::PollMouse(want);
     }
     std::string ResolveImage(std::string_view relative) override { return uiwin::ResolveImage(relative); }
@@ -1900,6 +1916,1230 @@ std::uint64_t JasonVehicleService() {
         return *reinterpret_cast<const std::uint32_t*>(manager + 0x124) == 0x072B3FF4u ? manager : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
+
+
+// From VIctoryTrainer 2.1.5 (Keel62155, GPL-3.0-or-later), Z-ROX by KLVS and contributors (GPL-3.0-or-later).
+// VIctoryTrainer 2.1.2: what Z-ROX's waypoint teleport reads, exposed as two VI natives. The sites
+// come from Z-ROX's layout for Xbox 1.0.2.1 (crates/zrox-layout/src/game.rs: WAYPOINT_MGR_READ,
+// HEIGHTMAP_HEIGHT). Each is bound only when its first bytes match Z-ROX's signature, so another
+// build leaves the natives unbound. The ground probe Z-ROX uses (GROUND_Z, 0x019AFE80) is what
+// GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD's handler calls, so the trainer uses that native for it.
+namespace zrox {
+constexpr std::uint32_t kWaypointMgrRead = 0x00D8A760;  // mov rax, [rip+X]; ret
+constexpr std::uint8_t kWaypointMgrReadSig[] = {0x48, 0x8B, 0x05, 0x01, 0x1B, 0x77, 0x06, 0xC3};
+constexpr std::uint32_t kHeightMapHeight = 0x04E78810;  // float HeightMap_GetHeight(float x, float y)
+constexpr std::uint8_t kHeightMapHeightSig[] = {0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00, 0xC5, 0x78,
+                                                0x29, 0x54, 0x24, 0x70, 0xC5, 0x78, 0x29, 0x4C, 0x24, 0x60, 0xC5, 0x78};
+// WaypointMgr slot 0 (the player's map waypoint): blip pointer (0 = none), "set" flag, world x and y.
+constexpr std::size_t kWaypointBlip = 0x08, kWaypointSetFlag = 0x2E, kWaypointX = 0x14, kWaypointY = 0x18;
+
+std::uintptr_t g_waypointMgr = 0;  // address of the global that holds WaypointMgr*
+float (*g_heightMap)(float, float) = nullptr;
+
+bool SehBytesMatch(std::uintptr_t at, const std::uint8_t* sig, std::size_t n) {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(at), sig, n) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool SehCopyBytes(std::uintptr_t at, std::uint8_t* out, std::size_t n) {
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(at), n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// 2.1.5: a site that differs is logged with the bytes found there, so a runtime that rewrites game code in
+// memory (the file on disk matches) shows which site and how.
+std::uintptr_t Site(const pe::Region& image, std::uint32_t rva, const std::uint8_t* sig, std::size_t n) {
+    const std::uintptr_t at = image.begin + rva;
+    if (image.Contains(at, n) && SehBytesMatch(at, sig, n)) return at;
+    std::uint8_t got[32] = {};
+    char hex[3 * 32 + 1] = {};
+    const std::size_t m = n < 32 ? n : 32;
+    if (image.Contains(at, m) && SehCopyBytes(at, got, m)) {
+        for (std::size_t i = 0; i < m; ++i) std::snprintf(hex + 3 * i, 4, "%02X ", got[i]);
+        SHVI_LOG("gta6: site 0x%08X differs (%zu bytes checked): found %s", rva, n, hex);
+    } else {
+        SHVI_LOG("gta6: site 0x%08X differs: outside the image or unreadable", rva);
+    }
+    return 0;
+}
+
+// bool VI_GET_WAYPOINT(float* x, float* y): Z-ROX's engine::waypoint().
+bool SehReadWaypoint(float* x, float* y) {
+    __try {
+        const std::uintptr_t m = *reinterpret_cast<const std::uintptr_t*>(g_waypointMgr);
+        if (!m) return false;
+        if (*reinterpret_cast<const std::uintptr_t*>(m + kWaypointBlip) == 0 &&
+            *reinterpret_cast<const std::uint8_t*>(m + kWaypointSetFlag) == 0)
+            return false;
+        *x = *reinterpret_cast<const float*>(m + kWaypointX);
+        *y = *reinterpret_cast<const float*>(m + kWaypointY);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool Waypoint(float* x, float* y) {
+    if (!g_waypointMgr || !x || !y) return false;
+    float wx = 0.0f, wy = 0.0f;
+    if (!SehReadWaypoint(&wx, &wy) || !std::isfinite(wx) || !std::isfinite(wy)) return false;
+    *x = wx;
+    *y = wy;
+    return true;
+}
+
+// float VI_GET_TERRAIN_HEIGHT(float x, float y): Z-ROX's engine::terrain_height(), the height map,
+// which is there even where collision is not loaded. 0 when unknown.
+float SehHeightMap(float x, float y) {
+    __try {
+        return g_heightMap(x, y);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0.0f; }
+}
+float TerrainHeight(float x, float y) {
+    if (!g_heightMap || !std::isfinite(x) || !std::isfinite(y)) return 0.0f;
+    const float h = SehHeightMap(x, y);
+    return std::isfinite(h) ? h : 0.0f;
+}
+
+// ---------------------------------------------------------------------------------------------
+// VIctoryTrainer 2.1.3: Z-ROX's weapon giving (crates/zrox/src/game.rs Player::give_weapon and the
+// arming step, crates/zrox-rt/src/engine.rs weapon_items / add_weapon_item / find_item / draw_item,
+// crates/zrox-layout/src/game.rs for the sites and offsets), for Xbox 1.0.2.1 (PE 1794606036).
+// The weapon goes into the player's inventory the way a pickup puts it there; once the item shows
+// up it is drawn into the right hand. Every site below is bound only when all of their first bytes
+// match Z-ROX's signatures (checked read-only against game_scarlett_master.exe on 2026-12-06), and
+// every game read and call runs inside an SEH guard.
+namespace weapons {
+struct SiteSig {
+    std::uint32_t rva;
+    std::uint8_t sig[24];
+    std::size_t n;
+};
+// Z-ROX layout names in the comments.
+constexpr SiteSig kFindPlayerPed{0x004B0330, {0x84, 0xC9, 0x75, 0x08, 0x48, 0x8B, 0x05, 0xFD, 0x6A, 0x6A, 0x0A, 0xC3}, 12};  // FIND_PLAYER_PED
+constexpr SiteSig kItemDefRegistryRead{0x03339ED9, {0x48, 0x8B, 0x05, 0xC0, 0xD6, 0x87, 0x07}, 7};  // ITEMDEF_REGISTRY_READ
+constexpr SiteSig kItemDefFind{0x00B1ED80, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xD6, 0x48, 0x89, 0xCF, 0xE8, 0x80, 0xFB, 0xE1, 0xFF}, 16};
+constexpr SiteSig kItemDefNameLabel{0x03061EF0, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x44, 0x89, 0xC3, 0x48, 0x89,
+                                                 0xD7, 0x89, 0xCE, 0x89, 0x0A, 0xE8, 0x0A, 0xCA, 0x8D, 0xFD, 0x84, 0xC0}, 24};
+constexpr SiteSig kTextGetString{0x010FBF80, {0x48, 0x83, 0xEC, 0x28, 0x41, 0x89, 0xD0, 0x89, 0xCA, 0x48, 0x8D, 0x4C,
+                                              0x24, 0x20, 0x48, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF}, 24};
+constexpr SiteSig kWeaponInfoFind{0x00081790, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x85, 0xC9, 0x0F}, 16};
+constexpr SiteSig kInventoryGet{0x050AB0D0, {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x09, 0x48, 0x8B}, 16};
+constexpr SiteSig kInvCanAddWeapon{0x02EC72C0, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x48,
+                                                0x8B, 0x6A, 0x20, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x0D, 0xC7, 0x02, 0xCF}, 24};
+constexpr SiteSig kInvAddWeapon{0x02EE4C60, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8}, 16};
+constexpr SiteSig kInvFindItemByDef{0x01AEEB20, {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD0, 0x00, 0x00, 0x00, 0x48, 0x89, 0xD6}, 16};
+constexpr SiteSig kEntityToScriptHandle{0x002A6520, {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x57, 0xC0, 0x48, 0x89, 0xD6}, 16};
+constexpr SiteSig kPedSetWeaponsEnabled{0x04AA44C0, {0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0x49, 0x08, 0x48, 0x89, 0x44, 0x24}, 16};
+constexpr SiteSig kPedWeaponMgrComponent{0x04F3A1D0, {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, 0x3A, 0x81, 0xE1}, 16};
+constexpr SiteSig kEquipComponent{0x050E1520, {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, 0x3A, 0x81, 0xE1}, 16};
+constexpr SiteSig kEquipRequest{0x00532B80, {0x48, 0x83, 0xEC, 0x68, 0xC4, 0xC1, 0x7C, 0x10, 0x01, 0x48, 0x8D, 0x44, 0x24, 0x30, 0xC5, 0xFC}, 16};
+constexpr SiteSig kEquipInventoryWeapon{0x04AA3160, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x48, 0x48, 0x85, 0xC9}, 16};
+
+// Z-ROX layout constants.
+constexpr std::size_t kEntityId = 0x9C;                       // entity::ID
+constexpr std::size_t kItemDefEntries = 0x58, kItemDefCount = 0x60, kItemDefEntrySize = 104, kItemDefEntryRec = 8;
+constexpr std::size_t kItemDefRecHash = 0x08, kItemDefRecType = 0x10;
+constexpr std::uint32_t kItemTypeWeapon = 0xE68A4A98u;        // joaat("weapon")
+constexpr std::uint32_t kHiddenWeapons[] = {0x86C4F67Du, 0x06210773u, 0x38586BE1u};  // HIDDEN_WEAPONS
+constexpr std::size_t kWeaponInfoData = 0x10, kWeaponDataGroup = 0x2C;
+constexpr std::size_t kInvQuery = 0x190, kInvContainer = 0x10, kMapGroupCount = 0x60, kMapGroups = 0x68, kMapGroupSize = 400;
+constexpr std::size_t kItemKey = 0x20, kItemDef = 0x38, kDefHash = 0x08;
+constexpr std::size_t kGiveReqSize = 0x88, kGiveWeaponHash = 0x64, kGiveReason = 0x70, kGiveAmmo = 0x74, kGiveSlotHint = 0x78;
+constexpr std::uint32_t kSlotNone = 0xA1212100u, kReasonPickup = 0xBC93F7C8u;
+constexpr std::size_t kCallbackSize = 0x70, kEquipReqSize = 0x30, kEquipTarget = 0x10;
+constexpr std::size_t kWeaponMgrEnabled = 0x1454, kWeaponMgrEquipMode = 0x49;
+constexpr std::uint8_t kWeaponMgrEnabledBit = 0x20;
+
+// What VI_GIVE_WEAPON / VI_DRAW_WEAPON return (samples/trainer/trainer.hpp has the same values).
+constexpr int kQueued = 1, kOwned = 2, kRetry = 3;
+constexpr int kNotInInventory = 0, kUnknownWeapon = -1, kNoInventory = -2, kNoRoom = -3, kRefused = -4, kFault = -5;
+
+struct Fns {
+    std::uintptr_t playerPed = 0;     // global holding the local player's CPed*
+    std::uintptr_t itemRegistry = 0;  // global holding the item definition registry
+    std::uintptr_t (*itemDefFind)(std::uintptr_t, std::uint32_t) = nullptr;
+    bool (*itemDefNameLabel)(std::uint32_t, std::uint32_t*, std::uint8_t) = nullptr;
+    const char* (*textGetString)(std::uint32_t, std::uint8_t) = nullptr;
+    std::uintptr_t (*weaponInfoFind)(std::uint32_t) = nullptr;
+    std::uintptr_t (*inventoryGet)(std::uint32_t) = nullptr;
+    bool (*invCanAddWeapon)(std::uintptr_t, std::uintptr_t, std::uint8_t) = nullptr;
+    void (*invAddWeapon)(std::uintptr_t, std::uint32_t*, const std::uint8_t*, const std::uint8_t*) = nullptr;
+    std::uintptr_t (*invFindItemByDef)(std::uintptr_t, const std::uint32_t*, std::int32_t*, std::int32_t*) = nullptr;
+    void (*entityToScriptHandle)(std::uintptr_t, std::uint64_t*, std::int32_t) = nullptr;
+    void (*pedSetWeaponsEnabled)(const std::uint64_t*, std::uint64_t) = nullptr;
+    std::uintptr_t (*pedWeaponMgr)(std::uint32_t) = nullptr;
+    std::uintptr_t (*equipComponent)(std::uint32_t) = nullptr;
+    std::uint8_t (*equipRequest)(std::uintptr_t, const std::uint8_t*, std::uint32_t, std::uint8_t*) = nullptr;
+    void (*equipInventoryWeapon)(std::uintptr_t, const std::uint32_t*, std::int32_t, std::int32_t, std::uint8_t, std::uint8_t, std::int32_t) = nullptr;
+};
+Fns g_fn;
+
+// Z-ROX engine::plausible.
+bool Plausible(std::uintptr_t p) { return p >= 0x10000 && p < 0x7FFFFFFF0000ull && (p & 7) == 0; }
+template <class T>
+T Rd(std::uintptr_t at) {
+    T v;
+    std::memcpy(&v, reinterpret_cast<const void*>(at), sizeof(T));
+    return v;
+}
+
+std::uintptr_t PlayerPed() {
+    const auto p = Rd<std::uintptr_t>(g_fn.playerPed);
+    return Plausible(p) ? p : 0;
+}
+std::uint32_t EntityId(std::uintptr_t ent) { return Rd<std::uint32_t>(ent + kEntityId); }
+std::uintptr_t Inventory(std::uintptr_t ped) { return g_fn.inventoryGet(EntityId(ped)); }
+
+// Z-ROX engine::weapon_exists: the item registry defines `hash` and its type is "weapon".
+bool WeaponExists(std::uint32_t hash) {
+    const auto registry = Rd<std::uintptr_t>(g_fn.itemRegistry);
+    if (!registry) return false;
+    const auto rec = g_fn.itemDefFind(registry, hash);
+    return rec && Rd<std::uint32_t>(rec + kItemDefRecType) == kItemTypeWeapon;
+}
+
+// Z-ROX engine::for_each_item: walks the inventory's item map. Calls `f(item, defHash)` until it returns
+// false. Returns whether the map was readable.
+template <class F>
+bool ForEachItem(std::uintptr_t inventory, F&& f) {
+    const auto c = Rd<std::uintptr_t>(inventory + kInvContainer);
+    if (!Plausible(c)) return false;
+    const auto n = Rd<std::uint32_t>(c + kMapGroupCount);
+    const auto groups = Rd<std::uintptr_t>(c + kMapGroups);
+    if (n < 1 || n > 4096 || !Plausible(groups)) return false;
+    for (std::uint32_t gi = 0; gi < n; ++gi) {
+        const std::uintptr_t grp = groups + gi * kMapGroupSize;
+        for (std::uintptr_t j = 0; j < 16; ++j) {
+            if (Rd<std::uint8_t>(grp + j) >= 0x80) continue;
+            const auto item = Rd<std::uintptr_t>(grp + 16 + j * 24 + 16);
+            if (!Plausible(item)) continue;
+            const auto def = Rd<std::uintptr_t>(item + kItemDef);
+            if (Plausible(def) && !f(item, Rd<std::uint32_t>(def + kDefHash))) return true;
+        }
+    }
+    return true;
+}
+
+// Z-ROX engine::find_item: the player's inventory item for `hash`, or 0.
+std::uintptr_t FindItem(std::uintptr_t inventory, std::uint32_t hash) {
+    std::uintptr_t found = 0;
+    if (ForEachItem(inventory, [&](std::uintptr_t item, std::uint32_t h) {
+            if (h != hash) return true;
+            found = item;
+            return false;
+        }))
+        return found;
+    std::int32_t slot = -1, mode = -1;  // no readable map: ask the game
+    return g_fn.invFindItemByDef(inventory + kInvQuery, &hash, &slot, &mode);
+}
+
+// --- each call below runs whole inside one SEH frame (no C++ objects with destructors) ---------
+
+int SehCatalog(std::uint32_t* out, int max) {
+    __try {
+        const auto registry = Rd<std::uintptr_t>(g_fn.itemRegistry);
+        if (!registry) return 0;
+        const auto entries = Rd<std::uintptr_t>(registry + kItemDefEntries);
+        const std::size_t count = Rd<std::uint16_t>(registry + kItemDefCount);
+        if (!entries) return 0;
+        // The player's own weapons, so the list can mark them.
+        const std::uintptr_t ped = PlayerPed();
+        const std::uintptr_t inventory = ped ? Inventory(ped) : 0;
+        int n = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::uintptr_t rec = entries + kItemDefEntrySize * i + kItemDefEntryRec;
+            if (Rd<std::uint32_t>(rec + kItemDefRecType) != kItemTypeWeapon) continue;
+            const std::uint32_t hash = Rd<std::uint32_t>(rec + kItemDefRecHash);
+            const std::uintptr_t info = g_fn.weaponInfoFind(hash);
+            if (!info) continue;  // Z-ROX: only weapons the game has weapon info for
+            const auto data = Rd<std::uintptr_t>(info + kWeaponInfoData);
+            const std::uint32_t group = data ? Rd<std::uint32_t>(data + kWeaponDataGroup) : 0;
+            std::uint32_t flags = 0;
+            for (std::uint32_t h : kHiddenWeapons) flags |= h == hash ? 1u : 0u;
+            if (inventory && FindItem(inventory, hash)) flags |= 2u;
+            if (out && n < max) {
+                out[n * 3] = hash;
+                out[n * 3 + 1] = group;
+                out[n * 3 + 2] = flags;
+            }
+            ++n;
+        }
+        return n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+int SehName(std::uint32_t hash, char* out, int size) {
+    __try {
+        std::uint32_t label = hash;
+        g_fn.itemDefNameLabel(hash, &label, 0);
+        const char* p = g_fn.textGetString(label, 1);
+        if (!p) return 0;
+        // Printable ASCII only (the menu font and the search keys); other bytes are dropped.
+        int n = 0;
+        for (int i = 0; i < 512 && p[i] && n + 1 < size; ++i) {
+            const auto ch = static_cast<unsigned char>(p[i]);
+            if (ch >= 0x20 && ch < 0x7F) out[n++] = static_cast<char>(ch);
+        }
+        out[n] = 0;
+        return n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+int SehHasWeapon(std::uint32_t hash) {
+    __try {
+        const std::uintptr_t ped = PlayerPed();
+        const std::uintptr_t inventory = ped ? Inventory(ped) : 0;
+        if (!inventory) return kNoInventory;
+        return FindItem(inventory, hash) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return kFault; }
+}
+
+// Z-ROX Player::give_weapon, refusing a weapon the player already carries (giving it again would add a
+// second copy to the inventory) and a weapon no slot has room for (Inventory_CanAddWeapon).
+int SehGive(std::uint32_t hash, std::int32_t ammo) {
+    __try {
+        if (!WeaponExists(hash)) return kUnknownWeapon;
+        const std::uintptr_t ped = PlayerPed();
+        const std::uintptr_t inventory = ped ? Inventory(ped) : 0;
+        if (!inventory) return kNoInventory;
+        if (FindItem(inventory, hash)) return kOwned;
+        const std::uintptr_t info = g_fn.weaponInfoFind(hash);
+        if (info && !g_fn.invCanAddWeapon(inventory + kInvQuery, info, 0)) return kNoRoom;
+        alignas(16) std::uint8_t req[kGiveReqSize] = {};
+        alignas(16) std::uint8_t cb[kCallbackSize] = {};
+        std::memcpy(req + kGiveWeaponHash, &hash, 4);
+        std::memcpy(req + kGiveReason, &kReasonPickup, 4);
+        std::memcpy(req + kGiveAmmo, &ammo, 4);
+        std::memcpy(req + kGiveSlotHint, &kSlotNone, 4);
+        std::uint32_t txn = 0;
+        g_fn.invAddWeapon(inventory + kInvQuery, &txn, req, cb);
+        return txn != 0 ? kQueued : kRefused;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return kFault; }
+}
+
+// Z-ROX's arming step: once the item is in the inventory, let the ped hold weapons and draw it
+// (engine::weapons_enabled / enable_weapons / draw_item). 1 = the equip request took it, 2 = the
+// script equip function was used, 0 = not in the inventory yet.
+int SehDraw(std::uint32_t hash) {
+    __try {
+        const std::uintptr_t ped = PlayerPed();
+        const std::uintptr_t inventory = ped ? Inventory(ped) : 0;
+        if (!inventory) return kNoInventory;
+        const std::uintptr_t item = FindItem(inventory, hash);
+        if (!item) return kNotInInventory;
+        const std::uint32_t id = EntityId(ped);
+        const std::uintptr_t wm = g_fn.pedWeaponMgr(id);
+        if (wm && !(Rd<std::uint8_t>(wm + kWeaponMgrEnabled) & kWeaponMgrEnabledBit)) {
+            std::uint64_t h[2] = {};
+            g_fn.entityToScriptHandle(ped, h, 2);
+            if (h[0]) g_fn.pedSetWeaponsEnabled(h, 1);
+        }
+        const std::uintptr_t equip = g_fn.equipComponent(id);
+        const auto* key = reinterpret_cast<const std::uint8_t*>(item + kItemKey);
+        if (equip && wm) {
+            alignas(16) std::uint8_t req[kEquipReqSize] = {};
+            const std::uint32_t mode = (Rd<std::uint8_t>(wm + kWeaponMgrEquipMode) & 0x10) ? 1u : 2u, three = 3;
+            std::memcpy(req, &mode, 4);
+            std::memcpy(req + 4, &three, 4);
+            req[0x0D] = 1;
+            req[0x0E] = 1;
+            if (g_fn.equipRequest(equip + kEquipTarget, key, 0, req) != 0) return 1;
+        }
+        const auto k0 = Rd<std::uint64_t>(item + kItemKey), k1 = Rd<std::uint64_t>(item + kItemKey + 8);
+        const std::uint32_t key4[4] = {static_cast<std::uint32_t>(k0 >> 32), static_cast<std::uint32_t>(k0),
+                                       static_cast<std::uint32_t>(k1 >> 32), static_cast<std::uint32_t>(k1)};
+        g_fn.equipInventoryWeapon(ped, key4, 0, 0, 0, 1, 0);
+        return 2;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return kFault; }
+}
+
+// Inventory changes run on the main story VM's thread, one fixed game thread, as Z-ROX runs them on
+// its one home thread. Until that thread ticks the natives ask for it and return kRetry; the trainer
+// passes anyThread after a short wait so a missing story script cannot stall a request.
+bool OnInventoryThread(bool anyThread) {
+    if (anyThread || IsMainStoryTick()) return true;
+    g_wantStoryTick.store(true, std::memory_order_relaxed);
+    return false;
+}
+
+// int VI_WEAPON_CATALOG(u32* out, int max): every weapon item the game defines and has weapon info for,
+// as {hash, group hash, flags (1 hidden by the game, 2 the player carries it)} triples. Returns how many
+// there are (may exceed max; out may be null to count), -1 if the registry could not be read.
+std::int32_t Catalog(std::uint32_t* out, std::int32_t max) { return SehCatalog(out, out && max > 0 ? max : 0); }
+// int VI_WEAPON_NAME(u32 hash, char* out, int size): the name the game shows for the weapon; 0 if none.
+std::int32_t Name(std::uint32_t hash, char* out, std::int32_t size) {
+    if (!out || size < 2) return 0;
+    out[0] = 0;
+    return SehName(hash, out, size);
+}
+// bool VI_HAS_WEAPON_ITEM(u32 hash): whether the player's inventory holds the weapon.
+bool HasWeapon(std::uint32_t hash) { return SehHasWeapon(hash) == 1; }
+// int VI_GIVE_WEAPON(u32 hash, int ammo, bool anyThread): kQueued, kOwned (nothing added), kRetry or < 0.
+std::int32_t Give(std::uint32_t hash, std::int32_t ammo, bool anyThread) {
+    if (!OnInventoryThread(anyThread)) return kRetry;
+    return SehGive(hash, ammo < 0 ? 0 : ammo > 9999 ? 9999 : ammo);
+}
+// int VI_DRAW_WEAPON(u32 hash, bool anyThread): 1/2 drawn, 0 not in the inventory yet, kRetry or < 0.
+std::int32_t Draw(std::uint32_t hash, bool anyThread) {
+    if (!OnInventoryThread(anyThread)) return kRetry;
+    return SehDraw(hash);
+}
+
+template <class Fn>
+bool At(const pe::Region& image, const SiteSig& s, Fn*& fn) {
+    const std::uintptr_t at = Site(image, s.rva, s.sig, s.n);
+    fn = at ? reinterpret_cast<Fn*>(at) : nullptr;
+    return at != 0;
+}
+bool Global(const pe::Region& image, const SiteSig& s, std::size_t movAt, std::uintptr_t* global) {
+    const std::uintptr_t at = Site(image, s.rva, s.sig, s.n);
+    if (!at) return false;
+    std::int32_t disp = 0;
+    std::memcpy(&disp, reinterpret_cast<const void*>(at + movAt + 3), sizeof(disp));
+    const std::uintptr_t g = at + movAt + 7 + static_cast<std::intptr_t>(disp);
+    if (!image.Contains(g, sizeof(std::uintptr_t))) return false;
+    *global = g;
+    return true;
+}
+
+void Bind(const pe::Region& image, EngineTable& engine) {
+    Fns f;
+    int missing = 0;
+    missing += !Global(image, kFindPlayerPed, 4, &f.playerPed);
+    missing += !Global(image, kItemDefRegistryRead, 0, &f.itemRegistry);
+    missing += !At(image, kItemDefFind, f.itemDefFind);
+    missing += !At(image, kItemDefNameLabel, f.itemDefNameLabel);
+    missing += !At(image, kTextGetString, f.textGetString);
+    missing += !At(image, kWeaponInfoFind, f.weaponInfoFind);
+    missing += !At(image, kInventoryGet, f.inventoryGet);
+    missing += !At(image, kInvCanAddWeapon, f.invCanAddWeapon);
+    missing += !At(image, kInvAddWeapon, f.invAddWeapon);
+    missing += !At(image, kInvFindItemByDef, f.invFindItemByDef);
+    missing += !At(image, kEntityToScriptHandle, f.entityToScriptHandle);
+    missing += !At(image, kPedSetWeaponsEnabled, f.pedSetWeaponsEnabled);
+    missing += !At(image, kPedWeaponMgrComponent, f.pedWeaponMgr);
+    missing += !At(image, kEquipComponent, f.equipComponent);
+    missing += !At(image, kEquipRequest, f.equipRequest);
+    missing += !At(image, kEquipInventoryWeapon, f.equipInventoryWeapon);
+    if (missing) {
+        SHVI_LOG("gta6: Z-ROX weapon sites: %d of 16 differ; weapon giving stays unbound", missing);
+        return;
+    }
+    g_fn = f;
+    engine.Bind<std::int32_t(std::uint32_t*, std::int32_t)>(EngineHash("VI_WEAPON_CATALOG"), &Catalog);
+    engine.Bind<std::int32_t(std::uint32_t, char*, std::int32_t)>(EngineHash("VI_WEAPON_NAME"), &Name);
+    engine.Bind<bool(std::uint32_t)>(EngineHash("VI_HAS_WEAPON_ITEM"), &HasWeapon);
+    engine.Bind<std::int32_t(std::uint32_t, std::int32_t, bool)>(EngineHash("VI_GIVE_WEAPON"), &Give);
+    engine.Bind<std::int32_t(std::uint32_t, bool)>(EngineHash("VI_DRAW_WEAPON"), &Draw);
+    SHVI_LOG("gta6: Z-ROX weapon sites: all 16 bound (VI_WEAPON_CATALOG, VI_WEAPON_NAME, VI_HAS_WEAPON_ITEM, VI_GIVE_WEAPON, VI_DRAW_WEAPON)");
+}
+}  // namespace weapons
+
+// ---------------------------------------------------------------------------------------------
+// VIctoryTrainer 2.1.4: three more Z-ROX features for Xbox 1.0.2.1 (Z-ROX plus5, by KLVS and the Z-ROX
+// contributors, GPL-3.0-or-later): cutscene skipping and the opening fast-forward (crates/zrox-rt/src/
+// engine.rs read_scenes / skip_cutscenes / set_skip_to_opening), Hide HUD (crates/zrox-rt/src/ui.rs
+// game_movies / hide_game_movie / show_game_movie, mods/examples/trainer/src/more.rs hide_hud) and the
+// sprint multiplier of Super strength (engine.rs set_run_multiplier). Sites and offsets are Z-ROX's
+// (crates/zrox-layout/src/game.rs), checked read-only against game_scarlett_master.exe on 2026-12-06.
+// Each group binds only when all of its sites match; every game read and call runs in an SEH guard.
+namespace scenes {
+using weapons::SiteSig;
+constexpr SiteSig kManagerRead{0x03156012, {0x48, 0x8B, 0x0D, 0xAF, 0x6A, 0x89, 0x07}, 7};      // ANIM_SCENE_MANAGER_READ
+constexpr SiteSig kManagerLockRead{0x03156001, {0x48, 0x8D, 0x15, 0x10, 0xD0, 0xEA, 0x04}, 7};  // ANIM_SCENE_MANAGER_LOCK_READ
+constexpr SiteSig kReadLockEnter{0x00347FD0, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48,
+                                              0x83, 0xEC, 0x30, 0x48, 0x89, 0x11, 0x48, 0x89, 0xD7, 0x48, 0x89, 0xCE}, 24};
+constexpr SiteSig kReadLockLeave{0x002C59F0, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28,
+                                              0x48, 0x8B, 0x79, 0x18, 0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00}, 24};
+constexpr SiteSig kCanSkip{0x03160340, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x83, 0x79, 0x08, 0x00, 0x74,
+                                        0x5E, 0x8B, 0x51, 0x08, 0x48, 0x8D, 0x74, 0x24, 0x28, 0x41, 0xB0, 0x01}, 24};
+constexpr SiteSig kSkip{0x031602A0, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x79, 0x08, 0x00, 0x0F, 0x84,
+                                     0x86, 0x00, 0x00, 0x00, 0x8B, 0x51, 0x08, 0x48, 0x8D, 0x74, 0x24, 0x20}, 24};
+constexpr SiteSig kOpeningRead1{0x02348F72, {0x80, 0x3D, 0xBF, 0x32, 0x1B, 0x05, 0x01, 0x75, 0x16, 0xF6, 0x46, 0x7C, 0x01, 0x74, 0x10}, 15};
+constexpr SiteSig kOpeningRead2{0x02348FD2, {0x80, 0x3D, 0x5F, 0x32, 0x1B, 0x05, 0x01, 0x75, 0x16, 0xF6, 0x46, 0x7C, 0x01, 0x74, 0x10}, 15};
+// anim_scene offsets.
+constexpr std::size_t kMgrGroupCount = 0x08, kMgrGroups = 0x10, kMgrGroupSize = 272;
+constexpr std::size_t kDefinition = 0x08, kState = 0x43C, kFlags496 = 0x496, kDefFlags = 0x158;
+constexpr std::uint8_t kWasSkipped = 0x40, kDefSkippable = 4, kDefCutscene = 0x40;
+constexpr std::uint32_t kStateStarting = 6, kStatePlaying = 8;
+
+struct Fns {
+    std::uintptr_t manager = 0;  // global holding the anim scene manager
+    std::uintptr_t lock = 0;     // its reader lock
+    std::uintptr_t opening = 0;  // the skip-to-opening byte
+    void (*readLockEnter)(std::uintptr_t*, std::uintptr_t) = nullptr;
+    void (*readLockLeave)(std::uintptr_t) = nullptr;
+    std::uint8_t (*canSkip)(const std::uint32_t*) = nullptr;
+    void (*skip)(const std::uint32_t*) = nullptr;
+};
+Fns g_fn;
+
+constexpr int kMaxScenes = 64;
+struct Scene {
+    std::uint32_t id, state;
+    std::uint8_t defFlags, flags;
+};
+bool IsCutscene(const Scene& s) {  // engine::is_cutscene
+    return (s.defFlags & (kDefCutscene | kDefSkippable)) != 0 && s.state >= kStateStarting && s.state <= kStatePlaying;
+}
+
+int SehWalk(std::uintptr_t mgr, Scene* out) {
+    __try {
+        const std::uint32_t groups = weapons::Rd<std::uint32_t>(mgr + kMgrGroupCount);
+        const auto base = weapons::Rd<std::uintptr_t>(mgr + kMgrGroups);
+        if (!weapons::Plausible(base) || groups > 64) return 0;
+        int n = 0;
+        for (std::uint32_t gi = 0; gi < groups; ++gi) {
+            const std::uintptr_t grp = base + kMgrGroupSize * gi;
+            for (std::uintptr_t j = 0; j < 16 && n < kMaxScenes; ++j) {
+                if (weapons::Rd<std::uint8_t>(grp + j) >= 0x80) continue;
+                const std::uintptr_t e = grp + 16 + 16 * j;
+                const auto scene = weapons::Rd<std::uintptr_t>(e + 8);
+                if (!weapons::Plausible(scene)) continue;
+                const auto def = weapons::Rd<std::uintptr_t>(scene + kDefinition);
+                out[n].id = weapons::Rd<std::uint32_t>(e);
+                out[n].state = weapons::Rd<std::uint32_t>(scene + kState);
+                out[n].flags = weapons::Rd<std::uint8_t>(scene + kFlags496);
+                out[n].defFlags = weapons::Plausible(def) ? weapons::Rd<std::uint8_t>(def + kDefFlags) : 0;
+                ++n;
+            }
+        }
+        return n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+bool SehEnter(std::uintptr_t* guard) {
+    __try {
+        g_fn.readLockEnter(guard, g_fn.lock);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void SehLeave() {
+    __try {
+        g_fn.readLockLeave(g_fn.lock);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+// engine::read_scenes: the scene map is read under the manager's reader lock, which is always left again.
+int ReadScenes(Scene* out) {
+    std::uintptr_t mgr = 0;
+    __try {
+        mgr = weapons::Rd<std::uintptr_t>(g_fn.manager);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    if (!weapons::Plausible(mgr)) return 0;
+    std::uintptr_t guard = 0;
+    if (!SehEnter(&guard)) return -1;
+    const int n = SehWalk(mgr, out);
+    SehLeave();
+    return n;
+}
+int SehSkipOne(std::uint32_t id) {  // the game's can-skip and skip script commands (they lock by themselves)
+    __try {
+        const std::uint32_t ref[4] = {0, 0, id, 0};  // a script scene reference: the id at +8
+        if (!g_fn.canSkip(ref)) return 0;
+        g_fn.skip(ref);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+// int VI_CUTSCENES_PLAYING(): how many cutscenes are starting or playing (-1 when unreadable).
+std::int32_t Playing() {
+    Scene s[kMaxScenes];
+    const int n = ReadScenes(s);
+    if (n < 0) return -1;
+    int k = 0;
+    for (int i = 0; i < n; ++i) k += IsCutscene(s[i]) ? 1 : 0;
+    return k;
+}
+// int VI_SKIP_CUTSCENES(): engine::skip_cutscenes(false): every cutscene the game lets the player skip now
+// is skipped the way holding the skip button does. Returns how many were skipped.
+std::int32_t SkipAll() {
+    Scene s[kMaxScenes];
+    const int n = ReadScenes(s);
+    int k = 0;
+    for (int i = 0; i < n; ++i)
+        if (IsCutscene(s[i]) && !(s[i].flags & kWasSkipped)) k += SehSkipOne(s[i].id);
+    if (k) SHVI_LOG("gta6: skipped %d cutscene(s) (Z-ROX)", k);
+    return k;
+}
+// int VI_FAST_OPENING(int set): the game's own skip-to-opening switch (its -skipToIIS start argument):
+// while 1, the opening scenes play at 100 times speed. set < 0 reads it; 0 or 1 writes it. Returns the
+// value now, or -1 when unreadable.
+std::int32_t SehOpening(std::int32_t set) {
+    __try {
+        auto* b = reinterpret_cast<volatile std::uint8_t*>(g_fn.opening);
+        if (set >= 0) *b = set ? 1 : 0;
+        return *b ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+std::int32_t Opening(std::int32_t set) { return SehOpening(set); }
+
+// `cmp byte [rip+X], 1` at the site: X.
+bool CmpByteGlobal(const pe::Region& image, const SiteSig& s, std::uintptr_t* global) {
+    const std::uintptr_t at = Site(image, s.rva, s.sig, s.n);
+    if (!at) return false;
+    std::int32_t disp = 0;
+    std::memcpy(&disp, reinterpret_cast<const void*>(at + 2), sizeof(disp));
+    const std::uintptr_t g = at + 7 + static_cast<std::intptr_t>(disp);
+    if (!image.Contains(g, 1)) return false;
+    *global = g;
+    return true;
+}
+
+void Bind(const pe::Region& image, EngineTable& engine) {
+    Fns f;
+    std::uintptr_t opening2 = 0;
+    int missing = 0;
+    missing += !weapons::Global(image, kManagerRead, 0, &f.manager);
+    missing += !weapons::Global(image, kManagerLockRead, 0, &f.lock);
+    missing += !weapons::At(image, kReadLockEnter, f.readLockEnter);
+    missing += !weapons::At(image, kReadLockLeave, f.readLockLeave);
+    missing += !weapons::At(image, kCanSkip, f.canSkip);
+    missing += !weapons::At(image, kSkip, f.skip);
+    missing += !CmpByteGlobal(image, kOpeningRead1, &f.opening);
+    missing += !CmpByteGlobal(image, kOpeningRead2, &opening2);
+    if (missing || f.opening != opening2) {
+        SHVI_LOG("gta6: Z-ROX cutscene sites: %d of 8 differ; cutscene skipping stays unbound", missing ? missing : 1);
+        return;
+    }
+    g_fn = f;
+    engine.Bind<std::int32_t()>(EngineHash("VI_CUTSCENES_PLAYING"), &Playing);
+    engine.Bind<std::int32_t()>(EngineHash("VI_SKIP_CUTSCENES"), &SkipAll);
+    engine.Bind<std::int32_t(std::int32_t)>(EngineHash("VI_FAST_OPENING"), &Opening);
+    SHVI_LOG("gta6: Z-ROX cutscene sites: all 8 bound (VI_CUTSCENES_PLAYING, VI_SKIP_CUTSCENES, VI_FAST_OPENING)");
+}
+}  // namespace scenes
+
+namespace hud {
+using weapons::SiteSig;
+constexpr SiteSig kComponentCtor{0x019C36E0, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0xE8, 0xE2, 0x00,
+                                              0x00, 0x00, 0x48, 0x8D, 0x05, 0xAB, 0x18, 0x7F, 0x04, 0x48, 0x8D, 0x0D}, 24};  // MOVIE_COMPONENT_CTOR
+constexpr SiteSig kDrawRegister{0x0102D7C0, {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xCE,
+                                             0x48, 0x8D, 0x0D, 0xB5, 0x9E, 0x4C, 0x06, 0x89, 0xD3, 0xE8, 0x66, 0x73}, 24};  // MOVIE_DRAW_REGISTER
+constexpr SiteSig kDrawUnregister{0x0102D8E0, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x48, 0x8D, 0x0D,
+                                               0x98, 0x9D, 0x4C, 0x06, 0xE8, 0x4B, 0x72, 0xFD, 0xFE, 0x8B, 0x3D, 0xB1}, 24};  // MOVIE_DRAW_UNREGISTER
+constexpr SiteSig kLockEnter{0x00004B40, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28,
+                                          0x8B, 0x69, 0x1C, 0x48, 0x8B, 0x19, 0x65, 0x48, 0x8B, 0x04, 0x25, 0x58}, 24};  // LOCK_ENTER
+constexpr SiteSig kLockLeave{0x04D9DAB0, {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8, 0x00, 0x00,
+                                          0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x44, 0x8D, 0x48, 0xFF, 0x48, 0x89}, 24};  // LOCK_LEAVE
+constexpr std::size_t kName = 184, kRegisterFlag = 205;  // movie_component
+
+struct Fns {
+    std::uintptr_t lock = 0, list = 0, vtable = 0;  // DRAW_LIST_LOCK, DRAW_LIST, MOVIE_COMPONENT_VTABLE
+    void (*drawRegister)(std::uintptr_t, std::uint8_t) = nullptr;
+    void (*drawUnregister)(std::uintptr_t) = nullptr;
+    void (*lockEnter)(std::uintptr_t) = nullptr;
+    void (*lockLeave)(std::uintptr_t) = nullptr;
+};
+Fns g_fn;
+constexpr int kMaxHidden = 16;
+std::uintptr_t g_hidden[kMaxHidden] = {};  // the game's HUD components taken off the screen
+int g_hiddenCount = 0;
+
+bool IsHudName(const char* p) {  // more.rs hide_hud: names containing hud, minimap or radar
+    char low[64] = {};
+    for (int i = 0; i < 63 && p[i]; ++i) low[i] = static_cast<char>(p[i] >= 'A' && p[i] <= 'Z' ? p[i] + 32 : p[i]);
+    return std::strstr(low, "hud") || std::strstr(low, "minimap") || std::strstr(low, "radar");
+}
+// The HUD components in the draw list now (ui.rs game_movies, under the list's lock).
+int SehHudMovies(std::uintptr_t* out, int max) {
+    __try {
+        const auto count = weapons::Rd<std::uint32_t>(g_fn.list + 4);
+        const auto items = weapons::Rd<std::uintptr_t>(g_fn.list + 8);
+        int n = 0;
+        if (!items) return 0;
+        for (std::uint32_t i = 0; i < count && i < 256 && n < max; ++i) {
+            const auto c = weapons::Rd<std::uintptr_t>(items + 8 * i);
+            if (!c || weapons::Rd<std::uintptr_t>(c) != g_fn.vtable) continue;
+            const auto name = weapons::Rd<std::uintptr_t>(c + kName);
+            if (name && IsHudName(reinterpret_cast<const char*>(name))) out[n++] = c;
+        }
+        return n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+bool SehLock(bool enter) {
+    __try {
+        if (enter) g_fn.lockEnter(g_fn.lock);
+        else g_fn.lockLeave(g_fn.lock);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool SehInList(std::uintptr_t comp) {
+    __try {
+        const auto count = weapons::Rd<std::uint32_t>(g_fn.list + 4);
+        const auto items = weapons::Rd<std::uintptr_t>(g_fn.list + 8);
+        for (std::uint32_t i = 0; items && i < count && i < 256; ++i)
+            if (weapons::Rd<std::uintptr_t>(items + 8 * i) == comp) return true;
+        return false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return true; }  // unreadable: never register twice
+}
+void SehUnregister(std::uintptr_t comp) {
+    __try {
+        g_fn.drawUnregister(comp);  // the game's own; it ignores a component not in the list
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+void SehRegister(std::uintptr_t comp) {
+    __try {
+        if (weapons::Rd<std::uintptr_t>(comp) == g_fn.vtable) g_fn.drawRegister(comp, weapons::Rd<std::uint8_t>(comp + kRegisterFlag));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+// int VI_HIDE_HUD(bool hide): hide takes the game's HUD movies (HUD, minimap) off the screen and remembers
+// them (the game puts them back now and then, so the trainer calls it again while the switch is on); false
+// puts the remembered ones back. Returns how many were hidden now (hide) or put back.
+std::int32_t Hide(bool hide) {
+    if (hide) {
+        std::uintptr_t found[kMaxHidden] = {};
+        if (!SehLock(true)) return 0;
+        const int n = SehHudMovies(found, kMaxHidden);
+        SehLock(false);
+        for (int i = 0; i < n; ++i) {
+            SehUnregister(found[i]);
+            bool known = false;
+            for (int k = 0; k < g_hiddenCount; ++k) known = known || g_hidden[k] == found[i];
+            if (!known && g_hiddenCount < kMaxHidden) {
+                g_hidden[g_hiddenCount++] = found[i];
+                SHVI_LOG("gta6: Hide HUD took a game movie off the screen (%d hidden)", g_hiddenCount);
+            }
+        }
+        return n;
+    }
+    int back = 0;
+    for (int k = 0; k < g_hiddenCount; ++k) {
+        if (!SehLock(true)) break;
+        if (!SehInList(g_hidden[k])) {
+            SehRegister(g_hidden[k]);  // takes the (recursive) lock itself
+            ++back;
+        }
+        SehLock(false);
+    }
+    g_hiddenCount = 0;
+    return back;
+}
+
+void Bind(const pe::Region& image, EngineTable& engine) {
+    Fns f;
+    int missing = 0;
+    std::uintptr_t ctor = Site(image, kComponentCtor.rva, kComponentCtor.sig, kComponentCtor.n);
+    std::uintptr_t unreg = Site(image, kDrawUnregister.rva, kDrawUnregister.sig, kDrawUnregister.n);
+    missing += !ctor;
+    missing += !unreg;
+    missing += !weapons::At(image, kDrawRegister, f.drawRegister);
+    missing += !weapons::At(image, kLockEnter, f.lockEnter);
+    missing += !weapons::At(image, kLockLeave, f.lockLeave);
+    if (!missing) {
+        auto rip = [](std::uintptr_t at, std::size_t dispAt, std::size_t len) {
+            std::int32_t d = 0;
+            std::memcpy(&d, reinterpret_cast<const void*>(at + dispAt), 4);
+            return at + len + static_cast<std::intptr_t>(d);
+        };
+        f.vtable = rip(ctor + 14, 3, 7);                // lea rax, [rip+vtable]
+        f.lock = rip(unreg + 9, 3, 7);                  // lea rcx, [rip+lock]
+        f.list = rip(unreg + 0x15, 2, 6) - 4;           // mov edi, [rip+list.count]
+        f.drawUnregister = reinterpret_cast<void (*)(std::uintptr_t)>(unreg);
+        if (!image.Contains(f.vtable, 8) || !image.Contains(f.lock, 8) || !image.Contains(f.list, 16)) missing = 1;
+    }
+    if (missing) {
+        SHVI_LOG("gta6: Z-ROX HUD sites: %d of 5 differ; Hide HUD stays unbound", missing);
+        return;
+    }
+    g_fn = f;
+    engine.Bind<std::int32_t(bool)>(EngineHash("VI_HIDE_HUD"), &Hide);
+    SHVI_LOG("gta6: Z-ROX HUD sites: all 5 bound (VI_HIDE_HUD)");
+}
+}  // namespace hud
+
+namespace run {
+using weapons::SiteSig;
+constexpr SiteSig kPedComponent51{0x04DA6540, {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00, 0x75, 0x3A}, 14};
+constexpr std::size_t kRunMultiplier = 0x1C0;  // PLAYER_RUN_MULTIPLIER, in the player component
+std::uintptr_t g_playerPed = 0;
+std::uintptr_t (*g_component51)(std::uint32_t) = nullptr;
+
+// float VI_RUN_MULTIPLIER(float set): Z-ROX's set_run_multiplier, the player's sprint multiplier (1 normal,
+// 2 Super strength). set < 0 only reads. Returns the value now, or -1 without a player component.
+float SehRun(float set) {
+    __try {
+        const auto ped = weapons::Rd<std::uintptr_t>(g_playerPed);
+        if (!weapons::Plausible(ped)) return -1.0f;
+        const std::uintptr_t comp = g_component51(weapons::Rd<std::uint32_t>(ped + weapons::kEntityId));
+        if (!comp) return -1.0f;
+        auto* v = reinterpret_cast<float*>(comp + kRunMultiplier);
+        if (set >= 0.0f) *v = set > 4.0f ? 4.0f : set;
+        return *v;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1.0f; }
+}
+float Run(float set) { return std::isfinite(set) ? SehRun(set) : -1.0f; }
+
+void Bind(const pe::Region& image, EngineTable& engine) {
+    int missing = !weapons::Global(image, weapons::kFindPlayerPed, 4, &g_playerPed);
+    missing += !weapons::At(image, kPedComponent51, g_component51);
+    if (missing) {
+        SHVI_LOG("gta6: Z-ROX run-speed sites: %d of 2 differ; VI_RUN_MULTIPLIER stays unbound", missing);
+        return;
+    }
+    engine.Bind<float(float)>(EngineHash("VI_RUN_MULTIPLIER"), &Run);
+    SHVI_LOG("gta6: Z-ROX run-speed sites: both bound (VI_RUN_MULTIPLIER)");
+}
+}  // namespace run
+
+// ---------------------------------------------------------------------------------------------
+// VIctoryTrainer 2.1.5: money and inventory items for Xbox 1.0.2.1, ported from Z-ROX plus5 by KLVS and Z-ROX
+// (KLVS and the Z-ROX contributors, GPL-3.0-or-later): crates/zrox/src/items.rs (give_item, give_cash,
+// wallet_cash, bank_balance, set_bank_balance, item_limits, replace_item_limit), crates/zrox-rt/src/engine.rs
+// (item_count, give_items, item_count_in_group, set_count_in_groups, item_limits, set_item_limit) and
+// crates/zrox-layout/src/game.rs (the sites, the cash groups, the item limit layout). Cash is the item
+// CURRENCY_CASH in the player's inventory: the wallet is one container group, the bank two others. Bound only
+// with the weapon sites (the inventory and item registry) and only if all 8 sites below match.
+namespace money {
+using weapons::Plausible;
+using weapons::Rd;
+using weapons::SiteSig;
+constexpr SiteSig kInvItemCount{0x00D15860, {0x56, 0x57, 0x48, 0x81, 0xEC, 0xF8, 0x00, 0x00, 0x00, 0x89, 0xD6, 0x8B,
+                                             0x51, 0x30, 0x48, 0x89, 0xCF, 0x85, 0xD2, 0x0F, 0x84, 0x95, 0x00, 0x00}, 24};
+constexpr SiteSig kInvAddItemsChecked{0x011FC930, {0x4D, 0x85, 0xC9, 0x0F, 0x8F, 0xA7, 0x7E, 0xCC, 0x01, 0x8B, 0x05, 0x41,
+                                                   0x04, 0x94, 0x09, 0x89, 0x02, 0xC3}, 18};
+constexpr SiteSig kInvRemoveItems{0x011FC840, {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x4D, 0x85,
+                                               0xC9, 0x0F, 0x84, 0xAC, 0x00, 0x00, 0x00, 0x8B, 0xAC, 0x24, 0xA0, 0x00}, 24};
+constexpr SiteSig kInvCountInGroup{0x00B1EF00, {0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xA0, 0x00, 0x00, 0x00, 0x48, 0x89,
+                                                0xCE, 0x89, 0x54, 0x24, 0x2C, 0x48, 0xC7, 0x44, 0x24, 0x30, 0x00, 0x00}, 24};
+// Pins the item record's limit list (movzx ecx, word [rax+0x48]; ...; mov rax, [rax+0x40]; ... entry+8 key).
+constexpr SiteSig kItemLimitRead{0x02EB6C56, {0x0F, 0xB7, 0x48, 0x48, 0x48, 0x85, 0xC9, 0x74, 0x23, 0x48, 0x8B, 0x40,
+                                              0x40, 0x31, 0xFF, 0x8B, 0x50, 0x08, 0x81, 0xFA, 0x4A, 0xD4, 0xE2, 0xD7}, 24};
+// The HUD's money snapshot counts CURRENCY_CASH in these groups: pins the cash item and group hashes.
+constexpr SiteSig kHudWalletRead{0x02ECAE5F, {0xBA, 0x83, 0x70, 0x40, 0x7C, 0x41, 0xB8, 0x61, 0xDE, 0xF2, 0x96, 0xE8,
+                                              0x91, 0x40, 0xC5, 0xFD}, 16};
+constexpr SiteSig kHudBankRead{0x02ECAE77, {0xBA, 0x83, 0x70, 0x40, 0x7C, 0x41, 0xB8, 0x3A, 0xA7, 0x5A, 0x54, 0x48,
+                                            0x8B, 0x4E, 0x08, 0xE8, 0x75, 0x40, 0xC5, 0xFD}, 20};
+constexpr SiteSig kHudBankExtraRead{0x02ECAE8F, {0xBA, 0x83, 0x70, 0x40, 0x7C, 0x41, 0xB8, 0xCB, 0x76, 0x06, 0x06, 0x48,
+                                                 0x89, 0xC3, 0xE8, 0x5E, 0x40, 0xC5, 0xFD}, 19};
+
+constexpr std::uint32_t kCash = 0x7C407083u;  // joaat("CURRENCY_CASH")
+constexpr std::uint32_t kGroupWallet = 0x96F2DE61u, kGroupBank = 0x545AA73Au, kGroupBankExtra = 0x060676CBu;
+constexpr std::uint32_t kItemAddReason = 0xBC9403C8u;  // ITEM_ADD_REASON: the reason a pickup's item is added with
+constexpr std::size_t kItemCount = 0x18;               // inventory::ITEM_COUNT: i64, for cash stacks the dollars
+constexpr std::size_t kRecLimits = 0x40, kRecLimitCount = 0x48, kLimitEntrySize = 0x10;
+constexpr std::int64_t kWalletLimit = 20000, kNoLimit = 99999999;  // Z-ROX lab_money WALLET_LIMIT, NO_LIMIT
+constexpr std::int64_t kMaxBank = 999999999999ll;                  // Z-ROX bank MOST
+constexpr std::int32_t kMaxCount = 10000, kMaxCashPart = 10000000; // Z-ROX items MAX_COUNT, MAX_CASH_AMOUNT
+constexpr int kMaxStacks = 4096;
+
+// Return codes (int natives): 1 queued; 3 retry (wants the main story tick); < 0 failure.
+constexpr int kQueued = 1, kRetry = 3;
+constexpr int kUnknownItem = -1, kNoInventory = -2, kRefused = -4, kFault = -5, kIsWeapon = -6, kBadCount = -7;
+// VI_SET_BANK (int64): >= 0 the balance; these when not.
+constexpr std::int64_t kNoBankStack = -1, kBankRetry = -3;
+
+struct Fns {
+    std::int32_t (*itemCount)(std::uintptr_t, std::uint32_t) = nullptr;
+    void (*addItemsChecked)(std::uintptr_t, std::uint32_t*, std::uint32_t, std::int64_t, std::uint32_t, const std::uint8_t*) = nullptr;
+    std::int64_t (*countInGroup)(std::uintptr_t, std::uint32_t, std::uint32_t) = nullptr;
+    std::uintptr_t txnNone = 0;  // INV_TXN_NONE: the "no transaction" value a refused request leaves
+};
+Fns g_fn;
+std::uintptr_t g_stacks[kMaxStacks];  // only used inside the SEH functions, on one thread at a time
+
+std::uintptr_t PlayerInventory() {
+    const std::uintptr_t ped = weapons::PlayerPed();
+    return ped ? weapons::Inventory(ped) : 0;
+}
+std::uintptr_t ItemRecord(std::uint32_t hash) {
+    const auto registry = Rd<std::uintptr_t>(weapons::g_fn.itemRegistry);
+    return registry ? weapons::g_fn.itemDefFind(registry, hash) : 0;
+}
+std::int64_t BankTotal(std::uintptr_t inventory) {
+    const std::int64_t a = g_fn.countInGroup(inventory, kCash, kGroupBank), b = g_fn.countInGroup(inventory, kCash, kGroupBankExtra);
+    return (a > 0 ? a : 0) + (b > 0 ? b : 0);
+}
+
+// --- each call below runs whole inside one SEH frame (no C++ objects with destructors) ---------
+
+std::int32_t SehItemCount(std::uint32_t hash) {
+    __try {
+        const std::uintptr_t inventory = PlayerInventory();
+        if (!inventory) return kNoInventory;
+        const std::int32_t n = g_fn.itemCount(inventory + weapons::kInvQuery, hash);
+        return n > 0 ? n : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return kFault; }
+}
+
+std::int64_t SehCash(std::int32_t which) {
+    __try {
+        const std::uintptr_t inventory = PlayerInventory();
+        if (!inventory) return kNoInventory;
+        if (which == 1) return BankTotal(inventory);
+        const std::int64_t n = g_fn.countInGroup(inventory, kCash, kGroupWallet);
+        return n > 0 ? n : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return kFault; }
+}
+
+// Z-ROX Ped::give_item / give_cash: queued the way a pickup adds an item (it lands a moment later).
+std::int32_t SehGiveItem(std::uint32_t hash, std::int32_t count) {
+    __try {
+        const std::uintptr_t rec = ItemRecord(hash);
+        if (!rec) return kUnknownItem;
+        if (Rd<std::uint32_t>(rec + weapons::kItemDefRecType) == weapons::kItemTypeWeapon) return kIsWeapon;
+        const std::uintptr_t inventory = PlayerInventory();
+        if (!inventory) return kNoInventory;
+        const auto query2 = Rd<std::uintptr_t>(inventory + weapons::kInvQuery + 8);
+        if (!Plausible(query2)) return kNoInventory;
+        const std::uint32_t none = Rd<std::uint32_t>(g_fn.txnNone);
+        std::uint32_t txn = none;
+        const std::uint8_t flag = 0;
+        g_fn.addItemsChecked(query2, &txn, hash, count, kItemAddReason, &flag);
+        return txn != none ? kQueued : kRefused;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return kFault; }
+}
+
+// Z-ROX engine::set_count_in_groups for the bank: the game's add call only reaches the wallet, so the count
+// of the cash stack that belongs to the bank is written. A stack belongs to the bank when the game's own bank
+// count follows a one-dollar change of it; any other stack is put back as it was.
+std::int64_t SehSetBank(std::int64_t want) {
+    __try {
+        const std::uintptr_t inventory = PlayerInventory();
+        if (!inventory) return kNoInventory;
+        int n = 0;
+        weapons::ForEachItem(inventory, [&](std::uintptr_t item, std::uint32_t h) {
+            if (h == kCash && n < kMaxStacks) g_stacks[n++] = item;
+            return true;
+        });
+        const std::int64_t before = BankTotal(inventory);
+        for (int i = 0; i < n; ++i) {
+            auto* count = reinterpret_cast<std::int64_t*>(g_stacks[i] + kItemCount);
+            const std::int64_t old = *count;
+            if (old < 0 || old > before) continue;
+            const std::int64_t probe = old > 0 ? old - 1 : old + 1;
+            *count = probe;
+            if (BankTotal(inventory) - before == probe - old) {
+                const std::int64_t rest = before - old;
+                *count = want > rest ? want - rest : 0;
+                return BankTotal(inventory);
+            }
+            *count = old;
+        }
+        return kNoBankStack;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return kFault; }
+}
+
+// Z-ROX replace_item_limit on CURRENCY_CASH: the wallet's one limit of 20000 <-> 99,999,999. Item definition
+// data, not the save: it lasts until the game restarts. Returns 1 lifted, 0 the game's limit, -1 not found.
+std::int32_t SehWalletLimit(std::int32_t set) {
+    __try {
+        const std::uintptr_t rec = ItemRecord(kCash);
+        if (!rec) return -1;
+        const auto list = Rd<std::uintptr_t>(rec + kRecLimits);
+        const auto n = Rd<std::uint16_t>(rec + kRecLimitCount);
+        if (!Plausible(list) || n > 1024) return -1;
+        bool lifted = false, normal = false;
+        for (std::uint16_t i = 0; i < n; ++i) {
+            auto* limit = reinterpret_cast<std::int64_t*>(list + i * kLimitEntrySize);
+            if (set == 1 && *limit == kWalletLimit) *limit = kNoLimit;
+            else if (set == 0 && *limit == kNoLimit) *limit = kWalletLimit;
+            lifted = lifted || *limit == kNoLimit;
+            normal = normal || *limit == kWalletLimit;
+        }
+        return lifted ? 1 : normal ? 0 : -1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return kFault; }
+}
+
+// int VI_ITEM_COUNT(u32 hash): how many of an item the player carries; < 0 without an inventory.
+std::int32_t ItemCount(std::uint32_t hash) { return SehItemCount(hash); }
+// i64 VI_CASH(int which): 0 cash on hand (the wallet group), 1 the bank balance (both bank groups), as the
+// HUD counts them; < 0 without an inventory.
+std::int64_t Cash(std::int32_t which) { return SehCash(which); }
+// int VI_GIVE_ITEM(u32 hash, int count, bool anyThread): adds count of a non-weapon item (CURRENCY_CASH: dollars,
+// at most 10,000,000; others at most 10,000). kQueued, kRetry, or < 0.
+std::int32_t GiveItem(std::uint32_t hash, std::int32_t count, bool anyThread) {
+    if (count < 1 || count > (hash == kCash ? kMaxCashPart : kMaxCount)) return kBadCount;
+    if (!weapons::OnInventoryThread(anyThread)) return kRetry;
+    return SehGiveItem(hash, count);
+}
+// i64 VI_SET_BANK(i64 dollars, bool anyThread): sets the bank balance (0 .. 999,999,999,999); returns the
+// balance the game then counts, kNoBankStack (this character has no bank money), kBankRetry, or < 0.
+std::int64_t SetBank(std::int64_t dollars, bool anyThread) {
+    if (!weapons::OnInventoryThread(anyThread)) return kBankRetry;
+    return SehSetBank(dollars < 0 ? 0 : dollars > kMaxBank ? kMaxBank : dollars);
+}
+// int VI_WALLET_LIMIT(int set): 1 lifts the $20,000 limit for cash on hand, 0 puts it back, -1 only reads.
+std::int32_t WalletLimit(std::int32_t set) { return SehWalletLimit(set); }
+
+void Bind(const pe::Region& image, EngineTable& engine) {
+    if (!weapons::g_fn.inventoryGet || !weapons::g_fn.itemDefFind) {
+        SHVI_LOG("gta6: Z-ROX money sites: need the weapon sites; money stays unbound");
+        return;
+    }
+    Fns f;
+    int missing = 0;
+    missing += !weapons::At(image, kInvItemCount, f.itemCount);
+    missing += !weapons::At(image, kInvAddItemsChecked, f.addItemsChecked);
+    missing += !weapons::At(image, kInvCountInGroup, f.countInGroup);
+    void (*removeItems)() = nullptr;
+    missing += !weapons::At(image, kInvRemoveItems, removeItems);  // checked with the rest; not called
+    const std::uint8_t* limitRead = nullptr;
+    missing += !weapons::At(image, kItemLimitRead, limitRead);
+    for (const SiteSig* s : {&kHudWalletRead, &kHudBankRead, &kHudBankExtraRead}) missing += !Site(image, s->rva, s->sig, s->n);
+    if (!missing) {  // mov eax, [rip+X] at +9 of INV_ADD_ITEMS_CHECKED reads INV_TXN_NONE
+        const std::uintptr_t at = reinterpret_cast<std::uintptr_t>(f.addItemsChecked) + 9;
+        std::int32_t disp = 0;
+        std::memcpy(&disp, reinterpret_cast<const void*>(at + 2), sizeof(disp));
+        f.txnNone = at + 6 + static_cast<std::intptr_t>(disp);
+        missing += !image.Contains(f.txnNone, sizeof(std::uint32_t));
+    }
+    if (missing) {
+        SHVI_LOG("gta6: Z-ROX money sites: %d of 8 differ; money stays unbound", missing);
+        return;
+    }
+    g_fn = f;
+    engine.Bind<std::int32_t(std::uint32_t)>(EngineHash("VI_ITEM_COUNT"), &ItemCount);
+    engine.Bind<std::int64_t(std::int32_t)>(EngineHash("VI_CASH"), &Cash);
+    engine.Bind<std::int32_t(std::uint32_t, std::int32_t, bool)>(EngineHash("VI_GIVE_ITEM"), &GiveItem);
+    engine.Bind<std::int64_t(std::int64_t, bool)>(EngineHash("VI_SET_BANK"), &SetBank);
+    engine.Bind<std::int32_t(std::int32_t)>(EngineHash("VI_WALLET_LIMIT"), &WalletLimit);
+    SHVI_LOG("gta6: Z-ROX money sites: all 8 bound (VI_ITEM_COUNT, VI_CASH, VI_GIVE_ITEM, VI_SET_BANK, VI_WALLET_LIMIT)");
+}
+}  // namespace money
+
+// ---------------------------------------------------------------------------------------------
+// M0 Mod Menu (GPL-3.0): its no-clip moves the player with the game's own CPed::TeleportInner (rvas.json
+// "ped_teleport" 0x1caad90, trainer-engine/src/hook.rs teleport_entity_native), not SET_ENTITY_COORDS. The
+// native waits for the ped's update jobs and on larp 1.3.0 faulted and crashed the game when called every
+// frame (2026-12-09); TeleportInner moves the ped at once (motion, IK, ragdoll and task anchors cleared).
+namespace pedtp {
+using weapons::SiteSig;
+constexpr SiteSig kTeleportInner{0x01CAAD90, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+                                              0x48, 0x81, 0xEC, 0xB8, 0x09, 0x00, 0x00}, 19};
+struct alignas(16) Vec4A { float v[4]; };
+using TeleportFn = void (*)(std::uintptr_t ped, const Vec4A* pos, float headingRad, std::uint8_t setHeading,
+                            std::uint8_t warp, std::uint8_t flag6, std::uint8_t resetCamPortal);
+TeleportFn g_teleport = nullptr;
+std::uintptr_t g_playerPed = 0;
+
+int SehTeleport(float x, float y, float z, float headingRad, bool setHeading) {
+    __try {
+        const auto ped = weapons::Rd<std::uintptr_t>(g_playerPed);
+        if (!weapons::Plausible(ped)) return 0;
+        const Vec4A at{{x, y, z, 0.0f}};
+        g_teleport(ped, &at, headingRad, setHeading ? 1 : 0, 1, 1, 1);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+// int VI_PLAYER_TELEPORT(float x, float y, float z, float headingRad, bool setHeading): moves the player's ped
+// (on foot) at once. 1 moved, 0 no player ped, -1 a fault, -2 not on a plugin tick (the game thread only).
+std::int32_t Teleport(float x, float y, float z, float headingRad, bool setHeading) {
+    if (!t_tickThread) return -2;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || std::fabs(x) > 80000.0f || std::fabs(y) > 80000.0f ||
+        std::fabs(z) > 80000.0f)
+        return 0;
+    return SehTeleport(x, y, z, std::isfinite(headingRad) ? headingRad : 0.0f, setHeading);
+}
+// M0's give_weapons_batch_native: CInventory::CreateBatchTx(inv, reason, 0, 0), CLoadOutWeapon::AddToTx(&weapon,
+// ped, 0, &entry, batch, equip 1, reason), CInventory::SubmitBatchTx(inv, &txId, &batch). The inventory comes from
+// M0's get_ped_inv_alt; the reason is its give_loadout_reason. (Z-ROX's single add was refused on larp 1.3.0.)
+constexpr SiteSig kInvAlt{0x004DD470, {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x09, 0x48, 0x8B}, 16};
+constexpr SiteSig kCreateBatch{0x02EC2410, {0x48, 0x83, 0xEC, 0x28, 0x89, 0xD0, 0x48, 0x8D, 0x54, 0x24, 0x27, 0x44, 0x88, 0x02, 0x41, 0x89, 0xC0}, 17};
+constexpr SiteSig kAddToTx{0x01011FB0, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x01, 0x00, 0x00}, 19};
+constexpr SiteSig kSubmitBatch{0x00DAABA0, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xD6, 0x49, 0x8B, 0x10}, 13};
+constexpr std::uint32_t kLoadoutReason = 0x066532DD;
+struct LoadOutWeapon {  // M0 trainer.rs LoadOutWeapon, 0x30 bytes
+    std::uint64_t vtable = 0, pad08 = 0, condition = 0;
+    std::uint32_t pad18 = 0, weaponHash = 0, altHash = 0, ammo = 0, flags = 0, pad2c = 0;
+};
+static_assert(sizeof(LoadOutWeapon) == 0x30);
+std::uintptr_t (*g_invAlt)(std::uint32_t) = nullptr;
+std::uintptr_t (*g_createBatch)(std::uintptr_t, std::uint32_t, std::uint8_t, std::uint8_t) = nullptr;
+void (*g_addToTx)(const LoadOutWeapon*, std::uintptr_t, std::uintptr_t, std::uint8_t*, std::uintptr_t, std::uint8_t, std::uint32_t) = nullptr;
+void (*g_submitBatch)(std::uintptr_t, std::uint32_t*, std::uintptr_t*) = nullptr;
+
+std::int32_t SehGiveBatch(std::uint32_t hash) {
+    __try {
+        const auto ped = weapons::Rd<std::uintptr_t>(g_playerPed);
+        if (!weapons::Plausible(ped)) return 0;
+        const std::uintptr_t inv = g_invAlt(weapons::Rd<std::uint32_t>(ped + weapons::kEntityId));
+        if (inv < 0x10000) return -2;
+        std::uintptr_t batch = g_createBatch(inv, kLoadoutReason, 0, 0);
+        if (batch < 0x10000) return -3;
+        LoadOutWeapon w;
+        w.weaponHash = hash;
+        alignas(16) std::uint8_t entry[0x20] = {};
+        g_addToTx(&w, ped, 0, entry, batch, 1, kLoadoutReason);
+        std::uint32_t tx = 0;
+        g_submitBatch(inv, &tx, &batch);
+        return tx ? static_cast<std::int32_t>(tx & 0x7FFFFFFF) | 1 : -4;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -5; }
+}
+// int VI_GIVE_WEAPON_BATCH(u32 hash): M0's way of giving a weapon. > 0 the game took the transaction, 0 no
+// player ped, -2 no inventory, -3 no batch, -4 no transaction, -5 a fault, -6 not on a plugin tick.
+std::int32_t GiveBatch(std::uint32_t hash) {
+    if (!t_tickThread) return -6;
+    return hash ? SehGiveBatch(hash) : -4;
+}
+
+// M0's ped creation (hook.rs start_ped_spawn_full, finish_ped_spawn_now, apply_metaped_outfit_for_ped): the
+// model id from the 64-bit key, an async model request, then PedCreationParams ctor, CreatePedDirect, random
+// variation, AddPedToWorld, a random MetaPed outfit (so the person is dressed and seen) and the alpha reset. Our
+// script-wrapper creation made nobody on larp 1.3.0 (2026-12-09).
+constexpr SiteSig kModelIdFrom64{0x000BF810, {0x56, 0x57, 0x55, 0x53, 0x48, 0x85, 0xC9, 0x74, 0x4B, 0x44, 0x8B, 0x15}, 12};
+constexpr SiteSig kRequestModelAsync{0x007A0F90, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38}, 16};
+constexpr SiteSig kHasModelLoaded{0x03B254C0, {0xE9, 0x2B, 0x2B, 0x6C, 0x01, 0xCC, 0xCC, 0xCC}, 8};
+constexpr SiteSig kReleaseModel{0x052D56F0, {0x56, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0xB7, 0x01, 0xA9, 0xFF, 0x3F, 0x00, 0x00}, 13};
+constexpr SiteSig kPedParamsCtor{0x009AC2E0, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20}, 12};
+constexpr SiteSig kCreatePedDirect{0x03B6A750, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x80, 0x79, 0x08, 0x22}, 11};
+constexpr SiteSig kPedRandomVariation{0x0128AC60, {0x56, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x44, 0x89, 0xC3, 0x41, 0x89, 0xD0}, 12};
+constexpr SiteSig kAddPedToWorld{0x00CB5900, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x85, 0xC9}, 15};
+constexpr SiteSig kResetEntityAlpha{0x03C28C50, {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x85, 0xC9, 0x74, 0x4F}, 10};
+constexpr SiteSig kPickRandomOutfit{0x0075F0E0, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x89, 0xD1, 0x4C, 0x89, 0xC7}, 14};
+constexpr SiteSig kStreamApplyOutfit{0x02797AE0, {0x56, 0x57, 0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00, 0x4D, 0x89, 0xCA}, 12};
+struct alignas(16) Mat44 { float m[16]; };
+struct alignas(16) PedParams { std::uint8_t raw[0x180]; };
+struct OutfitHandle { std::uint32_t outfitHash = 0, metapedKey = 0, flags = 0; };
+struct alignas(16) Zero32 { std::uint64_t q[4] = {}; };
+struct PedFns {
+    void (*modelId)(std::uint64_t, std::uint32_t*, std::uint32_t) = nullptr;
+    void (*request)(std::uint32_t*, const std::uint32_t*, const std::uint8_t*, const std::uint32_t*, std::uint8_t, std::uint8_t,
+                    std::uint8_t, std::uint8_t*) = nullptr;
+    std::uint8_t (*loaded)(const std::uint32_t*) = nullptr;
+    void (*release)(std::uint32_t*) = nullptr;
+    void* (*ctor)(PedParams*, const std::uint32_t*, const Mat44*) = nullptr;
+    std::uintptr_t (*create)(PedParams*) = nullptr;
+    void (*variation)(std::uintptr_t, std::uint32_t, std::uint32_t) = nullptr;
+    void (*addWorld)(std::uintptr_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint64_t, std::uint8_t) = nullptr;
+    void (*resetAlpha)(std::uintptr_t) = nullptr;
+    OutfitHandle* (*pickOutfit)(OutfitHandle*, std::uint32_t, const std::uint8_t*) = nullptr;
+    void (*applyOutfit)(std::uint32_t*, std::uintptr_t, std::uint8_t, const OutfitHandle*, std::uint8_t, const Zero32*) = nullptr;
+} g_ped;
+struct PendingModel { std::uint64_t key = 0; std::uint32_t token = 0; int tries = 0; } g_pendingModel;
+
+void SehRelease(std::uint32_t* token) {
+    __try {
+        if (*token & 0x3FFF) g_ped.release(token);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    *token = 0;
+}
+std::int32_t SehSpawnPed(std::uint64_t key, float x, float y, float z, float heading) {
+    __try {
+        std::uint32_t id = 0x3FFFFF;
+        g_ped.modelId(key, &id, 0);
+        if ((id & 0x3FFFFF) == 0x3FFFFF) g_ped.modelId(key, &id, 1);
+        if ((id & 0x3FFFFF) == 0x3FFFFF) return -2;
+        if (g_pendingModel.key != key) {
+            SehRelease(&g_pendingModel.token);
+            g_pendingModel = PendingModel{key, 0, 0};
+            const std::uint32_t zero = 0;
+            const std::uint8_t look[16] = {};
+            alignas(16) std::uint8_t zero16[16] = {};
+            g_ped.request(&g_pendingModel.token, &id, look, &zero, 9, 1, 0, zero16);
+        }
+        if (!g_ped.loaded(&g_pendingModel.token)) {
+            if (++g_pendingModel.tries > 300) {
+                SehRelease(&g_pendingModel.token);
+                g_pendingModel = PendingModel{};
+                return -3;
+            }
+            return 2;  // still streaming: ask again next frame
+        }
+        const float fx = -std::sin(heading), fy = std::cos(heading);
+        const Mat44 mat{{fy, -fx, 0, 0, fx, fy, 0, 0, 0, 0, 1, 0, x, y, z, 0}};
+        PedParams params{};
+        g_ped.ctor(&params, &id, &mat);
+        const std::uint16_t one = 1, six = 6;
+        const std::uint32_t seven = 7;
+        std::memcpy(params.raw + 0x00, &one, 2);
+        std::memcpy(params.raw + 0x04, &seven, 4);
+        std::memcpy(params.raw + 0x08, &six, 2);
+        params.raw[0x60] = 0;
+        params.raw[0x64] = 1;
+        params.raw[0x69] = 1;
+        const std::uintptr_t ped = g_ped.create(&params);
+        SehRelease(&g_pendingModel.token);
+        g_pendingModel = PendingModel{};
+        if (ped < 0x10000) return -4;
+        g_ped.variation(ped, 0, 0);
+        g_ped.addWorld(ped, 0, 0, 0, 0, 0);
+        OutfitHandle oh;
+        g_ped.pickOutfit(&oh, id, nullptr);
+        if (oh.outfitHash) {
+            std::uint32_t outToken[4] = {};
+            const Zero32 zero;
+            g_ped.applyOutfit(outToken, ped, 2, &oh, 0, &zero);
+        }
+        g_ped.resetAlpha(ped);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -5; }
+}
+// int VI_SPAWN_PED(u64 model, float x, float y, float z, float headingRad): M0's way of creating a person.
+// 1 made (the plugin finds it near the point), 2 the model is still streaming (call again next frame), -2 no such
+// model, -3 the model never loaded, -4 the game made no ped, -5 a fault, -6 not on a plugin tick.
+std::int32_t SpawnPed(std::uint64_t key, float x, float y, float z, float heading) {
+    if (!t_tickThread) return -6;
+    if (!key || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || std::fabs(x) > 80000.0f || std::fabs(y) > 80000.0f)
+        return -2;
+    return SehSpawnPed(key, x, y, z, std::isfinite(heading) ? heading : 0.0f);
+}
+
+void Bind(const pe::Region& image, EngineTable& engine) {
+    int missing = !weapons::Global(image, weapons::kFindPlayerPed, 4, &g_playerPed);
+    {
+        int p = !weapons::At(image, kModelIdFrom64, g_ped.modelId);
+        p += !weapons::At(image, kRequestModelAsync, g_ped.request);
+        p += !weapons::At(image, kHasModelLoaded, g_ped.loaded);
+        p += !weapons::At(image, kReleaseModel, g_ped.release);
+        p += !weapons::At(image, kPedParamsCtor, g_ped.ctor);
+        p += !weapons::At(image, kCreatePedDirect, g_ped.create);
+        p += !weapons::At(image, kPedRandomVariation, g_ped.variation);
+        p += !weapons::At(image, kAddPedToWorld, g_ped.addWorld);
+        p += !weapons::At(image, kResetEntityAlpha, g_ped.resetAlpha);
+        p += !weapons::At(image, kPickRandomOutfit, g_ped.pickOutfit);
+        p += !weapons::At(image, kStreamApplyOutfit, g_ped.applyOutfit);
+        if (p) SHVI_LOG("gta6: M0 ped creation sites: %d of 11 differ; VI_SPAWN_PED stays unbound", p);
+        else {
+            engine.Bind<std::int32_t(std::uint64_t, float, float, float, float)>(EngineHash("VI_SPAWN_PED"), &SpawnPed);
+            SHVI_LOG("gta6: M0 ped creation sites: all 11 bound (VI_SPAWN_PED)");
+        }
+    }
+    if (!missing) {
+        int w = !weapons::At(image, kInvAlt, g_invAlt);
+        w += !weapons::At(image, kCreateBatch, g_createBatch);
+        w += !weapons::At(image, kAddToTx, g_addToTx);
+        w += !weapons::At(image, kSubmitBatch, g_submitBatch);
+        if (w) SHVI_LOG("gta6: M0 weapon sites: %d of 4 differ; VI_GIVE_WEAPON_BATCH stays unbound", w);
+        else {
+            engine.Bind<std::int32_t(std::uint32_t)>(EngineHash("VI_GIVE_WEAPON_BATCH"), &GiveBatch);
+            SHVI_LOG("gta6: M0 weapon sites: all 4 bound (VI_GIVE_WEAPON_BATCH)");
+        }
+    }
+    missing += !weapons::At(image, kTeleportInner, g_teleport);
+    if (missing) {
+        SHVI_LOG("gta6: M0 ped teleport sites: %d of 2 differ; VI_PLAYER_TELEPORT stays unbound", missing);
+        return;
+    }
+    engine.Bind<std::int32_t(float, float, float, float, bool)>(EngineHash("VI_PLAYER_TELEPORT"), &Teleport);
+    SHVI_LOG("gta6: M0 ped teleport sites: both bound (VI_PLAYER_TELEPORT)");
+}
+}  // namespace pedtp
+
+void Bind(const pe::Region& image, EngineTable& engine) {
+    pedtp::Bind(image, engine);
+    weapons::Bind(image, engine);
+    scenes::Bind(image, engine);
+    hud::Bind(image, engine);
+    run::Bind(image, engine);
+    money::Bind(image, engine);
+    if (std::uintptr_t read = Site(image, kWaypointMgrRead, kWaypointMgrReadSig, sizeof(kWaypointMgrReadSig))) {
+        std::int32_t disp = 0;
+        std::memcpy(&disp, reinterpret_cast<const void*>(read + 3), sizeof(disp));
+        const std::uintptr_t global = read + 7 + static_cast<std::intptr_t>(disp);
+        if (image.Contains(global, sizeof(std::uintptr_t))) {
+            g_waypointMgr = global;
+            engine.Bind<bool(float*, float*)>(EngineHash("VI_GET_WAYPOINT"), &Waypoint);
+        }
+    }
+    if (std::uintptr_t fn = Site(image, kHeightMapHeight, kHeightMapHeightSig, sizeof(kHeightMapHeightSig))) {
+        g_heightMap = reinterpret_cast<float (*)(float, float)>(fn);
+        engine.Bind<float(float, float)>(EngineHash("VI_GET_TERRAIN_HEIGHT"), &TerrainHeight);
+    }
+    SHVI_LOG("gta6: Z-ROX waypoint sites: VI_GET_WAYPOINT %s, VI_GET_TERRAIN_HEIGHT %s",
+             g_waypointMgr ? "bound" : "unbound (signature differs)", g_heightMap ? "bound" : "unbound (signature differs)");
+}
+}  // namespace zrox
 
 // ABI 1.9 script contexts. Build 1794606036 only. A script instance (the instance list) has module +0x270, name
 // hash +0x2B8, state +0x344, id +0x348 and its VM thread at +0x388; the VM thread points back at it from +0x08.
@@ -2486,6 +3726,12 @@ public:
             g_moveGuard.real = t;
             return t.handler ? NativeTarget(&MoveGuardHandler) : NativeTarget(&MoveGuardThunk, t.fn);
         }
+        if (t.Valid() && g_jobWaitOriginal && entityResolve_ && hash == EngineHash("SET_ENTITY_COORDS_NO_OFFSET")) {
+            g_moveGuard.base = g_ownerCheckBase;
+            g_moveGuard.resolve = entityResolve_;
+            g_noOffsetReal = t;
+            return t.handler ? NativeTarget(&NoOffsetHandler) : NativeTarget(&NoOffsetThunk, t.fn);
+        }
         return t;
     }
     Invoker::FaultRecovery NativeFaultRecovery() const override {
@@ -3069,6 +4315,7 @@ private:
             return id;
         };
         NativeBindReport rep = BindNativeTable(t, build_, exe.image.begin, exe.image.size, readId, engine_);
+        if (build_ == 1794606036u) zrox::Bind(exe.image, engine_);  // Z-ROX money, weapons, scenes, HUD, run (via VIctoryTrainer)
         if (build_ == 1794606036u && g_call.original) {
             engine_.Bind<std::uint64_t()>(EngineHash("VI_GET_JASON_VEHICLE_SERVICE"), &JasonVehicleService);
             engine_.Bind<std::uint32_t(std::uintptr_t)>(EngineHash("VI_GET_JASON_VEHICLE_ITEM_SERIAL"), &JasonVehicleItemSerial);

@@ -67,11 +67,21 @@ Other credits
   clothes in place (src/games/gta6/vi_kerosene.h), police car versions by
   preset, weather and rain/snow timecycle settings, and the 166 weather types
   (samples/trainer/trainer_weather_types.inc, Kerosene's licence in its header).
-  From Kerosene 0.10: No ragdoll held every frame with the ragdoll blocking
+  From Kerosene 0.10: the squad orders (recruit or attack the person you
+  aimed at, follow, hold, ride along, keep up, after src/bodyguards.cpp),
+  No ragdoll held every frame with the ragdoll blocking
   flags and the high-fall recovery, and Run speed up to 5x (the push toward a
   target speed), and No-clip (fly the player or the vehicle with collision off,
   WASD/stick and up/down, camera rotation units learnt), in
   samples/trainer/trainer.hpp and samples/trainer/trainer_main.cpp.
+  From Kerosene 0.9 (MIT): Defend you (src/bodyguards.cpp scanFoes), the
+  detached freecam in its no-clip mode, Ghost observer and Move player to
+  camera (src/freecam.cpp), the ESP boxes, health bars, tracers, off-screen
+  markers, mini radar, info panel and FPS counter (src/visuals.cpp), Clean
+  recording mode (src/settings.cpp), Force mission fail (src/world.cpp),
+  Spawn limit (src/vehicles.cpp) and Next / previous outfit (src/wardrobe.cpp).
+  Nitrous gta6-larp-trainer (GPL-3.0): Protect nearby peds (anti-crash),
+  vendor/shvi/samples/trainer/trainer.hpp world.protectpeds.
   first-person-native (ChuangHoward902, MIT): the first-person camera findings
   Kerosene's first person builds on.
   Menyoo: ideas only for newer options; no code taken.
@@ -95,7 +105,24 @@ Other credits
   in samples/trainer/trainer.hpp.
   ViceHook (0x000NULL): the idea of ticking inside a game script, which the
   extra creation ticks follow (src/games/gta6/gta6_profile.cpp).
-  VIctoryTrainer: credited in FRO Trainer.
+  M0 Mod Menu (GPL-3.0): the game addresses and calls for moving the player
+  (CPed::TeleportInner) and for giving weapons (CreateBatchTx, LoadOutWeapon
+  AddToTx, SubmitBatchTx) in src/games/gta6/gta6_profile.cpp (namespace
+  pedtp), the ped creation used for bodyguards (VI_SPAWN_PED: model
+  request, CreatePedDirect, random variation and outfit, add to world), and
+  the way No-clip, Fly and Super strength move the player
+  (trainer-engine/src/hook.rs step_noclip_flight, step_super_run).
+  Its picture reader (src/veh_preview.rs, bcpack.rs, bcn_decode.rs and
+  bcpack-tables.bin, commit d821045) is tools/game_pictures: it writes the
+  car, weapon and animal pictures of the player's own game files for the
+  menu. No picture is shipped.
+  VIctoryTrainer 2.1.5 (Keel62155, GPL-3.0-or-later,
+  https://github.com/Keel62155/VIctoryTrainer): the Z-ROX engine bindings in
+  src/games/gta6/gta6_profile.cpp (namespace zrox: waypoint, height map,
+  weapon giving, cutscene skip, HUD, run multiplier, money) and the trainer's
+  Money rows, Give weapons page, Skip cutscene, Hide HUD, Super strength and
+  Fly. Those parts come from Z-ROX and its plus5 build by KLVS and the Z-ROX
+  contributors (GPL-3.0-or-later).
   larp and VIctory: the layers that run the title on PC (Darner support is
   no longer maintained). Chiev VI
   ships none of their code except the loader patches above.
