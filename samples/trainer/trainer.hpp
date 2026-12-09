@@ -5224,7 +5224,7 @@ private:
     //  * the model is loaded first, and a spot is picked clear of every vehicle around (the game's model dimensions,
     //    boxes on the ground plane): no more cars spawned inside traffic, exploding, jumping or sinking;
     //  * the car you sit in is held still while the new one is made, you are put in the new one, then the old one goes;
-    //  * Despawn previous: one spawned car at a time; trackers come off; it is marked as yours; a police preset fits.
+    //  * Despawn previous: one spawned car at a time; it is marked as yours; a police preset fits.
     // Off when the core lacks script_native_task, or the game refuses: the vehicle cheat (CheatVehicleOld) then.
     struct KFoot { float halfLen = 2.6f, halfWid = 1.15f, bottom = 1.0f; };
     struct KBox { float x, y, z, heading, halfLen, halfWid; };
@@ -5515,10 +5515,8 @@ private:
             policePreset_ = 0;
             how += ", police version";
         }
-        if (exists_("VI_VEHICLE_REMOVE_TRACKERS")) {
-            const std::int32_t t = VehicleCount("VI_VEHICLE_REMOVE_TRACKERS", v);
-            if (t > 0) how += ", " + std::to_string(t) + " tracker(s) off";
-        }
+        // No tracker removal here: twice (2026-12-08 Elegy, 2026-12-09 Paragon) the game closed right after a spawn whose
+        // tracker was taken off, the second time in SET_PED_INTO_VEHICLE just below. Vehicle > Remove tracker still does it.
         if (settings.ownSpawned && MarkMine(v)) how += ", yours";
         if (ks_.seat) {
             A::SET_PED_INTO_VEHICLE(c.ped, v, -1);
