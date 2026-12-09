@@ -3544,7 +3544,7 @@ public:
             .Hint("On: god mode, never wanted, infinite ammo and the like switch back on by themselves 5 s after the game loads.")
             .Int("Re-apply interval (ms)", &settings.reapplyMs, 100, 5000, 50)
             .Hint("How often held toggles are applied again")
-            .Toggle("Status line", &settings.showStatus)
+            .Toggle("Status line", &settings.showStatus, [this] { SaveSettings(); })
             .Hint("Position, heading and speed at the top left")
             .Button("Log feature availability", [this] { LogAvailability(); })
             .Hint("Writes every feature's state to shvi.log");
@@ -4971,6 +4971,7 @@ public:
             else if (std::sscanf(line, "own_spawned %d", &v) == 1) settings.ownSpawned = v != 0;
             else if (std::sscanf(line, "get_in %d", &v) == 1) settings.getIn = v != 0;
             else if (std::sscanf(line, "remember_mods %d", &v) == 1) settings.rememberMods = v != 0;
+            else if (std::sscanf(line, "status_line %d", &v) == 1) settings.showStatus = v != 0;
             else if (char key[16] = {}; std::sscanf(line, "menu_key %15s", key) == 1) settings.menuKey = MenuKeyCode(key);
             else {
                 char code[16] = {};
@@ -5093,6 +5094,7 @@ public:
                      static_cast<int>(settings.menuSize * 100.0f + 0.5f), settings.keyboard, settings.typeSearch ? 1 : 0,
                      settings.spawnOnRoad ? 1 : 0, settings.ownSpawned ? 1 : 0, settings.getIn ? 1 : 0, settings.language.c_str());
         std::fprintf(f, "remember_mods %d\n", settings.rememberMods ? 1 : 0);
+        std::fprintf(f, "status_line %d\n", settings.showStatus ? 1 : 0);
         std::fprintf(f, "controller %d\n", settings.pad);
         std::fprintf(f, "# menu_key: a second key that opens the menu besides F4: F1 F2 F3 F6 F7 F11 F12 Insert Home End\n"
                         "# PageUp PageDown Pause (larp uses F5, F8, F9 and F10). none: F4 only.\nmenu_key %s\n",
