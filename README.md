@@ -182,7 +182,11 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
 - [FRO Trainer](https://github.com/fraustiz/fro-trainer): where ScriptHook VI's trainer started, and most of v0.4's new options.
 - [Menyoo DX12](https://github.com/joeplenty) (via FRO Trainer): the wardrobe, tattoo, bag and place catalogues.
 - [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT): becoming another person, the 1,424 animations, the car spawner,
-  first person, snow, clothes in place, police car versions and the full weather list.
+  first person, snow, clothes in place, police car versions the full weather list; from 0.10.1: reveal map,
+  focus, wanted lock, relationship, criminal profile, no key needed, fuel and play as nearest NPC.
+- [WorldSmith Trainer VI](https://gitlab.com/WorldSmithVI/WorldSmithTrainerVI) (GPL-3.0-or-later): flying car, teleport gun, into the nearest train.
+- [larp-trainer](https://github.com/Yoshi-233/larp-trainer) by Yoshi-233 (GPL-3.0): hunger and fatigue, gym sets, clear police attention, stamina lock.
+- [Palmline](https://github.com/Raxu14/palmline) by Raxu14 (GPL-3.0): the Drive, Chaos and Calm presets.
 - [first-person-native](https://github.com/ChuangHoward902/first-person-native) (MIT): the first-person camera findings Kerosene builds on.
 - [Menyoo](https://github.com/MAFINS/MenyooSP): ideas only for newer options (no code taken).
 - [Modmee Character Editor](https://github.com/Modmee/modmee-character-editor) by Modmee (GPL-3.0-or-later): installed and opened from
