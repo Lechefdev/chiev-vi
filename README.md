@@ -59,8 +59,9 @@ result at the bottom left of the screen.
 
 - **Windows 10 or 11, 64-bit.**
 - **Your own legally obtained copy of the title**, the Xbox Series build 1.0.2.1, run on PC by
-  **[larp](https://github.com/larpcity/larp) 1.1.8 or newer** (tested on 1.1.8 to 1.3.0).
-  The ready-made `larp.exe` works: no patch, no building.
+  **[larp](https://github.com/larpcity/larp) 1.1.8 or newer** (tested on 1.1.8 to 1.3.1-rc.4), or a larp-based
+  layer: **[LarpCity Neo](https://github.com/larpcity/larpcity-neo)** or **[VODKA](https://github.com/skuza-oss/vodka)**.
+  The ready-made `larp.exe` / `vodka.exe` works: no patch, no building.
 - **A keyboard with a numpad, or a controller.**
 
 Older larp or VIctory: see [Other layers](#other-layers-older-larp-victory).
@@ -188,7 +189,8 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
   Chiev VI's Plugins page. Built on research and data from Z-ROX: credit **KLVS and Z-ROX**. Body slider names from SixNG
   (holdmysocks) / OpenVI (TheoBIET). It runs on [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT).
 - gta6-mod-sdk, ViceX / Draco7z, gta6master and ViceHook: engine findings, credited in [NOTICE](NOTICE).
-- [larp](https://github.com/larpcity/larp) and VIctory: the layers that run the game on PC.
+- [larp](https://github.com/larpcity/larp), [LarpCity Neo](https://github.com/larpcity/larpcity-neo),
+  [VODKA](https://github.com/skuza-oss/vodka) and VIctory: the layers that run the game on PC.
 
 Chiev VI is free software under the **GNU General Public License v3.0 or later**, like ScriptHook VI.
 See [LICENSE](LICENSE). What comes from which project: [NOTICE](NOTICE). Security issues: [SECURITY.md](SECURITY.md).

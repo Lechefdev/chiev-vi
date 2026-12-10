@@ -53,6 +53,10 @@ Other credits
   lock and jam-guns hooks.
   Z-ROX (GPL-3.0-or-later), via FRO Trainer: some game addresses, byte
   patterns and menu layout values.
+  Z-ROX / Zettrox's controller hold (cgbj-controller-hold.patch, GPL-3.0),
+  as larp's and LarpCity Neo's menu_share page: the shared page a menu
+  writes so the host keeps the pad's menu buttons from the title
+  (src/core/host_menu_share.cpp speaks it).
   ViceX / Draco7z: paint and tracker addresses.
   gta6master (MIT): skill ranks (attributes).
   Kerosene (ACDevkit, https://github.com/ACDevkit/Kerosene, MIT): how to

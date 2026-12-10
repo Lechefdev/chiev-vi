@@ -7900,7 +7900,7 @@ private:
                                                    static_cast<int>(rgb & 0xFF));
                        }).guess = true;
             Action(C::Misc, "misc.skipstage", "Skip this mission stage", {"VI_MISSION_UI_ACTION"},
-                   [this](Ctx&, Feature&) { SendMissionAction(0); }).guess = true;
+                   [this](Ctx&, Feature&) { SendMissionAction(0); }).checked = "2026-12-09: skipped a mission stage in game";
             Action(C::Misc, "misc.restartstage", "Restart this mission stage", {"VI_MISSION_UI_ACTION"},
                    [this](Ctx&, Feature&) { SendMissionAction(1); }).guess = true;
             Action(C::Misc, "misc.restartmission", "Restart the mission", {"VI_MISSION_UI_ACTION"},
