@@ -5887,8 +5887,22 @@ private:
         Log("trainer: spawner: " + CarLabel(model) + ": loading the model");
         return true;
     }
+    Ref seatCar_{};
+    std::uint32_t seatAt_ = 0;
+    float seatSpeed_ = 0.f;
+    void StepSeatIn(std::uint32_t now) {
+        if (!seatAt_ || now < seatAt_) return;
+        const Ref v = seatCar_;
+        seatCar_ = Ref{};
+        seatAt_ = 0;
+        if (!Valid(ctx_.ped) || !Valid(v) || !A::DOES_ENTITY_EXIST(v)) { Log("trainer: spawner: the car went before seating you"); return; }
+        A::SET_PED_INTO_VEHICLE(ctx_.ped, v, -1);
+        if (seatSpeed_ > 2.f && exists_("SET_VEHICLE_FORWARD_SPEED")) A::SET_VEHICLE_FORWARD_SPEED(v, seatSpeed_, false);
+        Log("trainer: spawner: you're in it");
+    }
     void StepKeroSpawn(std::uint32_t now) {
         StepDeleteQueue();
+        StepSeatIn(now);
         if (!ks_.stage || !Valid(ctx_.ped)) return;
         const Ctx& c = ctx_;
         if (ks_.stage == 1) {
@@ -6010,29 +6024,32 @@ private:
         ks_.task = task;
         return true;
     }
-    void FinishKeroSpawn(const Ctx& c, const Ref& v, std::uint32_t now) {
+    void FinishKeroSpawn(const Ctx&, const Ref& v, std::uint32_t now) {
         spawned_.push_back(v);
         lastCheatVeh_ = v;
         shvi::invoke<std::uint64_t>(shvi::sdk::EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), ks_.model);
         if (exists_("SET_VEHICLE_ON_GROUND_PROPERLY")) A::SET_VEHICLE_ON_GROUND_PROPERLY(v, true, 0, false);
         std::string how;
-        if (policePreset_) {  // Spawn police / service version
+        if (policePreset_ && policeModel_ == ks_.model) {  // Spawn police / service version, only on the car it was picked for
             A::_APPLY_VEHICLE_PRESET_BY_HASH(v, static_cast<std::int32_t>(policePreset_));
-            policePreset_ = 0;
             how += ", police version";
         }
+        policePreset_ = 0;
         // No tracker removal here: twice (2026-12-08 Elegy, 2026-12-09 Paragon) the game closed right after a spawn whose
         // tracker was taken off, the second time in SET_PED_INTO_VEHICLE just below. Vehicle > Remove tracker still does it.
         if (settings.ownSpawned && MarkMine(v)) how += ", yours";
         if (ks_.seat) {
-            A::SET_PED_INTO_VEHICLE(c.ped, v, -1);
-            how += ", you're in it";
+            // 2026-12-09 Paragon and 2026-12-10 APC: SET_PED_INTO_VEHICLE faulted in the same tick the car appeared and
+            // the game closed. The seat-in now waits 300 ms and checks the car is still there (StepSeatIn).
+            seatCar_ = v;
+            seatAt_ = now + 300;
+            seatSpeed_ = ks_.speed;
+            how += ", seating you";
         }
         // the car you were in stays held until you're out of it, then goes (Despawn previous)
         if (ks_.inOld && Valid(ks_.held)) deleteQueue_.push_back(ks_.held);
         else KeroRelease();
         ks_.held = Ref{};
-        if (ks_.seat && ks_.speed > 2.f && exists_("SET_VEHICLE_FORWARD_SPEED")) A::SET_VEHICLE_FORWARD_SPEED(v, ks_.speed, false);
         char b[200];
         std::snprintf(b, sizeof(b), "trainer: spawner: %s made at (%.1f, %.1f, %.1f) after %u ms%s", CarLabel(ks_.model).c_str(), ks_.pos.x,
                       ks_.pos.y, ks_.pos.z, now - ks_.since, how.c_str());
