@@ -192,6 +192,9 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
 - [WorldSmith Trainer VI](https://gitlab.com/WorldSmithVI/WorldSmithTrainerVI) (GPL-3.0-or-later): flying car, teleport gun, into the nearest train.
 - [larp-trainer](https://github.com/Yoshi-233/larp-trainer) by Yoshi-233 (GPL-3.0): hunger and fatigue, gym sets, clear police attention, stamina lock.
 - [Palmline](https://github.com/Raxu14/palmline) by Raxu14 (GPL-3.0): the Drive, Chaos and Calm presets.
+- [lightbar](https://github.com/keiranross/lightbar) by keiranross (GPL-3.0): the siren in stages.
+- [ViceNativeELS](https://github.com/paulohenriquekavasouza/ViceNativeELS) by paulohenriquekavasouza (MIT): emergency lights, siren and light patterns.
+- [Open All Interiors](https://github.com/AvixWinner/open-all-interiors) by AvixWinner (GPL-3.0): interiors teleport, open story places and doors, weapons indoors.
 - [first-person-native](https://github.com/ChuangHoward902/first-person-native) (MIT): the first-person camera findings Kerosene builds on.
 - [Menyoo](https://github.com/MAFINS/MenyooSP): ideas only for newer options (no code taken).
 - [Modmee Character Editor](https://github.com/Modmee/modmee-character-editor) by Modmee (GPL-3.0-or-later): installed and opened from

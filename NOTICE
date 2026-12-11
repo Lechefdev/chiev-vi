@@ -92,6 +92,15 @@ Other credits
   unlimited stamina by the depletion multiplier.
   Palmline (Raxu14, https://github.com/Raxu14/palmline, GPL-3.0): the Drive,
   Chaos and Calm presets.
+  lightbar (keiranross, https://github.com/keiranross/lightbar, GPL-3.0):
+  the siren in stages (tap: lights, lights and siren, off).
+  ViceNativeELS (paulohenriquekavasouza,
+  https://github.com/paulohenriquekavasouza/ViceNativeELS, MIT, Copyright (c)
+  2026 paulohenriquekavasouza): emergency lights, siren, light patterns and
+  siren blip.
+  Open All Interiors V1 (AvixWinner, https://github.com/AvixWinner/open-all-interiors,
+  GPL-3.0): the interior list and teleport, unlocking story places and doors,
+  and weapons usable indoors (samples/trainer/trainer_interiors.inc).
   From Kerosene 0.9 (MIT): Defend you (src/bodyguards.cpp scanFoes), the
   detached freecam in its no-clip mode, Ghost observer and Move player to
   camera (src/freecam.cpp), the ESP boxes, health bars, tracers, off-screen

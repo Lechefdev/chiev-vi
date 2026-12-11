@@ -64,6 +64,7 @@ struct HashName {
 #include "trainer_ped_models.inc"
 #include "trainer_weather_types.inc"
 #include "trainer_icons.inc"
+#include "trainer_interiors.inc"
 namespace anims {  // the scenario animation table, from Kerosene (MIT, see the file's header and NOTICE)
 struct AnimEntry {
     std::uint32_t hash;
@@ -1097,6 +1098,8 @@ public:
                                "player.gymfocus", "player.gymread", "player.gymapply", "player.attrhealth", "player.attrstamina",
                                "player.attrmelee", "player.attrfocus", "player.attrapply"})
             if (Feature* f = Find(id); f && !f->checked) f->checked = "worked in the 2026-12-06 larp 1.1.8 retest";
+        for (const char* id : {"crim.who", "crim.profile", "crim.apply", "crim.read", "crim.score", "crim.lock", "crim.show"})
+            if (Feature* f = Find(id); f && !f->checked) f->checked = "worked in the 2026-12-11 VODKA 0.5.5 play test";
 
         if (Feature* f = Find("body.method"); f && !f->hidden) f->hidden = "a test switch, not for players";
         // The full list (all 166 weathers) is "Weather" now; the old short list and its hold left the menu (2026-12-08).
@@ -3431,6 +3434,7 @@ public:
         StepGive();
         StepSwap();
         StepKerosene0101(now);
+        StepPorts2(ctx_);
         RefreshBecomeMenu();
         StartupNotice();
         StepRestoreMods();
@@ -3609,7 +3613,7 @@ public:
                   "weapon.loadloadout", "weapon.drop", "weapon.hide", "weapon.keepdrop"}},
             {C::Weapons, "Ammo", {"weapon.infclip", "weapon.refill", "weapon.autorefill", "weapon.fillclip", "weapon.ammotype",
                   "weapon.setammo", "weapon.removeammo"}},
-            {C::Weapons, "Gun modes", {"weapon.explosive", "weapon.oneshot", "weapon.ammolock", "weapon.jamothers",
+            {C::Weapons, "Gun modes", {"weapon.indoors", "weapon.explosive", "weapon.oneshot", "weapon.ammolock", "weapon.jamothers",
                   "weapon.fungun", "weapon.tpgun"}},
             {C::Weapons, "Wear", {"weapon.neverwear", "weapon.clean"}},
             {C::Vehicle, "Condition", {"veh.repair", "veh.removetracker", "veh.autorepair", "veh.god", "veh.clean", "veh.dirt",
@@ -3621,6 +3625,7 @@ public:
             {C::Vehicle, "Lights and doors", {"veh.lightson", "veh.lightsoff", "veh.lightsauto", "veh.fullbeam", "veh.hazards",
                   "veh.interiorlighton", "veh.interiorlightoff", "veh.siren", "veh.alarm", "veh.locks", "veh.opendoors",
                   "veh.closedoors", "veh.breakdoors"}},
+            {C::Vehicle, "Lights and siren (lightbar, ViceNativeELS)", {"veh.sirenstages", "veh.elslights", "veh.elssiren", "veh.elspattern", "veh.elsblip"}},
             {C::Vehicle, "Autopilot", {"veh.apspeed", "veh.apwaypoint", "veh.apwander", "veh.apstop"}},
             {C::Vehicle, "Speedometer", {"veh.speedo", "veh.speedounit"}},
             {C::Vehicle, "Personal vehicle", {"veh.jasonpersonal"}},
@@ -3641,6 +3646,7 @@ public:
                   "tp.down", "tp.noclip", "tp.noclipspeed", "tp.heading", "tp.undo"}},
             {C::Teleport, "Freecam", {"cam.freecam", "cam.ghost", "cam.movetocam"}},
             {C::Teleport, "Places", {"tp.placecat", "tp.place", "tp.goplace", "tp.markplace"}},
+            {C::Teleport, "Interiors (Open All Interiors)", {"tp.interior", "tp.gointerior"}},
             {C::Teleport, "Saved positions", {"tp.slot", "tp.save", "tp.load"}},
             {C::Teleport, "Waypoint", {"tp.waypointahead", "tp.waypointxyz"}},
             {C::Teleport, "Coordinates", {"tp.x", "tp.y", "tp.z", "tp.fill", "tp.go", "tp.streamed", "tp.streamedstop"}},
@@ -3654,6 +3660,7 @@ public:
                   "world.launchvehicles"}},
             {C::Npcs, "Nearest person", {"npc.freeze", "npc.unfreeze", "npc.attack", "npc.handsup", "npc.kill", "npc.launch"}},
             {C::World, "Map", {"world.revealfog", "world.fowid", "world.revealmap"}},
+            {C::World, "Open access (Open All Interiors)", {"world.openplaces", "world.opendoors"}},
             {C::World, "Water", {"world.seastate", "world.sealevel", "world.applysealevel"}},
             {C::World, "Physics", {"world.explosiontype", "world.explosion", "world.orbital", "world.gravity", "world.pause"}},
             {C::World, "Scenery", {"world.lod", "world.holdlod", "world.freezeworld"}},
@@ -3661,7 +3668,7 @@ public:
             {C::Misc, "Presets (Palmline)", {"preset.drive", "preset.chaos", "preset.calm"}},
             {C::Mission, "Mission", {"misc.skipstage", "misc.restartstage", "misc.restartmission", "misc.quitmission", "misc.forcefail"}},
             {C::Mission, "Cutscenes", {"skip.cutscene", "skip.auto", "skip.opening"}},
-            {C::Mission, "Relationship and criminal profile", {"rel.value", "rel.set", "rel.lock", "rel.show", "crim.who", "crim.profile", "crim.apply",
+            {C::Mission, "Relationship and criminal profile", {"rel.value", "rel.set", "rel.lock", "rel.show", "crim.who", "crim.profile", "crim.apply", "crim.read",
                   "crim.score", "crim.lock", "crim.show"}},
             {C::Mission, "Jason and Lucia", {"player.storytake", "player.storyswitch", "player.bringsecond", "player.stoptasks", "teleport.tosecond", "veh.jasonpersonal", "misc.character"}},
             {C::Mission, "Spawn story characters", {"spawn.other", "spawn.character", "spawn.charspawn", "spawn.charlist", "spawn.charinfo",
@@ -6503,6 +6510,29 @@ private:
         const float s = CrimScore(w);
         return s > -11.f ? 0 : s > -41.f ? 1 : s > -71.f ? 2 : 3;
     }
+    void CrimApply() {
+        const int w = Find("crim.who")->i == 1 ? 1 : 0, idx = Find("crim.profile")->i;
+        if (idx == 4) CrimSetCond(w, 3);
+        else {
+            if (CrimCond(w) != 0) CrimSetCond(w, 0);
+            CrimSetScore(w, kCrimScore[idx < 0 || idx > 3 ? 0 : idx]);
+        }
+        CrimRelock(w);
+        const int now = CrimPick(w);
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: criminal: %s -> %s: reads %s, score %.1f, condition %d", w ? "Lucia" : "Jason",
+                      CrimName(idx), CrimName(now), CrimScore(w), CrimCond(w));
+        Log(b);
+        Notify(now == idx ? std::string(w ? "Lucia" : "Jason") + " is now " + CrimName(idx)
+                          : std::string("The profile didn't change (the game reports ") + CrimName(now) + ")");
+        if (Feature* sc = Find("crim.score")) sc->i = static_cast<int>(std::lround(CrimClamp(CrimScore(w))));
+    }
+    // Kerosene's buildMenu: the Profile and Score rows start on what the game has for the character now.
+    void CrimRows(int w) {
+        const float s = CrimScore(w);
+        if (Feature* p = Find("crim.profile")) p->i = CrimPick(w);
+        if (Feature* sc = Find("crim.score"); sc && std::isfinite(s)) sc->i = static_cast<int>(std::lround(CrimClamp(s)));
+    }
     void CrimRelock(int w) {
         if (!k01_.crimLocked[w]) return;
         k01_.crimScore[w] = CrimScore(w);
@@ -6673,33 +6703,23 @@ private:
             Notify(b);
         });
         // Criminal profile
-        ChoiceList(C::Misc, "crim.who", "Criminal profile of", {}, {"Jason", "Lucia"}, [](Ctx&, Feature&) {});
-        ChoiceList(C::Misc, "crim.profile", "Criminal profile", {}, {"Professional", "Hardened", "Violent", "Psycho", "Irredeemable"},
-                   [](Ctx&, Feature&) {});
+        // As Kerosene's menu: the rows start on what the game has now, and picking a profile applies it at once.
+        ChoiceList(C::Misc, "crim.who", "Criminal profile of", {}, {"Jason", "Lucia"}, [this](Ctx&, Feature& f) { CrimRows(f.i == 1 ? 1 : 0); });
+        ChoiceList(C::Misc, "crim.profile", "Criminal profile", {"_0x4FA3A918D3A62600", "_0x6FD083FFCF8D1155", "_0xB99BA0E3611EFFBB",
+                                                                 "_0x8E7E5529D775CC9F", "_0xDBC5FD94E329B1B7"},
+                   {"Professional", "Hardened", "Violent", "Psycho", "Irredeemable"}, [this](Ctx&, Feature&) { CrimApply(); });
         Action(C::Misc, "crim.apply", "Apply criminal profile", {"_0x4FA3A918D3A62600", "_0x6FD083FFCF8D1155", "_0xB99BA0E3611EFFBB",
                                                                 "_0x8E7E5529D775CC9F", "_0xDBC5FD94E329B1B7"},
-               [this](Ctx&, Feature&) {
-                   const int w = Find("crim.who")->i == 1 ? 1 : 0, idx = Find("crim.profile")->i;
-                   if (idx == 4) CrimSetCond(w, 3);
-                   else {
-                       if (CrimCond(w) != 0) CrimSetCond(w, 0);
-                       CrimSetScore(w, kCrimScore[idx < 0 || idx > 3 ? 0 : idx]);
-                   }
-                   CrimRelock(w);
-                   const int now = CrimPick(w);
-                   char b[160];
-                   std::snprintf(b, sizeof(b), "trainer: criminal: %s -> %s: reads %s, score %.1f, condition %d", w ? "Lucia" : "Jason",
-                                 CrimName(idx), CrimName(now), CrimScore(w), CrimCond(w));
-                   Log(b);
-                   Notify(now == idx ? std::string(w ? "Lucia" : "Jason") + " is now " + CrimName(idx)
-                                     : std::string("The profile didn't change (the game reports ") + CrimName(now) + ")");
-               });
+               [this](Ctx&, Feature&) { CrimApply(); });
+        Action(C::Misc, "crim.read", "Read criminal profile from the game", {"_0xDBC5FD94E329B1B7", "_0x6FD083FFCF8D1155", "_0x8E7E5529D775CC9F"},
+               [this](Ctx&, Feature&) { CrimRows(Find("crim.who")->i == 1 ? 1 : 0); });
         Int(C::Misc, "crim.score", "Criminal score (-100 to 10)", {"_0x4FA3A918D3A62600", "_0x8E7E5529D775CC9F", "_0xB99BA0E3611EFFBB"},
             0, -100, 10, 5, [this](Ctx&, Feature& f) {
                 const int w = Find("crim.who")->i == 1 ? 1 : 0;
                 if (CrimCond(w) == 3) CrimSetCond(w, 0);
                 CrimSetScore(w, static_cast<float>(f.i));
                 CrimRelock(w);
+                if (Feature* p = Find("crim.profile")) p->i = CrimPick(w);  // Kerosene's applyScore: the list follows
             });
         Toggle(C::Misc, "crim.lock", "Lock criminal profile", {"_0xDBC5FD94E329B1B7", "_0x8E7E5529D775CC9F"}, Hold::None,
                [this](Ctx&, Feature& f) {
@@ -6977,6 +6997,254 @@ private:
         Action(C::Misc, "preset.drive", "Preset: Drive (car god mode, auto repair, police ignore you)", {}, [this](Ctx&, Feature&) { ApplyPreset(0); });
         Action(C::Misc, "preset.chaos", "Preset: Chaos (riot, explosive ammo, no reload)", {}, [this](Ctx&, Feature&) { ApplyPreset(1); });
         Action(C::Misc, "preset.calm", "Preset: Calm (turns those off)", {}, [this](Ctx&, Feature&) { ApplyPreset(2); });
+    }
+    // ---- Ports 2 (2026-12-11): lightbar (keiranross, GPL-3.0), ViceNativeELS (paulohenriquekavasouza, MIT) and
+    // Open All Interiors V1 (AvixWinner, GPL-3.0). Their own native calls and steps, run from Chiev's tick.
+    // lightbar.luau with its defaults (lights_only on, police_only off, stick_blip off): siren tap 1 lights only,
+    // tap 2 lights and siren, tap 3 off; the stick's up half is held back from the siren.
+    static constexpr std::uint32_t kInputVehMoveUd = 0x8A81C00Cu, kInputVehMoveUpOnly = 0xDEBD7EF6u, kInputVehMoveDownOnly = 0x16D73E1Du;
+    Ref lbCar_{};
+    int lbStage_ = 0, lbRestoring_ = 0;
+    std::uint32_t lbFrames_ = 0;
+    static bool EmergencyCar(const Ref& v) {
+        if (AU::_0x1A222320871FDED3(v)) return true;                  // _IS_LAW_ENFORCEMENT_VEHICLE
+        return shvi::nativedb::VEHICLE::_0xB9A1D69F41F0839E(v) == 18;  // GET_VEHICLE_CLASS: emergency
+    }
+    Ref DrivenEmergencyCar(const Ctx& c) {
+        if (!c.inVehicle || !Valid(c.veh)) return Ref{};
+        if (!Same(A::GET_PED_IN_VEHICLE_SEAT(c.veh, -1), c.ped)) return Ref{};
+        return EmergencyCar(c.veh) ? c.veh : Ref{};
+    }
+    void LightbarStage(int n, const char* why) {
+        static const char* kNames[] = {"off", "lights only", "lights and siren"};
+        lbStage_ = n;
+        Log(std::string("trainer: lightbar: stage ") + kNames[n] + " (" + why + ")");
+    }
+    void StepLightbar(const Ctx& c, bool on) {
+        if (!on) {
+            if (Valid(lbCar_) && A::DOES_ENTITY_EXIST(lbCar_) && lbStage_ == 0) A::SET_VEHICLE_HAS_MUTED_SIRENS(lbCar_, false);
+            lbCar_ = Ref{};
+            return;
+        }
+        ++lbFrames_;
+        const Ref now = DrivenEmergencyCar(c);
+        if (Valid(lbCar_) && !Same(now, lbCar_)) {  // out: lights off gives the car its siren back
+            if (A::DOES_ENTITY_EXIST(lbCar_) && lbStage_ == 0) A::SET_VEHICLE_HAS_MUTED_SIRENS(lbCar_, false);
+            lbCar_ = Ref{};
+            lbRestoring_ = 0;
+        }
+        if (Valid(now)) {  // hold_stick
+            const bool down = A::GET_CONTROL_NORMAL(0, kInputVehMoveDownOnly) > 0.3f;
+            if (!down) A::DISABLE_CONTROL_ACTION(0, kInputVehMoveUd, false);
+            if (A::GET_CONTROL_NORMAL(0, kInputVehMoveUpOnly) > 0.1f) shvi::nativedb::PED::_0xDD8467BEF78551EA(0, kInputVehMoveUd);
+        }
+        if (Valid(now) && !Valid(lbCar_)) {  // get_in
+            lbCar_ = now;
+            lbRestoring_ = 0;
+            if (A::IS_VEHICLE_SIREN_ON(now)) lbStage_ = A::IS_VEHICLE_SIREN_AUDIO_ON(now) ? 2 : 1;
+            else { lbStage_ = 0; A::SET_VEHICLE_HAS_MUTED_SIRENS(now, true); }
+            return;
+        }
+        if (!Valid(lbCar_)) return;
+        const Ref h = lbCar_;
+        const bool lit = A::IS_VEHICLE_SIREN_ON(h);
+        if (lbRestoring_ > 0) {
+            if (lit) lbRestoring_ = 0;
+            else if (--lbRestoring_ == 0) { A::SET_VEHICLE_HAS_MUTED_SIRENS(h, true); LightbarStage(0, "the lights didn't come back on"); }
+            return;
+        }
+        if (lbStage_ == 0) {
+            if (lit) { A::SET_VEHICLE_HAS_MUTED_SIRENS(h, true); LightbarStage(1, "tap 1"); }
+        } else if (lbStage_ == 1) {
+            if (!lit) {
+                A::SET_VEHICLE_HAS_MUTED_SIRENS(h, false);
+                shvi::nativedb::VEHICLE::_0x1B9107B9A2DDFF65(h, true);  // _SET_VEHICLE_SPECIAL_LIGHTS
+                lbRestoring_ = 3;
+                LightbarStage(2, "tap 2");
+            } else if (lbFrames_ % 30 == 0 && A::IS_VEHICLE_SIREN_AUDIO_ON(h)) {
+                A::SET_VEHICLE_HAS_MUTED_SIRENS(h, true);
+            }
+        } else if (!lit) {
+            A::SET_VEHICLE_HAS_MUTED_SIRENS(h, true);
+            LightbarStage(0, "tap 3");
+        }
+    }
+    // ViceNativeELS run(): lights only, siren sound, next pattern, blip. Its tones, horn and stuck-light clearing
+    // patch or call game code at fixed addresses and are not ported.
+    static constexpr std::uint32_t kElsPatterns[6] = {0, 0x4033CB99u, 0xD3E033B7u, 0x30A142F2u, 0x4B149EA1u, 0x27C96086u};
+    Ref elsCar_{};
+    bool elsMuted_ = false;
+    int elsPattern_ = 1;
+    unsigned elsAvail_ = 0;
+    std::uint32_t elsBlipAt_ = 0;
+    unsigned ElsPatterns(const Ref& v) {
+        unsigned m = 0;
+        for (int p = 1; p <= 4; ++p)
+            if (AU::_0xFC9D0AD97D30A03C(v, static_cast<std::int32_t>(kElsPatterns[p]))) m |= 1u << p;
+        return m;
+    }
+    void ElsSetOn(const Ref& v, bool on) {
+        A::SET_VEHICLE_HAS_MUTED_SIRENS(v, elsMuted_);
+        shvi::nativedb::VEHICLE::_0x1B9107B9A2DDFF65(v, on);
+        if (on && elsPattern_ != 1) A::_SET_EMERGENCY_VEHICLE_SIREN_STATE(v, elsPattern_, 0, 0);
+    }
+    bool ElsCar(const Ctx& c, Ref& v) {
+        if (!c.inVehicle || !Valid(c.veh)) { Notify("Get in a police or emergency vehicle first."); return false; }
+        v = c.veh;
+        if (!Same(v, elsCar_)) {
+            elsCar_ = v;
+            elsMuted_ = false;
+            elsPattern_ = 1;
+            elsBlipAt_ = 0;
+            elsAvail_ = ElsPatterns(v);
+            if (elsAvail_) while (elsPattern_ < 4 && !(elsAvail_ & (1u << elsPattern_))) ++elsPattern_;
+        }
+        if (!elsAvail_) elsAvail_ = ElsPatterns(v);  // a preset can add the lightbar after you got in
+        if (!elsAvail_) { Notify("This vehicle has no lightbar."); return false; }
+        if (A::IS_VEHICLE_SIREN_ON(v)) elsMuted_ = !A::IS_VEHICLE_SIREN_AUDIO_ON(v);
+        return true;
+    }
+    void ElsRun(Ctx& c, int cmd) {
+        Ref v;
+        if (!ElsCar(c, v)) return;
+        const bool on = A::IS_VEHICLE_SIREN_ON(v);
+        if (cmd == 0) {  // lights only, or everything off
+            if (on) ElsSetOn(v, false);
+            else { elsMuted_ = true; ElsSetOn(v, true); }
+        } else if (cmd == 1) {  // the sound: on with the lights, or muted / unmuted
+            if (!on) { elsMuted_ = false; ElsSetOn(v, true); }
+            else { elsMuted_ = !elsMuted_; A::SET_VEHICLE_HAS_MUTED_SIRENS(v, elsMuted_); }
+        } else if (cmd == 2) {  // the next pattern this car has
+            for (int i = 0; i < 5; ++i) {
+                elsPattern_ = elsPattern_ % 4 + 1;
+                if (elsAvail_ & (1u << elsPattern_)) break;
+            }
+            if (A::IS_VEHICLE_SIREN_ON(v)) A::_SET_EMERGENCY_VEHICLE_SIREN_STATE(v, elsPattern_, 0, 0);
+            Notify("Light pattern " + std::to_string(elsPattern_));
+        } else if (cmd == 3 && !elsBlipAt_ && on) {  // a blip: off, back on 150 ms later
+            ElsSetOn(v, false);
+            elsBlipAt_ = c.nowMs + 150;
+        }
+    }
+    void StepEls(const Ctx& c) {
+        if (elsBlipAt_ && c.nowMs >= elsBlipAt_) {
+            elsBlipAt_ = 0;
+            if (Valid(elsCar_) && A::DOES_ENTITY_EXIST(elsCar_)) ElsSetOn(elsCar_, true);
+        }
+    }
+    // Open All Interiors: weapons indoors, the story's "unavailable" flag cleared on 733 places, doors unlocked as you
+    // walk up, and teleports into 961 named interiors (pinned in memory until you're in).
+    std::size_t oaiNext_ = 0;
+    std::uint32_t oaiPassAt_ = 0, oaiDoorsAt_ = 0;
+    struct OaiGo { std::uint32_t until = 0, nextAt = 0; float x = 0, y = 0, z = 0; std::int32_t interior = 0; int tries = 0; bool ready = false; };
+    OaiGo oaiGo_;
+    std::vector<std::int32_t> oaiPinned_;
+    void StepOaiWeapons(const Ctx& c) {
+        if (shvi::nativedb::WEAPON::_0x1DCC2C16FEAFF6BF(c.ped, 0)) AU::_0xF3EC1BE581569450(c.ped, false);
+    }
+    void StepOaiPlaces(const Ctx& c, bool on) {
+        if (!on) { oaiNext_ = 0; return; }
+        if (oaiNext_ == 0 && c.nowMs < oaiPassAt_) return;  // a pass every 20 s, 40 places a tick
+        const std::size_t last = std::min(oaiNext_ + 40, std::size(kOaiPlaces));
+        for (std::size_t i = oaiNext_; i < last; ++i) AU::_0x4FE6BB85FEA33ED6(static_cast<std::int32_t>(kOaiPlaces[i]), false);
+        if (last >= std::size(kOaiPlaces)) { oaiNext_ = 0; oaiPassAt_ = c.nowMs + 20000; }
+        else oaiNext_ = last;
+    }
+    void StepOaiDoors(const Ctx& c) {
+        if (c.nowMs < oaiDoorsAt_) return;
+        oaiDoorsAt_ = c.nowMs + 1000;
+        for (const Ref& e : Nearby(c, SHVI_ENTITY_OBJECT, 12.0f, true)) {
+            if (!AU::_0xB462B7D1CCF5FD3E(e)) continue;  // _IS_PROP_A_DOOR
+            const std::uint64_t door = AU::_0x00D31BCE46639701(e);  // _GET_DOOR_FROM_ENTITY
+            if (!door) continue;
+            AU::_0x1DE879FD25AF2169(door, 0);  // _SET_DOOR_LOCK_STATE 0
+            AU::_0x0D3F1ADC72DBF7CB(door, static_cast<std::int32_t>(0xB2B8414Bu));  // _SET_DOOR_ACCESS_TYPE unlocked
+        }
+    }
+    void OaiPin(std::int32_t id) {
+        if (std::find(oaiPinned_.begin(), oaiPinned_.end(), id) != oaiPinned_.end()) return;
+        A::PIN_INTERIOR_IN_MEMORY(id);
+        AU::_0x7A3440DE25F038B4(id, 1);  // SET_INTERIOR_ACTIVE
+        oaiPinned_.push_back(id);
+    }
+    void OaiUnpinOthers(std::int32_t keep) {
+        for (std::int32_t id : oaiPinned_)
+            if (id != keep) A::UNPIN_INTERIOR(id);
+        oaiPinned_.erase(std::remove_if(oaiPinned_.begin(), oaiPinned_.end(), [keep](std::int32_t id) { return id != keep; }), oaiPinned_.end());
+    }
+    void OaiStart(const Ctx& c, float x, float y, float z) {
+        oaiGo_ = OaiGo{};
+        oaiGo_.x = x; oaiGo_.y = y; oaiGo_.z = z;
+        oaiGo_.until = c.nowMs + 12000;
+        A::REQUEST_COLLISION_AT_COORD(V(x, y, z));
+        A::SET_ENTITY_COORDS(c.ped, V(x, y, z), false, false, false, false, -1.0f);
+    }
+    void OaiTeleport(Ctx& c, int i) {
+        if (i < 0 || i >= static_cast<int>(std::size(kOaiInteriors))) return;
+        const OaiInterior& it = kOaiInteriors[i];
+        oaiTry_ = i;
+        oaiSecond_ = false;
+        OaiStart(c, it.x, it.y, it.z + 1.0f);
+        Notify(std::string("Going into ") + it.name + ".");
+    }
+    int oaiTry_ = -1;
+    bool oaiSecond_ = false;
+    void StepOaiGo(const Ctx& c) {  // go_to(): hold the player there until the interior is ready (up to 12 s)
+        if (!oaiGo_.until || c.nowMs < oaiGo_.nextAt) return;
+        oaiGo_.nextAt = c.nowMs + 250;
+        ++oaiGo_.tries;
+        const Vec3 p = V(oaiGo_.x, oaiGo_.y, oaiGo_.z);
+        A::REQUEST_COLLISION_AT_COORD(p);
+        if (!oaiGo_.interior) {
+            oaiGo_.interior = A::GET_INTERIOR_AT_COORDS(p);
+            if (oaiGo_.interior) { OaiPin(oaiGo_.interior); OaiUnpinOthers(oaiGo_.interior); }
+        }
+        if (oaiGo_.interior && !oaiGo_.ready) oaiGo_.ready = A::IS_INTERIOR_READY(oaiGo_.interior);
+        A::SET_ENTITY_COORDS(c.ped, p, false, false, false, false, -1.0f);
+        const bool done = (oaiGo_.ready && oaiGo_.tries >= 6) || (!oaiGo_.interior && oaiGo_.tries >= 12) || c.nowMs > oaiGo_.until;
+        if (!done) return;
+        oaiGo_.until = 0;
+        const Vec3 me = A::GET_ENTITY_COORDS(c.ped, true);
+        const bool inside = A::GET_INTERIOR_AT_COORDS(V(me.x, me.y, me.z + 0.5f)) != 0;
+        if (!inside && !oaiSecond_ && oaiTry_ >= 0) {  // enter_interior(): the middle of its rooms next
+            const OaiInterior& it = kOaiInteriors[oaiTry_];
+            oaiSecond_ = true;
+            if (std::fabs(it.bx) + std::fabs(it.by) > 1.5f) { OaiStart(c, it.x + it.bx, it.y + it.by, it.z + 1.0f); return; }
+        }
+        Log(std::string("trainer: interiors: ") + (inside ? "inside" : "not inside an interior") + " after the teleport");
+        if (!inside) Notify("Couldn't get inside: you're at its entrance.");
+    }
+    static std::vector<std::string> OaiNames() {
+        std::vector<std::string> v;
+        for (const auto& it : kOaiInteriors) v.emplace_back(it.name);
+        return v;
+    }
+    void AddPorts2() {
+        using C = Category;
+        Toggle(C::Vehicle, "veh.sirenstages", "Siren in stages (tap: lights, siren, off)",
+               {"IS_VEHICLE_SIREN_ON", "IS_VEHICLE_SIREN_AUDIO_ON", "SET_VEHICLE_HAS_MUTED_SIRENS", "_0x1B9107B9A2DDFF65",
+                "_0x1A222320871FDED3", "_0xB9A1D69F41F0839E", "GET_CONTROL_NORMAL", "DISABLE_CONTROL_ACTION", "_0xDD8467BEF78551EA"},
+               Hold::Frame, [this](Ctx& c, Feature& f) { StepLightbar(c, f.on); }).guess = true;
+        const std::vector<const char*> els = {"IS_VEHICLE_SIREN_ON", "IS_VEHICLE_SIREN_AUDIO_ON", "SET_VEHICLE_HAS_MUTED_SIRENS",
+                                              "_0x1B9107B9A2DDFF65", "_SET_EMERGENCY_VEHICLE_SIREN_STATE", "_0xFC9D0AD97D30A03C"};
+        Action(C::Vehicle, "veh.elslights", "Emergency lights on / off (silent)", els, [this](Ctx& c, Feature&) { ElsRun(c, 0); }).guess = true;
+        Action(C::Vehicle, "veh.elssiren", "Siren sound on / off", els, [this](Ctx& c, Feature&) { ElsRun(c, 1); }).guess = true;
+        Action(C::Vehicle, "veh.elspattern", "Next light pattern", els, [this](Ctx& c, Feature&) { ElsRun(c, 2); }).guess = true;
+        Action(C::Vehicle, "veh.elsblip", "Siren blip", els, [this](Ctx& c, Feature&) { ElsRun(c, 3); }).guess = true;
+        Toggle(C::Weapons, "weapon.indoors", "Weapons usable indoors", {"_0x1DCC2C16FEAFF6BF", "_0xF3EC1BE581569450"}, Hold::Frame,
+               [this](Ctx& c, Feature& f) { if (f.on) StepOaiWeapons(c); }).guess = true;
+        Toggle(C::World, "world.openplaces", "Unlock all story places (733)", {"_0x4FE6BB85FEA33ED6"}, Hold::Frame,
+               [this](Ctx& c, Feature& f) { StepOaiPlaces(c, f.on); }).guess = true;
+        Toggle(C::World, "world.opendoors", "Unlock doors as you walk up", {"_0xB462B7D1CCF5FD3E", "_0x00D31BCE46639701",
+               "_0x1DE879FD25AF2169", "_0x0D3F1ADC72DBF7CB"}, Hold::Frame, [this](Ctx& c, Feature& f) { if (f.on) StepOaiDoors(c); }).guess = true;
+        ChoiceList(C::Teleport, "tp.interior", "Interior", {}, OaiNames(), [](Ctx&, Feature&) {});
+        Action(C::Teleport, "tp.gointerior", "Go inside", {"REQUEST_COLLISION_AT_COORD", "GET_INTERIOR_AT_COORDS", "PIN_INTERIOR_IN_MEMORY",
+               "IS_INTERIOR_READY", "UNPIN_INTERIOR", "_0x7A3440DE25F038B4"},
+               [this](Ctx& c, Feature&) { OaiTeleport(c, Find("tp.interior")->i); }).guess = true;
+    }
+    void StepPorts2(const Ctx& c) {
+        StepEls(c);
+        StepOaiGo(c);
     }
     void StepRetry() {
         if (!retry_.active || ctx_.nowMs < retry_.next || !Valid(ctx_.ped)) return;
@@ -7960,6 +8228,7 @@ private:
                [this](Ctx&, Feature&) { StartGive(kBodyArmour, 1, false); });
         AddKerosene0101();
         AddPorts();
+        AddPorts2();
 
         Action(C::Misc, "skip.cutscene", "Skip cutscene", {"VI_SKIP_CUTSCENES", "VI_CUTSCENES_PLAYING"}, [this](Ctx&, Feature&) {
             const int n = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_SKIP_CUTSCENES"));
