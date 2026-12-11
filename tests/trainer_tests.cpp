@@ -281,6 +281,28 @@ void TestTeleportMovesTheVehicleWhenDriving() {
     CHECK(c->args[2] == PackXY(10.0f, 20.0f) && c->args[3] == F(30.0f));
 }
 
+// The engine teleport takes the car along: its "keep vehicle" flag is on only in a car, and the heading is the car's.
+void TestEngineTeleportKeepsTheCar() {
+    Fixture fx;
+    g_results[H("IS_WAYPOINT_ACTIVE")] = {1};
+    g_results[H("_GET_WAYPOINT_COORDS")] = {PackXY(100.0f, -200.0f), F(0.0f)};
+    g_results[H("GET_ENTITY_COORDS")] = {PackXY(1.0f, 2.0f), F(44.0f)};
+    g_results[H("GET_PLAYER_INDEX")] = {7};
+    fx.t.Activate("tp.waypoint");
+    const Call* e = Last("START_PLAYER_TELEPORT");
+    CHECK(e && e->args.size() == 10 && e->args[4] == 0);  // on foot
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    fx.Frame();
+    CHECK(fx.t.Context().inVehicle);
+    g_results[H("IS_PLAYER_TELEPORT_ACTIVE")] = {0};
+    fx.Frame(300);
+    fx.t.Activate("tp.waypoint");
+    e = Last("START_PLAYER_TELEPORT");
+    CHECK(e && e->args.size() == 10 && e->args[4] == 1);  // in a car: the car comes too
+    const Call* h = Last("GET_ENTITY_HEADING");
+    CHECK(h && h->args.size() >= 2 && h->args[0] == kVeh.lo && h->args[1] == kVeh.hi);
+}
+
 void TestWaypoint() {
     Fixture fx;
     g_results[H("IS_WAYPOINT_ACTIVE")] = {0};
@@ -1448,6 +1470,7 @@ int main() {
     std::printf("> TestVehicleFeaturesNeedAVehicle\n"); TestVehicleFeaturesNeedAVehicle();
     std::printf("> TestTeleportMovesTheVehicleWhenDriving\n"); TestTeleportMovesTheVehicleWhenDriving();
     std::printf("> TestWaypoint\n"); TestWaypoint();
+    std::printf("> TestEngineTeleportKeepsTheCar\n"); TestEngineTeleportKeepsTheCar();
     std::printf("> TestTimeAndWeather\n"); TestTimeAndWeather();
     std::printf("> TestWorldUsesNearbyEntitiesOnly\n"); TestWorldUsesNearbyEntitiesOnly();
     std::printf("> TestPedCashBlocked\n"); TestPedCashBlocked();
