@@ -9,6 +9,11 @@
 </p>
 
 <p align="center">
+  🌐 <b><a href="https://chiev.chiefos.fun">chiev.chiefos.fun</a></b>: mods, downloads and the community hub ·
+  🚀 Want a launcher too? <a href="https://github.com/Lechefdev/chiev-launcher">Chiev Launcher</a> (separate, optional)
+</p>
+
+<p align="center">
   <img alt="status" src="https://img.shields.io/badge/status-v0.6.0%20early%20access-orange">
   <img alt="scope" src="https://img.shields.io/badge/scope-story%20mode%20only-green">
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
