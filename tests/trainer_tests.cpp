@@ -1435,8 +1435,110 @@ void TestAutoDriveNeedsDriver() {
     CHECK(Count("TASK_VEHICLE_DRIVE_TO_COORD") == before);
 }
 
+// Car editor: the car's categories are read when the player gets in, each row fits its parts live (the one fitted
+// before taken off first), Stock takes it off, and nothing is fitted once the player has left that car.
+void TestCarEditor() {
+    using trainer::Trainer;
+    // every known category name hashes to its value, and no value is listed twice
+    {
+        int bad = 0;
+        std::set<std::uint32_t> seen;
+        for (const auto& p : trainer::kPartNames) {
+            if (trainer::HashName32(p.name) != p.hash || !seen.insert(p.hash).second) ++bad;
+        }
+        CHECK(bad == 0);
+        CHECK(seen.size() == std::size(trainer::kPartNames));
+    }
+    CHECK(Trainer::PrettyPart("bumper_f") == "Bumper front");
+    CHECK(Trainer::PrettyPart("lights_rims_rear") == "Lights rims rear");
+    CHECK(Trainer::PartGroup("stickers_headlight") == "Lights");
+    CHECK(Trainer::PartGroup("calipers_front") == "Wheels and brakes");
+    CHECK(Trainer::PartGroup("engine_wear") == "Wear and dirt");
+    CHECK(Trainer::PartGroup("bumper_r") == "Body");
+    CHECK(Trainer::PartGroup("") == "Not named yet");
+    CHECK(Trainer::PartGroup("Headlights") == "Lights");  // the garage's display names have capitals
+    CHECK(Trainer::PartGroup("Underglow Front") == "Lights");
+    CHECK(Trainer::PartGroup("Window Tints") == "Body");
+    CHECK(Trainer::PartGroup("Steering Wheel") == "Interior");
+
+    Fixture fx;
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    g_results[H("VI_VEHICLE_MOD_LIST")] = {2};  // two categories, two parts each (the fake host writes no hashes: 0)
+    fx.Frame(600);
+    CHECK(Count("VI_VEHICLE_MOD_LIST") == 0);  // not read while the editor is not open
+
+    shvi::ui::Menu first("VI TRAINER");
+    fx.t.BuildMenu(first);
+    for (const auto& it : first.Root().Items())
+        if (it.label == "Vehicles")
+            for (const auto& v : it.page->Items())
+                if (v.label == "Car editor" && !v.page->Items().empty()) v.page->Items()[0].onSelect();  // "Read this car again"
+    CHECK(Count("VI_VEHICLE_MOD_LIST") == 3);  // the categories, then each one's parts
+
+    shvi::ui::Menu menu("VI TRAINER");
+    fx.t.BuildMenu(menu);
+    const shvi::ui::Page* veh = nullptr;
+    const shvi::ui::Page* ed = nullptr;
+    for (const auto& it : menu.Root().Items())
+        if (it.label == "Vehicles") veh = it.page;
+    CHECK(veh != nullptr);
+    if (!veh) return;
+    for (const auto& it : veh->Items())
+        if (it.label == "Car editor") ed = it.page;
+    CHECK(ed != nullptr);
+    if (!ed) return;
+    std::vector<const shvi::ui::Item*> rows;
+    const shvi::ui::Page* unnamed = nullptr;  // the fake host's categories have no name: on their own page
+    for (const auto& it : ed->Items()) {
+        if (it.kind == shvi::ui::Item::Choice) rows.push_back(&it);
+        if (it.kind == shvi::ui::Item::Submenu && it.label.rfind("Categories not named yet", 0) == 0) unnamed = it.page;
+    }
+    CHECK(rows.empty() && unnamed != nullptr);
+    if (unnamed)
+        for (const auto& it : unnamed->Items())
+            if (it.kind == shvi::ui::Item::Choice) rows.push_back(&it);
+    CHECK(rows.size() == 2);
+    if (rows.empty()) return;
+    const shvi::ui::Item& row = *rows[0];
+    CHECK(row.options.size() == 3 && row.options[0] == "Stock");
+    CHECK(row.options[1] == "Part 1/2");  // no name for the part (hash 0 in the fake host)
+
+    *row.ival = 1;
+    row.onSelect();
+    CHECK(Count("_0xF8D9720AB9633C40") == 1 && Count("_0xBAF45734DD937C4E") == 0);
+    CHECK(Count("VI_VEHICLE_APPLY_VARIATION") == 1);
+    *row.ival = 2;
+    row.onSelect();
+    CHECK(Count("_0xBAF45734DD937C4E") == 1 && Count("_0xF8D9720AB9633C40") == 2);
+    *row.ival = 0;
+    row.onSelect();
+    CHECK(Count("_0xBAF45734DD937C4E") == 2 && Count("_0xF8D9720AB9633C40") == 2);
+
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {0, 0};  // got out
+    fx.Frame(600);
+    *row.ival = 1;
+    row.onSelect();
+    CHECK(Count("_0xF8D9720AB9633C40") == 2);  // not fitted on a car the player is not in
+
+    // a car with more than 256 categories (seen in game): each list that does not fit is read again, whole
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    g_results[H("VI_VEHICLE_MOD_LIST")] = {300};
+    fx.Frame(600);
+    const int before = Count("VI_VEHICLE_MOD_LIST");
+    shvi::ui::Menu third("VI TRAINER");
+    fx.t.BuildMenu(third);
+    for (const auto& it : third.Root().Items())
+        if (it.label == "Vehicles")
+            for (const auto& v : it.page->Items())
+                if (v.label == "Car editor" && !v.page->Items().empty()) v.page->Items()[0].onSelect();
+    CHECK(Count("VI_VEHICLE_MOD_LIST") - before == 2 + 300 * 2);
+    const Call* big = Last("VI_VEHICLE_MOD_LIST");
+    CHECK(big && big->args.size() >= 5 && big->args[4] == 300);  // the second read has room for all 300
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the tests that ran
+    std::printf("> TestCarEditor\n"); TestCarEditor();
     std::printf("> TestMetaTable\n"); TestMetaTable();
     std::printf("> TestEveryNeedIsANamedNative\n"); TestEveryNeedIsANamedNative();
     std::printf("> TestNothingBoundMeansNothingCalled\n"); TestNothingBoundMeansNothingCalled();
