@@ -188,8 +188,9 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
 - [Menyoo DX12](https://github.com/joeplenty) (via FRO Trainer): the wardrobe, tattoo, bag and place catalogues.
 - [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT): becoming another person, the 1,424 animations, the car spawner,
   first person, snow, clothes in place, police car versions the full weather list; from 0.10.1: reveal map,
-  focus, wanted lock, relationship, criminal profile, no key needed, fuel and play as nearest NPC.
-- [WorldSmith Trainer VI](https://gitlab.com/WorldSmithVI/WorldSmithTrainerVI) (GPL-3.0-or-later): flying car, teleport gun, into the nearest train.
+  focus, wanted lock, relationship, criminal profile, no key needed, fuel and play as nearest NPC; from 0.11.0: super jump,
+  grip, auto drive, remember menu values and key bindings with Ctrl, Shift or Alt.
+- [WorldSmith Trainer VI](https://gitlab.com/WorldSmithVI/WorldSmithTrainerVI) (GPL-3.0-or-later): flying car, teleport gun, into the nearest train, the quick menu.
 - [larp-trainer](https://github.com/Yoshi-233/larp-trainer) by Yoshi-233 (GPL-3.0): hunger and fatigue, gym sets, clear police attention, stamina lock.
 - [Palmline](https://github.com/Raxu14/palmline) by Raxu14 (GPL-3.0): the Drive, Chaos and Calm presets.
 - [lightbar](https://github.com/keiranross/lightbar) by keiranross (GPL-3.0): the siren in stages.

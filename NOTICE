@@ -83,9 +83,17 @@ Other credits
   (mzaawy #49: the widened range at image + 0x0A94B7A8), Criminal Profile,
   No Key Needed (Gamen0ut #54), Refuel and Infinite Fuel, and Play as Nearest
   NPC (woxa99 #20), in samples/trainer/trainer.hpp.
+  From Kerosene 0.11.0 (v0.7.2): Super Jump with its height and Jump Forward
+  (src/player.cpp, Gamen0ut #67), Grip (src/vehicles.cpp downforce, Gamen0ut
+  #71), Auto Drive's driving styles, road-node target, arrival, moved
+  waypoint and take-over (src/autodrive.cpp, akarakalp #94), Remember Options
+  (#59) and Key Bindings with Ctrl, Shift or Alt (#109), in
+  samples/trainer/trainer.hpp.
   WorldSmith Trainer VI (https://gitlab.com/WorldSmithVI/WorldSmithTrainerVI,
   GPL-3.0-or-later): the flying car (src/flycar.rs), the teleport gun and
-  sitting in a hit vehicle (src/weapons.rs), and into the nearest train.
+  sitting in a hit vehicle (src/weapons.rs), and into the nearest train;
+  v0.7.2: the quick menu (one key or controller combination opens the menu
+  on Favourites, WorldSmith #63).
   larp-trainer (Yoshi-233, https://github.com/Yoshi-233/larp-trainer,
   GPL-3.0): hunger and fatigue (ped attributes 9 and 10), logging bench press
   and treadmill sets, clearing police attention (faction crimes), and

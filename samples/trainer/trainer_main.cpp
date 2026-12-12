@@ -506,6 +506,7 @@ void ScriptMain(void*) {
         t.SetShviDir(shviDir);
         t.SetSettingsFile(shviDir + "trainer_settings.txt");
         t.SetModsFile(shviDir + "trainer_mods.txt");
+        t.SetOptionsFile(shviDir + "trainer_options.txt");
         g_input.SetExtraOpenKey(t.settings.menuKey);
 #if defined(_WIN32)
         keyhide::g_extraKey.store(t.settings.menuKey, std::memory_order_relaxed);
@@ -647,6 +648,15 @@ void ScriptMain(void*) {
 #else
         t.Hotkeys(nullptr, padNow, menu->IsOpen(), false);
 #endif
+        if (t.TakeQuickOpen()) {  // Favourites > Quick menu: the menu opens on the Favourites page
+            const auto& items = menu->Root().Items();
+            for (std::size_t i = 0; i < items.size(); ++i)
+                if (items[i].page == t.FavouritesPage()) {
+                    menu->RestorePath({static_cast<int>(i), 0});
+                    break;
+                }
+            menu->SetOpen(true);
+        }
         if (padInput.AnyHeld()) lastPad = NowMs();
 #if defined(_WIN32)
         if (const int sony = xpad.sony.TakeFound())

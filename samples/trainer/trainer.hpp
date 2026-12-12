@@ -39,6 +39,7 @@
 #include <cstring>
 #include <ctime>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -814,6 +815,8 @@ struct Settings {
     std::uint32_t menuKey = 0;       // a second key that opens the menu besides F4 (trainer_settings.txt menu_key);
                                      // 0 none. For laptops where F4 is a media key.
     std::string language = "en";     // Settings > Language: en, fr, es, pt, zh, ar (shvi\lang\<code>.txt)
+    int quickKey = 0, quickMod = 0, quickPad = 0;  // Favourites > Quick menu: KeyChoices / ModChoices / PadChoices (0 none)
+    bool rememberValues = true;      // Settings > Remember menu values: sliders and lists kept (trainer_options.txt)
 };
 
 class Trainer {
@@ -2758,28 +2761,27 @@ public:
         // position it gives no task). Around: the wander task behind _TASK_VEHICLE_DRIVE_TO_POINT_2 (driver, vehicle,
         // speed, 0.0, style); the table's types are wrong for it, so the cells are passed as Menyoo passes them. Style
         // 786603 is Menyoo's default.
-        Int(C::Vehicle, "veh.apspeed", "Autopilot speed (m/s)", {}, 28, 12, 85, 4, [](Ctx&, Feature&) {});
-        Action(C::Vehicle, "veh.apwaypoint", "Autopilot: drive to the map waypoint",
-               {"TASK_VEHICLE_MISSION_COORS_TARGET", "IS_WAYPOINT_ACTIVE", "_GET_WAYPOINT_COORDS", "GET_ENTITY_COORDS"},
-               [this](Ctx& c, Feature&) {
-                   if (!c.inVehicle) { Notify("Get in a vehicle first."); return; }
-                   if (!A::IS_WAYPOINT_ACTIVE()) { Notify("Set a map waypoint first."); return; }
-                   Vec3 w = A::_GET_WAYPOINT_COORDS();
-                   if (w.z == 0.0f) w.z = A::GET_ENTITY_COORDS(c.ped, true).z;
-                   A::TASK_VEHICLE_MISSION_COORS_TARGET(c.ped, c.veh, w, 4, static_cast<float>(Find("veh.apspeed")->i), 786603u, 6.0f,
-                                                        12.0f, false);
-                   Notify("Autopilot: driving to the waypoint.");
-               }).guess = true;
-        Action(C::Vehicle, "veh.apwander", "Autopilot: drive around", {"_TASK_VEHICLE_DRIVE_TO_POINT_2"}, [this](Ctx& c, Feature&) {
-            if (!c.inVehicle) { Notify("Get in a vehicle first."); return; }
-            shvi::invoke<void>(shvi::sdk::EngineHash("_TASK_VEHICLE_DRIVE_TO_POINT_2"), c.ped.lo, c.ped.hi, c.veh.lo, c.veh.hi,
-                               static_cast<float>(Find("veh.apspeed")->i), 0.0f, 786603);
-            Notify("Autopilot: driving around.");
-        }).guess = true;
+        // v0.7.2: Kerosene 0.11.0's Auto Drive (MIT; akarakalp's pull request #94) watches the drive: it stops on arrival
+        // (the last stretch slowed), follows a moved waypoint, gives the wheel back on a driving key, the left stick or a
+        // trigger, and ends when the player leaves the driver's seat. A car goes to the road node nearest the waypoint.
+        // Speed in km/h and four driving styles (GTA V's flags, as Kerosene has them).
+        Int(C::Vehicle, "veh.apspeed", "Auto drive speed (km/h)", {}, 90, 30, 200, 10, [this](Ctx&, Feature&) { AutoDriveRetask(); });
+        ChoiceList(C::Vehicle, "veh.apstyle", "Auto drive style", {},
+                   {"Calm (obeys traffic)", "Fast (avoids traffic)", "Aggressive (rushed)", "Off-road (shortest way)"},
+                   [this](Ctx&, Feature&) { AutoDriveRetask(); });
+        Action(C::Vehicle, "veh.apwaypoint", "Auto drive to the map waypoint",
+               {"IS_WAYPOINT_ACTIVE", "_GET_WAYPOINT_COORDS", "GET_ENTITY_COORDS", "GET_PED_IN_VEHICLE_SEAT", "CLEAR_PED_TASKS",
+                "GET_ENTITY_SPEED"},
+               [this](Ctx& c, Feature&) { AutoDriveStart(c, false); });
+        Action(C::Vehicle, "veh.apwander", "Auto drive: cruise around", {"_TASK_VEHICLE_DRIVE_TO_POINT_2", "GET_PED_IN_VEHICLE_SEAT", "CLEAR_PED_TASKS"},
+               [this](Ctx& c, Feature&) { AutoDriveStart(c, true); });
         Toggle(C::Vehicle, "veh.speedo", "Speedometer", {"GET_ENTITY_SPEED"}, Hold::None, [](Ctx&, Feature&) {});
         ChoiceList(C::Vehicle, "veh.speedounit", "Speedometer unit", {}, {"km/h", "mph"}, [](Ctx&, Feature&) {});
-        Action(C::Vehicle, "veh.apstop", "Autopilot: stop", {"CLEAR_PED_TASKS"},
-               [](Ctx& c, Feature&) { A::CLEAR_PED_TASKS(c.ped, true, true); }).guess = true;
+        Action(C::Vehicle, "veh.apstop", "Auto drive: stop", {"CLEAR_PED_TASKS"},
+               [this](Ctx& c, Feature&) {
+                   if (autoDrive_.on) AutoDriveEnd("Auto drive stopped");
+                   else A::CLEAR_PED_TASKS(c.ped, false, false);
+               });
         // World > Nearby.
         Action(C::World, "world.restrain", "Handcuff the nearest pedestrian", {"SET_ENABLE_HANDCUFFS", "SET_ENABLE_BOUND_ANKLES",
                                                                                "FREEZE_ENTITY_POSITION", "TASK_HANDS_UP", "IS_PED_HUMAN",
@@ -3447,6 +3449,7 @@ public:
         StepReplace(now);
         StepKeepMine(now);
         StepEngineTeleport(now);
+        StepAutoDrive(ctx_);
     }
 
     // SHVI_RADIO_LOG=1: logs the player's radio station and whether they are in a vehicle when either
@@ -3490,6 +3493,7 @@ public:
     bool Activate(Feature& f) {
         const bool r = ActivateNow(f);
         if (f.kind == Kind::Toggle && Remembered(f.id)) SaveMods();
+        if (f.kind == Kind::Int || f.kind == Kind::Float || f.kind == Kind::Choice) SaveValue(f);
         return r;
     }
     bool ActivateNow(Feature& f) {
@@ -3583,7 +3587,7 @@ public:
             {C::Player, "Fun", {"player.superpunch", "player.launch", "player.skydive", "player.shockwave", "player.forcefield"}},
             {C::Money, "Wallet and bank", {"money.amount", "money.give", "money.fill", "money.keepfull", "money.nolimit", "money.show",
                   "money.bankstep", "money.bankadd", "money.banktake", "money.lockcash", "money.lockbank", "money.armour"}},
-            {C::Player, "Super powers", {"player.strength", "player.fly"}},
+            {C::Player, "Super powers", {"player.superjump", "player.jumpheight", "player.jumpforward", "player.strength", "player.fly"}},
             {C::Npcs, "Become someone", {"player.becomeas", "player.becomenear", "player.playnpc", "player.becomestory"}},
             {C::Appearance, "Outfits", {"player.outfitread", "player.outfitsave", "player.outfitscan", "player.outfits",
                   "player.outfitwear", "player.outfitnext", "player.outfitprev", "player.outfitjason", "player.outfitjasonwear", "player.outfitlucia",
@@ -3626,11 +3630,11 @@ public:
                   "veh.interiorlighton", "veh.interiorlightoff", "veh.siren", "veh.alarm", "veh.locks", "veh.opendoors",
                   "veh.closedoors", "veh.breakdoors"}},
             {C::Vehicle, "Lights and siren (lightbar, ViceNativeELS)", {"veh.sirenstages", "veh.elslights", "veh.elssiren", "veh.elspattern", "veh.elsblip"}},
-            {C::Vehicle, "Autopilot", {"veh.apspeed", "veh.apwaypoint", "veh.apwander", "veh.apstop"}},
+            {C::Vehicle, "Auto drive (Kerosene)", {"veh.apwaypoint", "veh.apwander", "veh.apstop", "veh.apspeed", "veh.apstyle"}},
             {C::Vehicle, "Speedometer", {"veh.speedo", "veh.speedounit"}},
             {C::Vehicle, "Personal vehicle", {"veh.jasonpersonal"}},
             {C::Tuning, "Performance", {"veh.maxengine", "veh.maxbrakes", "veh.maxgearbox", "veh.maxsuspension", "veh.power",
-                  "veh.maxspeed", "veh.steerbias", "veh.tyresproof"}},
+                  "veh.maxspeed", "veh.steerbias", "veh.tyresproof", "veh.grip"}},
             {C::Tuning, "Parts", {"veh.modcat", "veh.modlist", "veh.moditem", "veh.modfit", "veh.modremove"}},
             {C::Tuning, "Paint and neon", {"veh.paintprimary", "veh.paintsecondary", "veh.paint", "veh.neon", "veh.neoncolour"}},
             {C::Tuning, "Extras", {"veh.extra", "veh.extraon", "veh.extraoff"}},
@@ -4029,6 +4033,8 @@ public:
             .Hint("Off: the numpad only moves. On: letters and digits search the list (and may move you).")
             .Toggle("Remember my mods", &settings.rememberMods, [this] { SaveSettings(); })
             .Hint("On: god mode, never wanted, infinite ammo and the like switch back on by themselves 5 s after the game loads.")
+            .Toggle("Remember menu values", &settings.rememberValues, [this] { SaveSettings(); })
+            .Hint("On: the sliders and lists you change (run speed, jump height, grip, auto drive speed...) keep their value next time.")
             .Int("Re-apply interval (ms)", &settings.reapplyMs, 100, 5000, 50)
             .Hint("How often held toggles are applied again")
             .Toggle("Status line", &settings.showStatus, [this] { SaveSettings(); })
@@ -5335,6 +5341,8 @@ private:
     std::string favFile_;
     std::string settingsFile_;
     std::string modsFile_;                 // trainer_mods.txt (Remember my mods)
+    std::string optionsFile_;              // trainer_options.txt (Remember menu values)
+    std::map<std::string, long long> savedValues_;
     std::vector<std::string> savedMods_;   // its ids, until they are restored
     bool restored_ = false;                // the restore has run (or was skipped) this session
     std::uint32_t pedSince_ = 0;           // when the player first had a character, for the restore's delay
@@ -5472,6 +5480,10 @@ public:
             else if (std::sscanf(line, "spawn_limit %d", &v) == 1 && v >= 2 && v <= 50) settings.spawnLimit = v;
             else if (std::sscanf(line, "show_experimental %d", &v) == 1) settings.showExperimental = v != 0;
             else if (std::sscanf(line, "sidebar_ui %d", &v) == 1) settings.sidebarUi = v != 0;
+            else if (std::sscanf(line, "quick_key %d", &v) == 1) settings.quickKey = std::clamp(v, 0, static_cast<int>(KeyChoices().size()) - 1);
+            else if (std::sscanf(line, "quick_mod %d", &v) == 1) settings.quickMod = std::clamp(v, 0, 3);
+            else if (std::sscanf(line, "quick_pad %d", &v) == 1) settings.quickPad = std::clamp(v, 0, static_cast<int>(PadChoices().size()) - 1);
+            else if (std::sscanf(line, "remember_values %d", &v) == 1) settings.rememberValues = v != 0;
             else if (char key[16] = {}; std::sscanf(line, "menu_key %15s", key) == 1) settings.menuKey = MenuKeyCode(key);
             else {
                 char code[16] = {};
@@ -5568,12 +5580,59 @@ public:
         if (!restored_) savedMods_ = on;
     }
     const std::vector<std::string>& SavedMods() const { return savedMods_; }
+    // Remember menu values (Kerosene 0.11.0's Remember Options): every slider and list the player changes is kept in
+    // shvi\trainer_options.txt ("id value", floats in thousandths so no locale's decimal comma gets in the way) and put
+    // back with Remember my mods, kRestoreDelayMs after the player is in the game. Only the value is put back: nothing
+    // runs (a switched-on toggle that reads it, or a held slider such as Run speed or Grip, then uses it).
+    // Pickers of lists that are read from the game or the player's files are left out: their order can change.
+    static bool ValueKept(const Feature& f) {
+        if (f.kind == Kind::Choice && !f.options.empty() && f.options.size() > 64) return false;  // a long game list
+        static const char* const kNot[] = {"spawn.model", "tp.place", "tp.interior", "tp.slot", "player.outfits", "player.wardlist",
+                                           "player.warditem", "player.tatlist", "player.looks", "veh.modlist", "veh.moditem"};
+        for (const char* n : kNot)
+            if (f.id == n) return false;
+        return true;
+    }
+    void SetOptionsFile(std::string path) {
+        optionsFile_ = std::move(path);
+        savedValues_.clear();
+        std::FILE* f = optionsFile_.empty() ? nullptr : std::fopen(optionsFile_.c_str(), "r");
+        if (!f) return;
+        char line[160], id[128];
+        long long v = 0;
+        while (std::fgets(line, sizeof(line), f))
+            if (line[0] != '#' && std::sscanf(line, "%127s %lld", id, &v) == 2) savedValues_[id] = v;
+        std::fclose(f);
+    }
+    void SaveValue(const Feature& f) {
+        if (optionsFile_.empty() || !settings.rememberValues || !ValueKept(f)) return;
+        savedValues_[f.id] = f.kind == Kind::Float ? static_cast<long long>(std::llround(static_cast<double>(f.f) * 1000.0)) : f.i;
+        std::FILE* out = std::fopen(optionsFile_.c_str(), "w");
+        if (!out) return;
+        std::fputs("# Chiev VI: menu values put back when the game starts (Settings > Remember menu values)\n", out);
+        for (const auto& [id, v] : savedValues_) std::fprintf(out, "%s %lld\n", id.c_str(), v);
+        std::fclose(out);
+    }
+    int RestoreValues() {
+        int n = 0;
+        for (const auto& [id, v] : savedValues_) {
+            Feature* f = Find(id);
+            if (!f || !ValueKept(*f)) continue;
+            if (f->kind == Kind::Float) f->f = std::clamp(static_cast<float>(static_cast<double>(v) / 1000.0), f->fmin, f->fmax);
+            else if (f->kind == Kind::Int) f->i = std::clamp(static_cast<int>(v), f->imin, f->imax);
+            else if (f->kind == Kind::Choice && !f->options.empty()) f->i = std::clamp(static_cast<int>(v), 0, static_cast<int>(f->options.size()) - 1);
+            else continue;
+            ++n;
+        }
+        return n;
+    }
     void StepRestoreMods() {
         if (restored_) return;
         if (!Valid(ctx_.ped)) { pedSince_ = 0; return; }
         if (!pedSince_) pedSince_ = ctx_.nowMs ? ctx_.nowMs : 1;
         if (ctx_.nowMs - pedSince_ < kRestoreDelayMs) return;
         restored_ = true;
+        if (settings.rememberValues && RestoreValues()) Log("trainer: Remember menu values: " + std::to_string(savedValues_.size()) + " values put back");
         if (!settings.rememberMods) return;
         int n = 0;
         for (const auto& id : savedMods_) {
@@ -5599,6 +5658,8 @@ public:
         std::fprintf(f, "show_experimental %d\n", settings.showExperimental ? 1 : 0);
         std::fprintf(f, "sidebar_ui %d\n", settings.sidebarUi ? 1 : 0);
         std::fprintf(f, "controller %d\n", settings.pad);
+        std::fprintf(f, "quick_key %d\nquick_mod %d\nquick_pad %d\n", settings.quickKey, settings.quickMod, settings.quickPad);
+        std::fprintf(f, "remember_values %d\n", settings.rememberValues ? 1 : 0);
         std::fprintf(f, "# menu_key: a second key that opens the menu besides F4: F1 F2 F3 F6 F7 F11 F12 Insert Home End\n"
                         "# PageUp PageDown Pause (larp uses F5, F8, F9 and F10). none: F4 only.\nmenu_key %s\n",
                      settings.menuKey ? MenuKeyName(settings.menuKey) : "none");
@@ -8259,6 +8320,30 @@ private:
                {"VI_PLAYER_TELEPORT", "SET_ENTITY_VELOCITY", "GET_ENTITY_COORDS", "GET_GAMEPLAY_CAM_ROT", "DOES_ENTITY_EXIST"},
                Hold::Frame, [this](Ctx& c, Feature& f) { ApplyFly(c, f.on); })
             .tick = [this](Ctx& c, Feature&) { StepFly(c); };
+        // Super Jump (Kerosene 0.11.0, MIT; Gamen0ut's pull request #67): the game's own jump (Space, or the pad's jump
+        // button) goes up to Jump height, keeping the run; no hurt and no ragdoll until a second after landing.
+        Toggle(C::Player, "player.superjump", "Super jump",
+               {"IS_PED_JUMPING", "IS_PED_ON_FOOT", "IS_ENTITY_IN_AIR", "IS_PED_FALLING", "SET_ENTITY_VELOCITY",
+                "APPLY_FORCE_TO_ENTITY", "GET_ENTITY_SPEED_VECTOR", "GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR",
+                "SET_ENTITY_INVINCIBLE", "SET_PED_CAN_RAGDOLL", "CLEAR_PED_TASKS_IMMEDIATELY"},
+               Hold::Frame, [this](Ctx&, Feature& f) {
+                   if (!f.on) SuperJumpEnd();
+                   Notify(f.on ? "Super jump: on (jump as usual: up to " + std::to_string(Find("player.jumpheight")->i) + " m)"
+                               : "Super jump: off");
+               })
+            .tick = [this](Ctx& c, Feature&) { StepSuperJump(c); };
+        Int(C::Player, "player.jumpheight", "Super jump height (m)", {}, 10, 2, 50, 1, [](Ctx&, Feature&) {});
+        Toggle(C::Player, "player.jumpforward", "Super jump forward (45 degrees)", {}, Hold::None, [](Ctx&, Feature&) {});
+        // Grip (Kerosene 0.11.0, MIT; Gamen0ut's pull request #71): a downforce on the car you drive, 1x (stock) to 5x.
+        {
+            Feature& g = Float(C::Tuning, "veh.grip", "Grip (downforce)", {"APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS", "GET_ENTITY_SPEED",
+                               "IS_ENTITY_IN_AIR", "GET_ENTITY_UPRIGHT_VALUE", "IS_ENTITY_IN_WATER", "GET_PED_IN_VEHICLE_SEAT"},
+                               1.0f, 1.0f, 5.0f, 0.5f, [this](Ctx&, Feature& f) {
+                                   Notify(f.f <= 1.01f ? "Grip: stock" : "Grip: " + std::to_string(static_cast<int>(f.f * 10.0f + 0.5f) / 10) + "." +
+                                          std::to_string(static_cast<int>(f.f * 10.0f + 0.5f) % 10) + "x");
+                               });
+            g.tick = [this](Ctx& c, Feature& f) { StepGrip(c, f.f); };
+        }
         // Reveal Map (Kerosene 0.10.1, Kyuhl #48): the game's one fog map. Can't be undone, so it asks for a second press.
         Action(C::World, "world.revealmap", "Reveal the whole map (press twice)", {"SET_MINIMAP_FOW_REVEAL_COORDINATE"},
                [this](Ctx&, Feature&) {
@@ -10248,6 +10333,350 @@ private:
         shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_PLAYER_TELEPORT"), at.x + nx * 0.34f, at.y + ny * 0.34f, at.z, 0.0f, false);
         A::SET_ENTITY_VELOCITY(c.ped, V(nx * 14.0f, ny * 14.0f, 0.0f));
     }
+    // ---- Super Jump (Kerosene 0.11.0, MIT; Gamen0ut's pull request #67, tuned in game on 1.0.2.1 under larp). No
+    // super-jump native in this build, so the jump is the game's own and is shaped: for the first 0.12 s in the air the
+    // upward speed is set to what reaches the height (sqrt(2 g h)); after that the game ignores a velocity write and pulls
+    // a jumping ped down at about 3 g, so each frame a capped push (APPLY_FORCE_TO_ENTITY) adds what is missing from a
+    // normal-gravity flight, and the run along the ground. Against a wall the push along the ground stops; a fast fall is
+    // slowed to 12 m/s for the last metres, and a touchdown from 3.5 m or more clears the high-fall tasks at once.
+    static constexpr float kJumpG = 9.81f, kJumpLift = 0.12f, kJumpSafeFall = 15.0f, kJumpLand = 12.0f;
+    static constexpr float kJumpP = 0.8f, kJumpI = 2.0f, kJumpIGround = 4.0f, kJumpMax = 20.0f;
+    struct SuperJumpState {
+        Ref ped{};
+        bool active = false, lifted = false, carry = false, touched = false, readyAgain = false, havePrev = false;
+        float inAir = 0, landed = 0, hx = 0, hy = 0, topZ = 0, up = 0, flight = 0, ix = 0, iy = 0, iz = 0, dx = 0, dy = 0;
+        int blocked = 0;
+        Vec3 last{}, prevV{};
+    } sj_{};
+    void SuperJumpProtect(const Ref& p, bool on) {
+        if (on) {
+            A::SET_ENTITY_INVINCIBLE(p, true);
+            if (exists_("SET_ENTITY_CAN_BE_DAMAGED")) A::SET_ENTITY_CAN_BE_DAMAGED(p, false);
+            Ctx c = ctx_;
+            c.ped = p;
+            HoldUp(c);
+            return;
+        }
+        if (!FeatureOn("player.god")) A::SET_ENTITY_INVINCIBLE(p, false);
+        if (!FeatureOn("player.nodamage") && exists_("SET_ENTITY_CAN_BE_DAMAGED")) A::SET_ENTITY_CAN_BE_DAMAGED(p, true);
+        if (!FeatureOn("player.noragdoll")) LetRagdoll(p);
+    }
+    void SuperJumpEnd() {
+        if (sj_.active && Valid(sj_.ped) && exists_("DOES_ENTITY_EXIST") && A::DOES_ENTITY_EXIST(sj_.ped)) SuperJumpProtect(sj_.ped, false);
+        sj_.active = sj_.lifted = false;
+    }
+    bool SuperJumpTakenOver(const Ctx& c) {
+        return c.inVehicle || NoclipOn() || FeatureOn("player.freeze") || !A::IS_PED_ON_FOOT(c.ped) ||
+               (exists_("IS_PED_DEAD_OR_DYING") && A::IS_PED_DEAD_OR_DYING(c.ped, true));
+    }
+    void SuperJumpStart(const Ctx& c) {
+        SuperJumpState& j = sj_;
+        j.active = true;
+        j.lifted = j.carry = j.touched = j.readyAgain = false;
+        j.inAir = j.landed = j.hx = j.hy = 0;
+        j.blocked = 0;
+        const Vec3 v0 = SpeedVector(c.ped);
+        const float h0 = std::hypot(v0.x, v0.y);
+        const Vec3 fw = A::GET_ENTITY_FORWARD_VECTOR(c.ped);
+        const float hf = std::max(0.001f, std::hypot(fw.x, fw.y));
+        j.dx = h0 > 1.0f ? v0.x / h0 : fw.x / hf;
+        j.dy = h0 > 1.0f ? v0.y / h0 : fw.y / hf;
+        j.last = A::GET_ENTITY_COORDS(c.ped, true);
+        j.topZ = j.last.z;
+        SuperJumpProtect(c.ped, true);
+    }
+    void StepSuperJump(Ctx& c) {
+        SuperJumpState& j = sj_;
+        if (!Same(c.ped, j.ped)) { SuperJumpEnd(); j = SuperJumpState{}; j.ped = c.ped; }
+        const float dt = std::clamp(c.dt, 0.0f, 0.1f);
+        if (!j.active) {  // one native a frame until a jump starts
+            if (c.inVehicle || !A::IS_PED_JUMPING(c.ped)) return;
+            if (!A::IS_PED_ON_FOOT(c.ped) || (exists_("IS_PED_SWIMMING") && A::IS_PED_SWIMMING(c.ped)) ||
+                (exists_("IS_PED_CLIMBING") && A::IS_PED_CLIMBING(c.ped)) || (exists_("IS_PED_RAGDOLL") && A::IS_PED_RAGDOLL(c.ped)) ||
+                NoclipOn() || FeatureOn("player.freeze"))
+                return;
+            SuperJumpStart(c);
+        }
+        if (SuperJumpTakenOver(c)) { SuperJumpEnd(); return; }
+        const bool air = A::IS_ENTITY_IN_AIR(c.ped) || A::IS_PED_FALLING(c.ped);
+        HoldUp(c);  // every frame of the jump: the landing must not knock the player down
+        const float height = static_cast<float>(std::max(1, Find("player.jumpheight")->i));
+        if (!j.lifted) {
+            if (!air) {
+                if (!A::IS_PED_JUMPING(c.ped)) SuperJumpEnd();  // never left the ground
+                return;
+            }
+            j.inAir += dt;
+            const Vec3 v = SpeedVector(c.ped);
+            const float up = std::sqrt(2.0f * kJumpG * height);
+            if (FeatureOn("player.jumpforward")) {  // 45 degrees: as fast forward as up
+                j.hx = j.dx * up;
+                j.hy = j.dy * up;
+                A::SET_ENTITY_VELOCITY(c.ped, V(j.hx, j.hy, std::max(v.z, up)));
+            } else {
+                if (v.z < up) A::SET_ENTITY_VELOCITY(c.ped, V(v.x, v.y, up));
+                if (std::hypot(v.x, v.y) > std::hypot(j.hx, j.hy)) { j.hx = v.x; j.hy = v.y; }
+            }
+            if (j.inAir >= kJumpLift) {
+                j.lifted = true;
+                j.carry = std::hypot(j.hx, j.hy) > 0.5f;
+                j.up = up;
+                j.flight = j.ix = j.iy = j.iz = 0;
+                j.havePrev = false;
+            }
+            return;
+        }
+        const Vec3 at = A::GET_ENTITY_COORDS(c.ped, true);
+        if (air && !j.touched) {
+            j.landed = 0;
+            j.topZ = std::max(j.topZ, at.z);
+            Vec3 v = SpeedVector(c.ped);
+            j.flight += dt;
+            if (j.carry) {
+                const float want = std::hypot(j.hx, j.hy) * dt, moved = std::hypot(at.x - j.last.x, at.y - j.last.y);
+                j.blocked = (want > 0.02f && moved < want / 3.0f) ? j.blocked + 1 : 0;
+                if (j.blocked >= 6) j.carry = false;  // against a wall
+            }
+            Vec3 m = v;  // the game's reading flips every other frame: two are averaged
+            if (j.havePrev) { m.x = 0.5f * (v.x + j.prevV.x); m.y = 0.5f * (v.y + j.prevV.y); m.z = 0.5f * (v.z + j.prevV.z); }
+            j.prevV = v;
+            j.havePrev = true;
+            const float ex = j.carry ? j.hx - m.x : 0.0f, ey = j.carry ? j.hy - m.y : 0.0f;
+            const float ez = v.z < -kJumpSafeFall ? 0.0f : (j.up - kJumpG * j.flight) - m.z;
+            auto cap = [](float x) { return std::clamp(x, -kJumpMax, kJumpMax); };
+            j.ix = j.carry ? cap(j.ix + ex * dt) : 0.0f;
+            j.iy = j.carry ? cap(j.iy + ey * dt) : 0.0f;
+            j.iz = cap(j.iz + ez * dt);
+            const float fx = cap(kJumpP * ex + kJumpIGround * j.ix), fy = cap(kJumpP * ey + kJumpIGround * j.iy);
+            const float fz = cap(kJumpP * ez + kJumpI * j.iz);
+            A::APPLY_FORCE_TO_ENTITY(c.ped, 1, V(fx, fy, fz), V(0, 0, 0), 0, false, true, true, false, true);
+            if (v.z < -kJumpSafeFall) {
+                float gz = 0;
+                if (GroundZ(at.x, at.y, at.z, &gz) && at.z - gz < std::max(4.0f, -v.z * 0.25f) && at.z > gz - 1.0f)
+                    A::SET_ENTITY_VELOCITY(c.ped, V(v.x, v.y, -kJumpLand));
+            }
+            j.last = at;
+            return;
+        }
+        j.last = at;
+        if (air) return;  // a bounce after touchdown: still protected, nothing pushed
+        j.touched = true;
+        if (!A::IS_PED_JUMPING(c.ped)) j.readyAgain = true;
+        else if (j.readyAgain) { SuperJumpStart(c); return; }  // jumped again within the landing's second
+        if (j.landed == 0.0f && j.topZ - at.z >= 3.5f) {  // touchdown from high up: no high-fall flailing
+            A::CLEAR_PED_TASKS_IMMEDIATELY(c.ped, false, false);
+            A::SET_ENTITY_VELOCITY(c.ped, V(0, 0, 0));
+            j.topZ = at.z;
+        }
+        j.landed += dt;
+        if (j.landed >= 1.0f) SuperJumpEnd();
+    }
+
+    // ---- Grip (Kerosene 0.11.0, MIT; Gamen0ut's pull request #71). This build has no per-vehicle grip or downforce, so
+    // while the player drives a road vehicle on the ground, it is pushed along its own down axis by (Grip - 1) x g per
+    // second, building with speed (full from 20 m/s) as a car's aero does. Nothing in the air, in water, tipped past
+    // about 70 degrees, on boats, aircraft or trains, or while the game's clock stands (paused).
+    std::int32_t gripMs_ = -1;
+    ModelKey gripModel_ = 0;
+    bool gripRoad_ = false;
+    void StepGrip(const Ctx& c, float grip) {
+        grip = std::clamp(grip, 1.0f, 5.0f);
+        if (grip <= 1.01f || !c.inVehicle) { gripMs_ = -1; return; }
+        const std::int32_t ms = exists_("GET_GAME_TIMER") ? A::GET_GAME_TIMER() : static_cast<std::int32_t>(c.nowMs);
+        const std::int32_t step = gripMs_ < 0 ? 0 : ms - gripMs_;
+        gripMs_ = ms;
+        if (step <= 0 || step > 250) return;
+        if (!Same(A::GET_PED_IN_VEHICLE_SEAT(c.veh, -1), c.ped) || NoclipOn()) return;
+        const float k = std::min(1.0f, A::GET_ENTITY_SPEED(c.veh) / 20.0f);
+        if (k * 20.0f < 1.0f) return;
+        if (A::IS_ENTITY_IN_AIR(c.veh) || A::GET_ENTITY_UPRIGHT_VALUE(c.veh) < 0.35f || A::IS_ENTITY_IN_WATER(c.veh)) return;
+        const ModelKey m = ModelOf(c.veh);
+        if (m != gripModel_) {
+            gripModel_ = m;
+            gripRoad_ = !(exists_("IS_THIS_MODEL_A_BOAT") && ModelQuery("IS_THIS_MODEL_A_BOAT", m)) &&
+                        !(exists_("IS_THIS_MODEL_A_HELI") && ModelQuery("IS_THIS_MODEL_A_HELI", m)) &&
+                        !(exists_("IS_THIS_MODEL_A_PLANE") && ModelQuery("IS_THIS_MODEL_A_PLANE", m)) &&
+                        !(exists_("IS_THIS_MODEL_A_TRAIN") && ModelQuery("IS_THIS_MODEL_A_TRAIN", m));
+        }
+        if (!gripRoad_) return;
+        const float dt = std::min(0.1f, static_cast<float>(step) / 1000.0f);
+        A::APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS(c.veh, 1, V(0, 0, -(grip - 1.0f) * kJumpG * k * k * dt), false, true, true, false);
+    }
+
+    // ---- Auto drive (Kerosene 0.11.0, MIT; akarakalp's pull request #94): the game's driver AI drives the player's
+    // vehicle; the menu watches it (see veh.apwaypoint).
+    struct DriveStyle { int flags; float aggression; bool road; };
+    static constexpr DriveStyle kDriveStyles[] = {
+        {786603, 0.0f, true},                                   // calm: stops at lights, keeps its lane
+        {786468, 0.5f, true},                                   // fast: overtakes, ignores lights
+        {1074528293 | 256 | 512 | 2097152, 1.0f, true},         // aggressive: cuts through, dirt tracks too
+        {786468 | 256 | 512 | 2097152 | 4194304, 1.0f, false},  // off-road: straight at it
+    };
+    struct AutoDrive {
+        bool on = false, wander = false, slow = false, stopping = false;
+        Ref car{};
+        Vec3 wp{}, dest{};
+        std::uint32_t since = 0, next = 0, stillSince = 0, stopUntil = 0;
+        int retries = 0;
+    } autoDrive_{};
+    const DriveStyle& AutoDriveStyle() {
+        const Feature* f = Find("veh.apstyle");
+        return kDriveStyles[std::clamp(f ? f->i : 0, 0, 3)];
+    }
+    float AutoDriveSpeed() {
+        const Feature* f = Find("veh.apspeed");
+        int kmh = f ? f->i : 90;
+        if (autoDrive_.slow) kmh = std::min(kmh, 40);
+        return static_cast<float>(kmh) / 3.6f;
+    }
+    static float FlatDist(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.y - b.y); }
+    Vec3 RoadNear(const Vec3& wp, float carZ) {
+        if (!AutoDriveStyle().road || !exists_("GET_CLOSEST_VEHICLE_NODE_WITH_HEADING")) return wp;
+        Vec3 best = wp;
+        float bestD = 120.0f;
+        for (float z : {wp.z, carZ}) {
+            alignas(16) float pos[8] = {}, hdg[4] = {};
+            if (!A::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(V(wp.x, wp.y, z), shvi_p2u(pos), shvi_p2u(hdg), 1, 3.0f, false)) continue;
+            if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[2])) continue;
+            const Vec3 node = V(pos[0], pos[1], pos[2]);
+            if (const float d = FlatDist(node, wp); d < bestD) { bestD = d; best = node; }
+        }
+        return best;
+    }
+    bool WaypointNow(Vec3* out) {
+        if (!A::IS_WAYPOINT_ACTIVE()) return false;
+        *out = A::_GET_WAYPOINT_COORDS();
+        return std::isfinite(out->x) && std::isfinite(out->y) && (out->x != 0.0f || out->y != 0.0f);
+    }
+    void AutoDriveTask(const Ref& me, const Ref& v) {
+        const DriveStyle& s = AutoDriveStyle();
+        const float speed = AutoDriveSpeed();
+        if (exists_("SET_DRIVER_ABILITY")) A::SET_DRIVER_ABILITY(me, 1.0f);
+        if (exists_("SET_DRIVER_AGGRESSIVENESS")) A::SET_DRIVER_AGGRESSIVENESS(me, s.aggression);
+        if (autoDrive_.wander) {  // the wander task behind _TASK_VEHICLE_DRIVE_TO_POINT_2 (the cells as Menyoo passes them)
+            shvi::invoke<void>(shvi::sdk::EngineHash("_TASK_VEHICLE_DRIVE_TO_POINT_2"), me.lo, me.hi, v.lo, v.hi, speed, 0.0f, s.flags);
+        } else if (exists_("TASK_VEHICLE_DRIVE_TO_COORD")) {  // Kerosene's call
+            A::TASK_VEHICLE_DRIVE_TO_COORD(me, v, autoDrive_.dest, speed, 1, 0, s.flags, 7.5f, -1.0f);
+        } else {  // v0.7.1's call (TASK_VEHICLE_MISSION_COORS_TARGET, mission 4: go to)
+            A::TASK_VEHICLE_MISSION_COORS_TARGET(me, v, autoDrive_.dest, 4, speed, static_cast<std::uint32_t>(s.flags), 6.0f, 12.0f, false);
+        }
+        if (exists_("SET_DRIVE_TASK_DRIVING_STYLE")) A::SET_DRIVE_TASK_DRIVING_STYLE(me, static_cast<std::uint32_t>(s.flags));
+        if (exists_("SET_DRIVE_TASK_CRUISE_SPEED")) A::SET_DRIVE_TASK_CRUISE_SPEED(me, speed);
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: auto drive %s (%.0f, %.0f) at %.0f km/h, style %d", autoDrive_.wander ? "cruising" : "to",
+                      autoDrive_.dest.x, autoDrive_.dest.y, speed * 3.6f, s.flags);
+        Log(b);
+    }
+    void AutoDriveStart(Ctx& c, bool wander) {
+        if (!c.inVehicle || !Same(A::GET_PED_IN_VEHICLE_SEAT(c.veh, -1), c.ped)) { Notify("Get in the driver's seat first"); return; }
+        if (!wander && !exists_("TASK_VEHICLE_DRIVE_TO_COORD") && !exists_("TASK_VEHICLE_MISSION_COORS_TARGET")) {
+            Notify("Auto drive: not available in this game build");
+            return;
+        }
+        Vec3 wp{};
+        const Vec3 at = A::GET_ENTITY_COORDS(c.veh, true);
+        if (!wander) {
+            if (!WaypointNow(&wp)) { Notify("No waypoint set: put one on the map first"); return; }
+            if (wp.z == 0.0f) wp.z = at.z;
+            if (FlatDist(at, wp) < 15.0f) { Notify("You're already there"); return; }
+        }
+        if (autoDrive_.on) A::CLEAR_PED_TASKS(c.ped, false, false);
+        autoDrive_ = AutoDrive{};
+        autoDrive_.on = true;
+        autoDrive_.wander = wander;
+        autoDrive_.car = c.veh;
+        autoDrive_.wp = wp;
+        autoDrive_.dest = wander ? wp : RoadNear(wp, at.z);
+        autoDrive_.since = c.nowMs;
+        AutoDriveTask(c.ped, c.veh);
+        const int kmh = Find("veh.apspeed")->i;
+        if (wander) Notify("Cruise around: on (" + std::to_string(kmh) + " km/h). Drive yourself to take over");
+        else {
+            char b[160];
+            std::snprintf(b, sizeof(b), "Auto drive: on the way (%d km/h, %.1f km). Drive yourself to take over", kmh,
+                          FlatDist(at, autoDrive_.dest) / 1000.0f);
+            Notify(b);
+        }
+    }
+    void AutoDriveEnd(const char* why) {
+        if (!autoDrive_.on) return;
+        autoDrive_.on = false;
+        if (Valid(ctx_.ped)) A::CLEAR_PED_TASKS(ctx_.ped, false, false);  // not _IMMEDIATELY: that pulls you out of the seat
+        if (why && *why) Notify(why);
+    }
+    void AutoDriveRetask() {  // speed or style changed in the menu: at once while driving
+        if (!autoDrive_.on || autoDrive_.stopping || !ctx_.inVehicle || !Same(ctx_.veh, autoDrive_.car)) return;
+        AutoDriveTask(ctx_.ped, ctx_.veh);
+    }
+    void StepAutoDrive(const Ctx& c) {
+        AutoDrive& d = autoDrive_;
+        if (!d.on) return;
+        // the player's own keys, stick or triggers take over (not while the menu has them, nor in the first second)
+        const bool driving = std::fabs(noclipIn_.fwd) > 0.5f || std::fabs(noclipIn_.side) > 0.5f || std::fabs(noclipIn_.up) > 0.5f;
+        if (c.nowMs - d.since > 1000 && !menuOpen_ && driving) { AutoDriveEnd("Auto drive off: you're driving"); return; }
+        if (static_cast<std::int32_t>(c.nowMs - d.next) < 0) return;
+        d.next = c.nowMs + (d.stopping ? 100 : 250);
+        if (exists_("IS_PED_DEAD_OR_DYING") && A::IS_PED_DEAD_OR_DYING(c.ped, true)) { AutoDriveEnd(""); return; }
+        if (!c.inVehicle || !Same(c.veh, d.car) || !Same(A::GET_PED_IN_VEHICLE_SEAT(c.veh, -1), c.ped)) {
+            AutoDriveEnd("Auto drive off: you left the driver's seat");
+            return;
+        }
+        const float speed = A::GET_ENTITY_SPEED(c.veh);
+        if (d.stopping) {  // rolling to a stop at the end
+            if (speed < 1.0f || static_cast<std::int32_t>(c.nowMs - d.stopUntil) >= 0) {
+                if (exists_("SET_VEHICLE_FORWARD_SPEED")) A::SET_VEHICLE_FORWARD_SPEED(c.veh, 0.0f, false);
+                d.on = false;
+                Notify("Auto drive: you've arrived");
+                return;
+            }
+            if (exists_("SET_VEHICLE_FORWARD_SPEED")) A::SET_VEHICLE_FORWARD_SPEED(c.veh, speed * 0.75f, false);
+            return;
+        }
+        const Vec3 at = A::GET_ENTITY_COORDS(c.veh, true);
+        auto arrive = [&] {
+            A::CLEAR_PED_TASKS(c.ped, false, false);
+            d.stopping = true;
+            d.stopUntil = c.nowMs + 4000;
+        };
+        if (!d.wander) {
+            Vec3 wp{};
+            if (!WaypointNow(&wp)) {  // the game clears a waypoint the player reaches: near the end that is an arrival
+                if (std::min(FlatDist(at, d.dest), FlatDist(at, d.wp)) < 80.0f) arrive();
+                else AutoDriveEnd("Auto drive off: the waypoint was removed");
+                return;
+            }
+            if (FlatDist(wp, d.wp) > 25.0f) {  // a new waypoint: go there instead
+                if (wp.z == 0.0f) wp.z = at.z;
+                d.wp = wp;
+                d.dest = RoadNear(wp, at.z);
+                d.slow = false;
+                d.retries = 0;
+                d.stillSince = 0;
+                AutoDriveTask(c.ped, c.veh);
+                Notify("Auto drive: new waypoint");
+                return;
+            }
+            const float left = std::min(FlatDist(at, d.dest), FlatDist(at, d.wp));
+            if (left < 15.0f) { arrive(); return; }
+            if (!d.slow && left < 80.0f && Find("veh.apspeed")->i > 40) {  // the last stretch
+                d.slow = true;
+                if (exists_("SET_DRIVE_TASK_CRUISE_SPEED")) A::SET_DRIVE_TASK_CRUISE_SPEED(c.ped, AutoDriveSpeed());
+            }
+        }
+        // standing still a long time with somewhere to go: the task again, at most five times
+        if (speed < 0.5f) {
+            if (!d.stillSince) d.stillSince = c.nowMs;
+            const std::uint32_t wait = Find("veh.apstyle")->i == 0 ? 25000 : 8000;  // calm waits at lights
+            if (c.nowMs - d.stillSince > wait) {
+                if (++d.retries > 5) { AutoDriveEnd("Auto drive off: the car isn't moving (no road route?)"); return; }
+                d.stillSince = c.nowMs;
+                AutoDriveTask(c.ped, c.veh);
+            }
+        } else {
+            d.stillSince = 0;
+            if (speed > 5.0f) d.retries = 0;
+        }
+    }
     // Fly: on larp the game's walking overrides a ped's speed, so pushing the velocity (Z-ROX) only drifted the
     // player up. Fly moves by position like No-clip (one mover), but the player stays visible.
     void ApplyFly(Ctx& c, bool on) {
@@ -10760,7 +11189,13 @@ public:
             {"F12", 0x7B}, {"Insert", 0x2D}, {"Delete", 0x2E}, {"Home", 0x24}, {"End", 0x23}, {"Page Up", 0x21},
             {"Page Down", 0x22}, {"Numpad 1", 0x61}, {"Numpad 2", 0x62}, {"Numpad 3", 0x63}, {"Numpad 4", 0x64},
             {"Numpad 5", 0x65}, {"Numpad 6", 0x66}, {"Numpad 7", 0x67}, {"Numpad 8", 0x68}, {"Numpad 9", 0x69},
-            {"Numpad 0", 0x60}};
+            {"Numpad 0", 0x60},
+            // v0.7.2 (Kerosene 0.11.0's Key Bindings): letters and digits too, alone or with Ctrl, Shift or Alt
+            {"A", 'A'}, {"B", 'B'}, {"C", 'C'}, {"D", 'D'}, {"E", 'E'}, {"F", 'F'}, {"G", 'G'}, {"H", 'H'}, {"I", 'I'},
+            {"J", 'J'}, {"K", 'K'}, {"L", 'L'}, {"M", 'M'}, {"N", 'N'}, {"O", 'O'}, {"P", 'P'}, {"Q", 'Q'}, {"R", 'R'},
+            {"S", 'S'}, {"T", 'T'}, {"U", 'U'}, {"V", 'V'}, {"W", 'W'}, {"X", 'X'}, {"Y", 'Y'}, {"Z", 'Z'},
+            {"1", '1'}, {"2", '2'}, {"3", '3'}, {"4", '4'}, {"5", '5'}, {"6", '6'}, {"7", '7'}, {"8", '8'}, {"9", '9'},
+            {"0", '0'}};
         return k;
     }
     // XInput bits: D-pad up 0x1, down 0x2, left 0x4, right 0x8, LB 0x100, RB 0x200, A 0x1000, B 0x2000, X 0x4000, Y 0x8000.
@@ -10775,23 +11210,57 @@ public:
     }
     // From the plugin every frame: keyDown(vk) reads the keyboard, pad is the controller's buttons. Runs a favourite
     // whose key or combination was just pressed. Not while the menu is open (its keys drive the menu) or typing.
+    // A key with Ctrl, Shift or Alt held (Kerosene's Key Bindings: Alt+E). "None": as before for the F keys, Insert,
+    // Delete, Home, End, Page keys and the numpad (any modifier); a letter or digit alone needs Ctrl and Alt up, so E
+    // and Alt+E can be two bindings.
+    static const std::vector<std::string>& ModChoices() {
+        static const std::vector<std::string> m = {"None", "Ctrl", "Shift", "Alt"};
+        return m;
+    }
+    static bool KeyPressed(const std::function<bool(int)>& keyDown, int key, int mod) {
+        const int vk = KeyChoices()[static_cast<std::size_t>(std::clamp(key, 0, static_cast<int>(KeyChoices().size()) - 1))].code;
+        if (!vk || !keyDown || !keyDown(vk)) return false;
+        const bool ctrl = keyDown(0x11), shift = keyDown(0x10), alt = keyDown(0x12);
+        switch (mod) {
+            case 1: return ctrl && !alt;
+            case 2: return shift && !ctrl && !alt;
+            case 3: return alt && !ctrl;
+            default: return !((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) || (!ctrl && !alt);
+        }
+    }
+    static std::string KeyLabel(int key, int mod) {
+        const std::string k = KeyChoices()[static_cast<std::size_t>(std::clamp(key, 0, static_cast<int>(KeyChoices().size()) - 1))].name;
+        return mod > 0 && mod < static_cast<int>(ModChoices().size()) ? ModChoices()[static_cast<std::size_t>(mod)] + "+" + k : k;
+    }
     void Hotkeys(const std::function<bool(int)>& keyDown, std::uint16_t pad, bool menuOpen, bool typing) {
+        menuOpen_ = menuOpen;
         for (FavOption& o : favOptions_) {
-            const int vk = KeyChoices()[static_cast<std::size_t>(std::clamp(o.key, 0, static_cast<int>(KeyChoices().size()) - 1))].code;
             const int combo = PadChoices()[static_cast<std::size_t>(std::clamp(o.pad, 0, static_cast<int>(PadChoices().size()) - 1))].code;
-            const bool k = vk && keyDown && keyDown(vk);
+            const bool k = o.key && KeyPressed(keyDown, o.key, o.mod);
             const bool b = combo && (pad & combo) == combo;
             if (!menuOpen && !typing && ((k && !o.keyHeld) || (b && !o.padHeld))) RunFavOption(o.id);
             o.keyHeld = k;
             o.padHeld = b;
         }
+        // Quick menu (WorldSmith's, GPL-3.0): its own key or combination opens the menu on Favourites
+        const int qcombo = PadChoices()[static_cast<std::size_t>(std::clamp(settings.quickPad, 0, static_cast<int>(PadChoices().size()) - 1))].code;
+        const bool qk = settings.quickKey && KeyPressed(keyDown, settings.quickKey, settings.quickMod);
+        const bool qb = qcombo && (pad & qcombo) == qcombo;
+        if (!menuOpen && !typing && ((qk && !quickKeyHeld_) || (qb && !quickPadHeld_))) quickOpen_ = true;
+        quickKeyHeld_ = qk;
+        quickPadHeld_ = qb;
     }
+    // The quick menu's key was pressed: the plugin opens the menu on this page (once).
+    bool TakeQuickOpen() { const bool q = quickOpen_; quickOpen_ = false; return q; }
+    const shvi::ui::Page* FavouritesPage() const { return favOptPage_; }
 private:
     struct FavOption {
         std::string id;
         int key = 0, pad = 0;  // indexes into KeyChoices / PadChoices
+        int mod = 0;           // ModChoices: none, Ctrl, Shift, Alt
         bool keyHeld = false, padHeld = false;
     };
+    bool quickOpen_ = false, quickKeyHeld_ = false, quickPadHeld_ = false;
     std::list<FavOption> favOptions_;  // a list: the Hotkeys page points at each one's key and pad
     std::list<FavOption> favGrave_;    // removed ones stay alive (the menu may still point at them until it refills)
     shvi::ui::Page* favKeysPage_ = nullptr;
@@ -10831,7 +11300,7 @@ private:
         SaveFavOptions();
         favOptDirty_ = true;
         const Feature* f = Find(id);
-        Notify((f ? f->label : id) + ": added to Favourites (" + KeyChoices()[static_cast<std::size_t>(o.key)].name + ", " +
+        Notify((f ? f->label : id) + ": added to Favourites (" + KeyLabel(o.key, o.mod) + ", " +
                PadChoices()[static_cast<std::size_t>(o.pad)].name + ")");
     }
     void RemoveFavOption(const std::string& id) {
@@ -10844,8 +11313,8 @@ private:
         if (favOptionsFile_.empty()) return;
         std::FILE* f = std::fopen(favOptionsFile_.c_str(), "w");
         if (!f) return;
-        std::fprintf(f, "# Chiev VI favourite options: id, keyboard key, controller combination (indexes of the menu's lists)\n");
-        for (const FavOption& o : favOptions_) std::fprintf(f, "%s %d %d\n", o.id.c_str(), o.key, o.pad);
+        std::fprintf(f, "# Chiev VI favourite options: id, keyboard key, controller combination, key modifier (indexes of the menu's lists)\n");
+        for (const FavOption& o : favOptions_) std::fprintf(f, "%s %d %d %d\n", o.id.c_str(), o.key, o.pad, o.mod);
         std::fclose(f);
     }
 public:
@@ -10855,11 +11324,12 @@ public:
         std::FILE* f = std::fopen(favOptionsFile_.c_str(), "r");
         if (!f) return;
         char line[256], id[200];
-        int k = 0, pd = 0;
+        int k = 0, pd = 0, md = 0;
         while (std::fgets(line, sizeof(line), f))
-            if (line[0] != '#' && std::sscanf(line, "%199s %d %d", id, &k, &pd) == 3) {
+            if (md = 0; line[0] != '#' && std::sscanf(line, "%199s %d %d %d", id, &k, &pd, &md) >= 3) {
                 FavOption o;
                 o.id = id;
+                o.mod = std::clamp(md, 0, static_cast<int>(ModChoices().size()) - 1);
                 o.key = std::clamp(k, 0, static_cast<int>(KeyChoices().size()) - 1);
                 o.pad = std::clamp(pd, 0, static_cast<int>(PadChoices().size()) - 1);
                 favOptions_.push_back(o);
@@ -10880,6 +11350,17 @@ private:
                 page.Dim(!Usable(*f));
             }
         }
+        {
+            std::vector<std::string> kn, pn;
+            for (const HotKey& h : KeyChoices()) kn.emplace_back(h.name);
+            for (const HotKey& h : PadChoices()) pn.emplace_back(h.name);
+            page.Section("Quick menu");
+            page.Choice("Quick menu key", &settings.quickKey, kn, [this] { SaveSettings(); })
+                .Hint("Opens the menu straight on this page (Favourites), with the menu closed. None: off.");
+            page.Choice("Quick menu key: hold with it", &settings.quickMod, ModChoices(), [this] { SaveSettings(); });
+            page.Choice("Quick menu controller", &settings.quickPad, pn, [this] { SaveSettings(); })
+                .Hint("Hold the first button, press the second.");
+        }
         page.Section("Favourites");
         if (favOptions_.empty())
             page.Button("No favourites yet", nullptr).Dim().Hint("Add a favourite below: it then runs from its own key, without opening the menu.");
@@ -10893,7 +11374,7 @@ private:
                 for (const FavOption& x : favOptions_)
                     if (x.id == id) {
                         std::string t;
-                        if (x.key) t = KeyChoices()[static_cast<std::size_t>(x.key)].name;
+                        if (x.key) t = KeyLabel(x.key, x.mod);
                         if (x.pad) t += std::string(t.empty() ? "" : " / ") + PadChoices()[static_cast<std::size_t>(x.pad)].name;
                         return t;
                     }
@@ -10912,7 +11393,9 @@ private:
                 for (const HotKey& h : KeyChoices()) kn.emplace_back(h.name);
                 for (const HotKey& h : PadChoices()) pn.emplace_back(h.name);
                 keys.Section(f->label);
-                keys.Choice("Keyboard", &o.key, kn, [this] { SaveFavOptions(); }).Hint("Runs it with the menu closed.");
+                keys.Choice("Keyboard", &o.key, kn, [this] { SaveFavOptions(); }).Hint("Runs it with the menu closed: an F key, the numpad, a letter or a digit.");
+                keys.Choice("Keyboard: hold with it", &o.mod, ModChoices(), [this] { SaveFavOptions(); })
+                    .Hint("Ctrl, Shift or Alt held with the key (Alt+E). A letter alone: Ctrl and Alt up.");
                 keys.Choice("Controller", &o.pad, pn, [this] { SaveFavOptions(); }).Hint("Hold the first button, press the second. Menu closed.");
                 keys.Button("Remove from favourites", [this, id] { RemoveFavOption(id); });
             }
@@ -11114,6 +11597,7 @@ private:
     bool ammoLockSent_ = false, jamSent_ = false;
     std::uint32_t morphRefreshUntil_ = 0;
     struct NoclipIn { float fwd = 0, side = 0, up = 0, mult = 1; } noclipIn_;
+    bool menuOpen_ = false;  // from Hotkeys, every frame
     Ref moverPed_{};           // the player No-clip or Fly is moving
     Ref noclipLandEnt_{}, noclipLandPed_{};
     std::uint32_t noclipLandUntil_ = 0, moverLookAt_ = 0;

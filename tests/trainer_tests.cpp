@@ -1360,6 +1360,81 @@ void TestBecomeSomeone() {
     _putenv_s("SHVI_EXPERIMENTAL_BECOME", "");
 }
 
+
+// v0.7.2: Remember menu values (Kerosene 0.11.0's Remember Options)
+void TestRememberValues() {
+    const std::string file = (std::filesystem::temp_directory_path() / "fro_trainer_options_test.txt").string();
+    std::remove(file.c_str());
+    {
+        Fixture fx;
+        fx.t.SetOptionsFile(file);
+        trainer::Feature* h = fx.t.Find("player.jumpheight");
+        trainer::Feature* g = fx.t.Find("veh.grip");
+        trainer::Feature* st = fx.t.Find("veh.apstyle");
+        CHECK(h && g && st);
+        h->i = 25; fx.t.Activate(*h);
+        g->f = 2.5f; fx.t.Activate(*g);
+        st->i = 2; fx.t.Activate(*st);
+    }
+    {
+        Fixture fx;
+        fx.t.SetOptionsFile(file);
+        CHECK(fx.t.Find("player.jumpheight")->i == 10);  // not before 5 s in the game
+        fx.Frame(1000);
+        fx.Frame(5000);
+        CHECK(fx.t.Find("player.jumpheight")->i == 25);
+        CHECK(std::fabs(fx.t.Find("veh.grip")->f - 2.5f) < 0.001f);
+        CHECK(fx.t.Find("veh.apstyle")->i == 2);
+    }
+    {
+        Fixture fx;  // out-of-range values are clamped; off: nothing comes back
+        std::FILE* f = std::fopen(file.c_str(), "w");
+        std::fputs("player.jumpheight 999\nno.such.row 3\n", f);
+        std::fclose(f);
+        fx.t.SetOptionsFile(file);
+        fx.Frame(1000);
+        fx.Frame(5000);
+        CHECK(fx.t.Find("player.jumpheight")->i == 50);
+    }
+    {
+        Fixture fx;
+        fx.t.SetOptionsFile(file);
+        fx.t.settings.rememberValues = false;
+        fx.Frame(1000);
+        fx.Frame(5000);
+        CHECK(fx.t.Find("player.jumpheight")->i == 10);
+    }
+    std::remove(file.c_str());
+}
+
+// v0.7.2: key bindings with Ctrl, Shift or Alt (Kerosene 0.11.0's Key Bindings)
+void TestKeyBindings() {
+    using T = trainer::Trainer;
+    int e = -1, f5 = -1;
+    for (std::size_t i = 0; i < T::KeyChoices().size(); ++i) {
+        if (std::string(T::KeyChoices()[i].name) == "E") e = static_cast<int>(i);
+        if (std::string(T::KeyChoices()[i].name) == "F5") f5 = static_cast<int>(i);
+    }
+    CHECK(e > 24 && f5 == 1);  // letters come after the old keys, whose indexes stay
+    std::set<int> held;
+    auto down = [&](int vk) { return held.count(vk) != 0; };
+    held = {'E'};
+    CHECK(T::KeyPressed(down, e, 0) && !T::KeyPressed(down, e, 3));
+    held = {'E', 0x12};  // Alt+E
+    CHECK(!T::KeyPressed(down, e, 0) && T::KeyPressed(down, e, 3) && !T::KeyPressed(down, e, 1));
+    held = {0x74, 0x10};  // Shift+F5: an F key with no modifier picked runs as before
+    CHECK(T::KeyPressed(down, f5, 0) && T::KeyPressed(down, f5, 2));
+    CHECK(T::KeyLabel(e, 3) == "Alt+E" && T::KeyLabel(f5, 0) == "F5");
+}
+
+// v0.7.2: Auto drive needs the driver's seat and a waypoint
+void TestAutoDriveNeedsDriver() {
+    Fixture fx;
+    const int before = Count("TASK_VEHICLE_DRIVE_TO_COORD");
+    fx.t.Activate("veh.apwaypoint");  // on foot: nothing
+    CHECK(Count("TASK_VEHICLE_DRIVE_TO_COORD") == before);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the tests that ran
     std::printf("> TestMetaTable\n"); TestMetaTable();
@@ -1395,6 +1470,9 @@ int main() {
     std::printf("> TestLanguages\n"); TestLanguages();
     std::printf("> TestLookThroughModelWrapper\n"); TestLookThroughModelWrapper();
     std::printf("> TestBecomeSomeone\n"); TestBecomeSomeone();
+    std::printf("> TestRememberValues\n"); TestRememberValues();
+    std::printf("> TestKeyBindings\n"); TestKeyBindings();
+    std::printf("> TestAutoDriveNeedsDriver\n"); TestAutoDriveNeedsDriver();
     std::printf("trainer tests: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
