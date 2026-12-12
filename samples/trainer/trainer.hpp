@@ -5308,7 +5308,9 @@ private:
     bool EngineTeleport(Ctx& c, const Vec3& p) {
         if (!OnMap(p) || !exists_("START_PLAYER_TELEPORT") || !exists_("GET_PLAYER_INDEX") || !exists_("GET_ENTITY_HEADING")) return false;
         if (exists_("GET_ENTITY_COORDS")) RememberUndo(c);
-        A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), p, A::GET_ENTITY_HEADING(c.ped), false, false, false, false, false, false);
+        // The first flag is the game's "keep vehicle": with it off, a player in a car is moved and the car stays
+        // behind. In a car the heading is the car's.
+        A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), p, A::GET_ENTITY_HEADING(c.Target()), c.inVehicle, false, false, false, false, false);
         etp_ = {};
         etp_.active = true;
         etp_.since = clock_();
