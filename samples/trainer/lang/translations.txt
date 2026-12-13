@@ -820,7 +820,7 @@ Each spawn takes the next version (from shvi\trainer_presets.txt).|Chaque appari
 The game's own version of this car (from shvi\trainer_presets.txt).|La version du jeu de cette voiture (shvi\trainer_presets.txt).|La versión del juego de este coche (shvi\trainer_presets.txt).|A versão do jogo deste carro (shvi\trainer_presets.txt).|游戏自带的此车版本（shvi\trainer_presets.txt）。|نسخة اللعبة من هذه السيارة (shvi\trainer_presets.txt).
 Letters always search a list. On: WASD and the other letters stop moving you as soon as a search page opens.|Les lettres cherchent toujours dans une liste. Activé : ZQSD et les autres lettres ne te font plus bouger dès qu'une page de recherche s'ouvre.|Las letras siempre buscan en una lista. Activado: WASD y las demás letras dejan de moverte en cuanto se abre una página de búsqueda.|As letras sempre buscam numa lista. Ligado: WASD e as outras letras deixam de mover você assim que uma página de busca abre.|字母始终用于搜索列表。开启：打开搜索页时 WASD 等字母不再移动角色。|الحروف تبحث دائماً في القائمة. تشغيل: WASD وبقية الحروف لا تحركك بمجرد فتح صفحة بحث.
 Page|Page|Página|Página|页|صفحة
-While the menu is open (experimental)|Quand le menu est ouvert (expérimental)|Con el menú abierto (experimental)|Com o menu aberto (experimental)|菜单打开时（实验性）|أثناء فتح القائمة (تجريبي)
+While the menu is open|Quand le menu est ouvert|Con el menú abierto|Com o menu aberto|菜单打开时|أثناء فتح القائمة
 Game runs normally|Le jeu tourne normalement|El juego sigue normal|O jogo roda normalmente|游戏正常运行|اللعبة تعمل عادياً
 Slow motion 50%|Ralenti 50 %|Cámara lenta 50%|Câmera lenta 50%|慢动作 50%|حركة بطيئة 50%
 Slow motion 25%|Ralenti 25 %|Cámara lenta 25%|Câmera lenta 25%|慢动作 25%|حركة بطيئة 25%

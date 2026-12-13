@@ -1097,6 +1097,10 @@ public:
         };
         for (const char* id : kWorked)
             if (Feature* f = Find(id); f && !f->checked) f->checked = "worked in the 2026-12-04 play test";
+        // 2026-12-13 play test (VODKA): the Car editor's custom colour and nitrous rows worked
+        for (const char* id : {"veh.vmlive", "veh.vmr1", "veh.vmg1", "veh.vmb1", "veh.vmr2", "veh.vmg2", "veh.vmb2", "veh.vmsame", "veh.vmapply",
+                               "veh.vmrestore", "veh.vmnitrostate", "veh.vmunlimited", "veh.vmrefill"})
+            if (Feature* f = Find(id); f && !f->checked) f->checked = "worked in the 2026-12-13 play test";
         for (const char* id : {"veh.dirt", "veh.removetracker", "player.drunk", "weapon.explosive", "weapon.oneshot", "player.outfitjasonwear",
                                "player.outfitluciawear", "player.outfitrandom", "time.dayspeed", "player.outfitjason", "player.outfitlucia",
                                "player.morphreset"})
@@ -4978,7 +4982,7 @@ public:
             .Hint("For videos: while the menu is closed, nothing of the menu is drawn (no notices, no status line). Kerosene.")
             .Button("Log feature availability", [this] { LogAvailability(); })
             .Hint("Writes every feature's state to shvi.log")
-            .Choice("While the menu is open (experimental)", &settings.menuSlow, {"Game runs normally", "Slow motion 50%", "Slow motion 25%", "Game paused"},
+            .Choice("While the menu is open", &settings.menuSlow, {"Game runs normally", "Slow motion 50%", "Slow motion 25%", "Game paused"},
                     [this] { SaveSettings(); })
             .Hint("Like the radio wheel: the game slows down or stops while you pick in the menu, and runs again when it closes.")
             .Toggle("Experimental UI", &settings.sidebarUi, [this] { SaveSettings(); })
