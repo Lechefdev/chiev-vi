@@ -397,6 +397,14 @@ Enter  switch on / off|Entrée  activer / désactiver|Intro  activar / desactiva
 Left / Right  change|Gauche / Droite  changer|Izquierda / Derecha  cambiar|Esquerda / Direita  mudar|左 / 右  调整|يسار / يمين  تغيير
 Enter  open      Backspace  back|Entrée  ouvrir      Retour arrière  retour|Intro  abrir      Retroceso  volver|Enter  abrir      Backspace  voltar|Enter  打开      退格  返回|Enter  فتح      Backspace  رجوع
 Enter  run|Entrée  lancer|Intro  ejecutar|Enter  executar|Enter  执行|Enter  تنفيذ
+Num 5  switch on / off|Num 5  activer / désactiver|Num 5  activar / desactivar|Num 5  ligar / desligar|Num 5  开启 / 关闭|Num 5  تشغيل / إيقاف
+Num 4 / 6  change|Num 4 / 6  changer|Num 4 / 6  cambiar|Num 4 / 6  mudar|Num 4 / 6  调整|Num 4 / 6  تغيير
+Num 5  open      Num 0  back|Num 5  ouvrir      Num 0  retour|Num 5  abrir      Num 0  volver|Num 5  abrir      Num 0  voltar|Num 5  打开      Num 0  返回|Num 5  فتح      Num 0  رجوع
+Num 5  run|Num 5  lancer|Num 5  ejecutar|Num 5  executar|Num 5  执行|Num 5  تنفيذ
+Num 8 / 2  choose      Num 5  open|Num 8 / 2  choisir      Num 5  ouvrir|Num 8 / 2  elegir      Num 5  abrir|Num 8 / 2  escolher      Num 5  abrir|Num 8 / 2  选择      Num 5  打开|Num 8 / 2  اختيار      Num 5  فتح
+A / Num 5  Select|A / Num 5  Valider|A / Num 5  Elegir|A / Num 5  Selecionar|A / Num 5  选择|A / Num 5  اختيار
+B / Num 0  Back|B / Num 0  Retour|B / Num 0  Volver|B / Num 0  Voltar|B / Num 0  返回|B / Num 0  رجوع
+D-pad / Num 4 6  Change|Croix / Num 4 6  Changer|Cruceta / Num 4 6  Cambiar|D-pad / Num 4 6  Mudar|方向键 / Num 4 6  调整|الأسهم / Num 4 6  تغيير
 %s, saved %d|%s, enregistrée %d|%s, guardado %d|%s, salva %d|%s，已保存 %d|%s، محفوظ %d
 For a vehicle you took or spawned before: not stolen, no tracker, no police for it. Kept that way while you drive it.|Pour un véhicule pris ou apparu avant : pas volé, pas de traceur, pas de police pour lui. Gardé ainsi tant que tu le conduis.|Para un vehículo que tomaste o apareciste antes: no robado, sin rastreador, sin policía por él. Se mantiene así mientras lo conduces.|Para um veículo que você pegou ou gerou antes: não roubado, sem rastreador, sem polícia por ele. Fica assim enquanto você dirige.|用于之前抢到或生成的载具：不算偷窃，没有追踪器，不会因它招来警察。驾驶期间一直保持。|لمركبة أخذتها أو استدعيتها سابقاً: غير مسروقة، بلا تتبع، ولا شرطة بسببها. تبقى كذلك ما دمت تقودها.
 Delete my last spawned vehicle|Supprimer mon dernier véhicule apparu|Eliminar mi último vehículo aparecido|Excluir meu último veículo gerado|删除我上一次生成的载具|حذف آخر مركبة استدعيتها

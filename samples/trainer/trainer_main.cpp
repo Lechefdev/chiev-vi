@@ -57,6 +57,19 @@ shvi::ui::KeyMap NumpadOnly() {
     return m;
 }
 shvi::ui::InputQueue g_input{NumpadOnly()};
+// What the hints and the key bar name: the keys NumpadOnly() maps, and the controller's.
+shvi::ui::KeyNames MenuKeyNames() {
+    shvi::ui::KeyNames k;
+    k.toggle = "Num 5  switch on / off";
+    k.change = "Num 4 / 6  change";
+    k.open = "Num 5  open      Num 0  back";
+    k.run = "Num 5  run";
+    k.rail = "Num 8 / 2  choose      Num 5  open";
+    k.barSelect = "A / Num 5  Select";
+    k.barBack = "B / Num 0  Back";
+    k.barChange = "D-pad / Num 4 6  Change";
+    return k;
+}
 
 #if defined(_WIN32)
 // Keeping the menu's keys from the game. Under Darner the game reads the keyboard through Darner, which asks
@@ -602,6 +615,7 @@ void ScriptMain(void*) {
         for (const auto& d : t.Overlay()) backend.Draw(d);  // Visuals (Kerosene's ESP, radar, info), under the menu
         menu->SetDock(style.dock && style.rail && style.glass);  // the icon rail replaces the root list (off)
         menu->SetTabs(style.dock && style.glass);                // Num 7 / 9, LB / RB: the page's tabs
+        menu->SetKeyNames(MenuKeyNames());                       // the numpad and the pad, not Enter / Backspace
 
         if (!autorun.empty() && trainer::Valid(t.Context().ped)) {
             if (!worldSince) {

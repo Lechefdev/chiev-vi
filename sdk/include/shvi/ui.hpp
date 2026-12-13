@@ -685,6 +685,19 @@ inline std::string ValueText(const Item& i, bool selected = false) {
     return selected ? "<  " + v + "  >" : v;
 }
 
+// The key names the menu shows in its hints and in the glass style's key bar: English, translated when drawn (Tr).
+// The defaults name Enter, Backspace and the arrows; a plugin whose menu runs on other keys sets its own.
+struct KeyNames {
+    std::string toggle = "Enter  switch on / off";
+    std::string change = "Left / Right  change";
+    std::string open = "Enter  open      Backspace  back";
+    std::string run = "Enter  run";
+    std::string rail = "Up / Down  choose      Enter  open";
+    std::string barSelect = "A / Enter  Select";
+    std::string barBack = "B / Backspace  Back";
+    std::string barChange = "\xE2\x97\x80 \xE2\x96\xB6  Change";
+};
+
 class Menu {
 public:
     explicit Menu(std::string title) {
@@ -757,7 +770,17 @@ public:
         if (!open_) return;
         Frame& f = stack_.back();
         auto* p = const_cast<Page*>(f.page);  // pages are owned (non-const) by this menu
-        if (!p->IsSearchable() || p->Filter().size() >= 30) return;
+        if (!p->IsSearchable()) return;
+        if (c == '\b') {  // Backspace while typing: erases the last letter (nothing when there is none)
+            if (p->Filter().empty()) return;
+            std::string s = p->Filter();
+            s.pop_back();
+            p->SetFilter(std::move(s));
+            f.cursor = Settle(*p, 0, +1);
+            f.top = 0;
+            return;
+        }
+        if (p->Filter().size() >= 30) return;
         if (c == ' ' && (p->Filter().empty() || p->Filter().back() == ' ')) return;
         p->SetFilter(p->Filter() + c);
         f.cursor = Settle(*p, 0, +1);
@@ -765,12 +788,20 @@ public:
     }
     // True while a searchable page is open: typed keys belong to the menu, not the game.
     bool Searching() const { return open_ && Current().IsSearchable(); }
+    // What a page's sub-header shows while letters are typed into its search: "Search: ban_" (empty when nothing is).
+    static std::string SearchLine(const Page& p) {
+        if (!p.IsSearchable() || p.Filter().empty()) return {};
+        return Tr("Search") + ": " + p.Filter() + "_";
+    }
 
     // Dock (the icon rail): the root list is not shown. Opening shows the rail's page; Back from it (or Rail) puts the
     // cursor on the rail, where Up / Down pick a page (its contents shown) and Enter / Right open it.
     void SetDock(bool on) { dock_ = on; }
     // Tabs: TabPrev / TabNext jump between the sections of the page (the dock's tabs).
     void SetTabs(bool on) { tabs_ = on; }
+    // The keys named in the hints and the key bar (KeyNames).
+    void SetKeyNames(KeyNames k) { keys_ = std::move(k); }
+    const KeyNames& Keys() const { return keys_; }
     bool Dock() const { return dock_; }
     bool OnRail() const { return dock_ && open_ && stack_.size() == 1; }
     void Handle(Action a) {
@@ -794,11 +825,11 @@ public:
             return;
         }
         Frame& f = stack_.back();
-        if (a == Action::Back && f.page->IsSearchable() && !f.page->Filter().empty()) {  // Backspace erases first
+        // Back (Numpad 0, B) on a page with a typed search empties the whole search first; the next Back leaves the
+        // page. Backspace erases letter by letter (Type '\b').
+        if (a == Action::Back && f.page->IsSearchable() && !f.page->Filter().empty()) {
             auto* p = const_cast<Page*>(f.page);
-            std::string s = p->Filter();
-            s.pop_back();
-            p->SetFilter(std::move(s));
+            p->SetFilter(std::string());
             f.cursor = Settle(*p, 0, +1);
             f.top = 0;
             return;
@@ -1520,12 +1551,13 @@ public:
         std::string count = std::to_string(k) + " / " + std::to_string(total);
         float countW = TextWidth(count, st.subScale, st.font, st);
         text(count, xr, mid(y, st.subHeight, st.subScale), st.subScale, st.font, st.counterText, Align::Right);
-        std::string where = stack_.size() > 1 || st.rootCaption.empty() ? Breadcrumb() : st.rootCaption;
-        if (banner)
+        const std::string typed = SearchLine(p);  // the letters typed into this page's search, in place of the path
+        std::string where = !typed.empty() ? typed : stack_.size() > 1 || st.rootCaption.empty() ? Breadcrumb() : st.rootCaption;
+        if (banner && typed.empty())
             for (char& c : where)
                 if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
         text(FitText(where, st.width - 3 * st.padX - countW, st.subScale, st.boldFont, st), st.x + st.padX,
-             mid(y, st.subHeight, st.subScale), st.subScale, st.boldFont, st.subText, Align::Left);
+             mid(y, st.subHeight, st.subScale), st.subScale, st.boldFont, typed.empty() ? st.subText : st.text, Align::Left);
         y += st.subHeight;
         if (st.separatorHeight > 0.0f) {
             rect(st.x, y, st.width, st.separatorHeight, st.separator);
@@ -1619,10 +1651,10 @@ public:
             hint = it.hint;
             if (hint.empty()) {
                 switch (it.kind) {
-                case Item::Toggle: hint = Tr("Enter  switch on / off"); break;
-                case Item::Int: case Item::Float: case Item::Choice: hint = Tr("Left / Right  change"); break;
-                case Item::Submenu: hint = Tr("Enter  open      Backspace  back"); break;
-                case Item::Button: hint = Tr("Enter  run"); break;
+                case Item::Toggle: hint = Tr(keys_.toggle); break;
+                case Item::Int: case Item::Float: case Item::Choice: hint = Tr(keys_.change); break;
+                case Item::Submenu: hint = Tr(keys_.open); break;
+                case Item::Button: hint = Tr(keys_.run); break;
                 default: break;
                 }
             }
@@ -1794,7 +1826,11 @@ public:
         float countW = TextWidth(count, st.subScale, st.boldFont, st);
         const float xr = x + w - st.padX;
         text(count, xr, mid(bodyTop, st.subHeight, st.subScale), st.subScale, st.boldFont, st.ocean, Align::Right);
-        if (activeTab >= 0) {
+        const std::string typed = onRail ? std::string() : SearchLine(p);  // the typed search, in place of the tabs or the path
+        if (!typed.empty()) {
+            text(FitText(typed, w - 3 * st.padX - countW, st.subScale, st.boldFont, st), x + st.padX,
+                 mid(bodyTop, st.subHeight, st.subScale), st.subScale, st.boldFont, st.textSelected, Align::Left);
+        } else if (activeTab >= 0) {
             // tabs: pills from the left; when they don't fit, the run around the active one
             const float room = w - 3 * st.padX - countW, ph = st.subHeight * 0.74f, py = bodyTop + (st.subHeight - ph) * 0.5f;
             std::vector<float> tw;
@@ -1909,16 +1945,16 @@ public:
         box(x + st.padX, fy, w - 2 * st.padX, 0.0012f, Color{255, 255, 255, 0}, Color{255, 255, 255, 50}, rect::Horizontal);
         std::string hint;
         if (onRail) {
-            hint = Tr("Up / Down  choose      Enter  open");
+            hint = Tr(keys_.rail);
         } else if (cur >= 0 && cur < n) {
             const Item& it = items[static_cast<std::size_t>(cur)];
             hint = it.hint;
             if (hint.empty()) {
                 switch (it.kind) {
-                case Item::Toggle: hint = Tr("Enter  switch on / off"); break;
-                case Item::Int: case Item::Float: case Item::Choice: hint = Tr("Left / Right  change"); break;
-                case Item::Submenu: hint = Tr("Enter  open      Backspace  back"); break;
-                case Item::Button: hint = Tr("Enter  run"); break;
+                case Item::Toggle: hint = Tr(keys_.toggle); break;
+                case Item::Int: case Item::Float: case Item::Choice: hint = Tr(keys_.change); break;
+                case Item::Submenu: hint = Tr(keys_.open); break;
+                case Item::Button: hint = Tr(keys_.run); break;
                 default: break;
                 }
             }
@@ -1931,7 +1967,7 @@ public:
         if (st.buttonBar) {  // the keys, like the game's own menus
             const float by = fy + st.footerHeight;
             box(x, by, w, st.barHeight, Color{0, 0, 0, 60}, Color{0, 0, 0, 90}, rect::Vertical | rect::Bottom, r);
-            const std::string keys = Tr("A / Enter  Select") + "      " + Tr("B / Backspace  Back") + "      " + Tr("\xE2\x97\x80 \xE2\x96\xB6  Change");
+            const std::string keys = Tr(keys_.barSelect) + "      " + Tr(keys_.barBack) + "      " + Tr(keys_.barChange);
             const float ks = st.hintScale * 0.92f;
             text(FitText(keys, w - 2 * st.padX, ks, st.boldFont, st), x + w * 0.5f, mid(by, st.barHeight, ks), ks, st.boldFont,
                  Color{255, 255, 255, 200}, Align::Center);
@@ -2032,6 +2068,7 @@ private:
     std::vector<std::unique_ptr<Page>> pages_;
     std::vector<Frame> stack_;
     bool open_ = false, dock_ = false, tabs_ = false;
+    KeyNames keys_;
 };
 
 // Virtual-key codes (winuser.h values; spelled out so this header needs no <windows.h>).
@@ -2184,6 +2221,15 @@ public:
             q->openLastDown_.store(now, std::memory_order_relaxed);
             if (was && now - last < 500) return;
         }
+        // Select and Back count once per press too: a held Numpad 5 ran a button again at every Windows repeat (one
+        // press saved four car looks, 2026-12-13). The moving keys keep their repeat, to scroll.
+        if (const Action once = q->map_.Map(key); (once == Action::Select || once == Action::Back) && key < 256) {
+            const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            const bool was = q->onceHeld_[key].exchange(isDown != 0, std::memory_order_relaxed);
+            if (!isDown) return;
+            const long long last = q->onceLastDown_[key].exchange(now, std::memory_order_relaxed);
+            if (was && now - last < 500) return;  // a repeat (a key-up lost in the background frees it after 0.5 s)
+        }
         if (!isDown) return;
         // letters, top-row digits and space also go to the typed-text queue (Menu::Type)
         char ch = 0;
@@ -2193,10 +2239,10 @@ public:
         Action a = q->map_.Map(key);
         // a second open key chosen by the player (trainer_settings.txt menu_key), as well as the map's
         if (a == Action::None && key && key == q->extraOpen_.load(std::memory_order_relaxed)) a = Action::Open;
-        // on a page with a search, the numpad's digits type digits instead of moving (arrows, Enter and
-        // Backspace still move): typing "1800" there used to toggle favourites and spawn cars
-        if (key >= 0x60 && key <= 0x69 && q->typing_.load(std::memory_order_relaxed)) {
-            ch = static_cast<char>('0' + (key - 0x60));
+        // on a page with a search the numpad keeps moving the menu (Numpad 0 goes back): digits are typed with the
+        // keyboard's top row. Backspace erases the last typed letter (Menu::Type '\b')
+        if (key == 0x08 && q->typing_.load(std::memory_order_relaxed)) {
+            ch = '\b';
             a = Action::None;
         }
         std::lock_guard lock(q->mu_);
@@ -2232,6 +2278,8 @@ private:
     std::deque<char> chars_;
     std::atomic<bool> typing_{false}, openHeld_{false};
     std::atomic<long long> openLastDown_{0};
+    std::atomic<bool> onceHeld_[256]{};
+    std::atomic<long long> onceLastDown_[256]{};
     std::atomic<std::uint32_t> extraOpen_{0};
 };
 
