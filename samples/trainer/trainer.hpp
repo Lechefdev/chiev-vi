@@ -999,6 +999,13 @@ public:
             if (Feature* f = Find(id)) f->cat = Category::Npcs;
         for (const char* id : {"veh.policever", "veh.policespawn"})
             if (Feature* f = Find(id)) f->hidden = "in Spawn vehicle > Police & military";
+        // 2026-12-13: Kerosene's paint and nitrous rows are on the Car editor page; its colour presets, paint catalog and
+        // nitrous fit are left out there (the editor's own part rows fit the game's paints and nitrous).
+        for (const char* id : {"veh.vmlive", "veh.vmr1", "veh.vmg1", "veh.vmb1", "veh.vmr2", "veh.vmg2", "veh.vmb2", "veh.vmsame",
+                               "veh.vmapply", "veh.vmrestore", "veh.vmnitrostate", "veh.vmunlimited", "veh.vmrefill"})
+            if (Feature* f = Find(id)) f->hidden = "on the Car editor page";
+        for (const char* id : {"veh.vmpreset", "veh.vmcatalog", "veh.vmnitrous"})
+            if (Feature* f = Find(id)) f->hidden = "replaced by the Car editor's own part rows";
     }
     void ApplyBeta() {
         for (const char* id : kBeta)
@@ -2488,6 +2495,26 @@ public:
         OptionsChanged();
         Notify((name + " deleted.").c_str());
     }
+    // Menu rows for features shown on the Car editor instead of their own page (they are hidden there).
+    void EdFeatureRows(shvi::ui::Page& p, const char* section, std::initializer_list<const char*> ids) {
+        bool any = false;
+        for (const char* id : ids) {
+            Feature* fp = Find(id);
+            if (!fp || !fp->available || !ShownInMenu(*fp)) continue;
+            Feature& f = *fp;
+            if (!any) p.Section(section), any = true;
+            switch (f.kind) {
+                case Kind::Action: p.Button(f.label, [this, fp] { NoteRecent(fp->id); Activate(*fp); }); break;
+                case Kind::Toggle: p.Toggle(f.label, &f.on, [this, fp] { NoteRecent(fp->id); Activate(*fp); }); break;
+                case Kind::Int: p.Int(f.label, &f.i, f.imin, f.imax, f.istep, [this, fp] { Activate(*fp); }); break;
+                case Kind::Float: p.Float(f.label, &f.f, f.fmin, f.fmax, f.fstep, 2, [this, fp] { Activate(*fp); }); break;
+                case Kind::Choice: p.Choice(f.label, &f.i, f.options, [this, fp] { Activate(*fp); }); break;
+            }
+            std::string tag = Tag(f);
+            if (!tag.empty()) p.Tag(tag, TagColor(f));
+            p.Hint(Hint(f)).Dim(!Usable(f));
+        }
+    }
     void BuildCarEditor(shvi::ui::Menu& menu, shvi::ui::Page& p) {
         p.Button("Read this car again", [this] {
             if (!ctx_.inVehicle) { Notify("Get in a car first."); return; }
@@ -2498,6 +2525,12 @@ public:
             .Hint("Off: categories with a single part (mostly the one already on the car) are left out.");
         p.Toggle("Refresh the car after each part", &edRefresh_)
             .Hint("Applies the car's look again after a change, as Menyoo does. Turn it off if a part does not show or the game stutters.");
+        // Kerosene's Vehicle Mods (MIT) live here now: any colour and unlimited nitrous, which the part rows can't do.
+        // Its colour presets, paint catalog and nitrous fit are left out: the part rows below fit the game's own paints
+        // and its nitrous (2026-12-13, with 4Sitam4's editor).
+        EdFeatureRows(p, "Custom colour (any colour)", {"veh.vmlive", "veh.vmr1", "veh.vmg1", "veh.vmb1", "veh.vmr2", "veh.vmg2", "veh.vmb2",
+                                                       "veh.vmsame", "veh.vmapply", "veh.vmrestore"});
+        EdFeatureRows(p, "Nitrous", {"veh.vmnitrostate", "veh.vmunlimited", "veh.vmrefill"});
         if (ed_.empty()) {
             p.Button(exists_("VI_VEHICLE_MOD_LIST") ? "(get in a car: its parts are read then)" : "(not available in this build)", [] {});
             return;
@@ -4522,9 +4555,6 @@ public:
             {C::Tuning, "Performance", {"veh.maxengine", "veh.maxbrakes", "veh.maxgearbox", "veh.maxsuspension", "veh.power",
                   "veh.maxspeed", "veh.steerbias", "veh.tyresproof", "veh.grip"}},
             {C::Tuning, "Parts", {"veh.modcats", "veh.modcat", "veh.modlist", "veh.moditem", "veh.modfit", "veh.modremove"}},
-            {C::Tuning, "Vehicle Mods: paint and nitrous (Kerosene)", {"veh.vmpreset", "veh.vmlive", "veh.vmr1", "veh.vmg1", "veh.vmb1",
-                  "veh.vmr2", "veh.vmg2", "veh.vmb2", "veh.vmapply", "veh.vmsame", "veh.vmrestore", "veh.vmcatalog", "veh.vmnitrous",
-                  "veh.vmnitrostate", "veh.vmunlimited", "veh.vmrefill"}},
             {C::Tuning, "Paint and neon", {"veh.paintprimary", "veh.paintsecondary", "veh.paint", "veh.neon", "veh.neoncolour"}},
             {C::Tuning, "Extras", {"veh.extra", "veh.extraon", "veh.extraoff"}},
             {C::Tuning, "Tyre smoke and lights", {"veh.tyresmoke", "veh.lightmult", "veh.applylight", "veh.maxupgrade"}},
