@@ -911,7 +911,12 @@ public:
         Log("trainer: startup notice shown (" + keys + ")");
     }
     // The startup line, for 12 s (drawn above the status line by trainer_main); empty after.
-    std::string StartupText() const { return !startupText_.empty() && ctx_.nowMs - startupAt_ < 12000 ? startupText_ : std::string(); }
+    std::string StartupText() const {
+        if (oldCore_ && !startupText_.empty() && ctx_.nowMs - startupAt_ < 30000)
+            return shvi::ui::Tr("Chiev VI: your shvi_core.dll is older than the menu, so most options are hidden. Close the "
+                                "game and run Chiev-VI-Setup.exe again (it puts the new core next to larp.exe / vodka.exe).");
+        return !startupText_.empty() && ctx_.nowMs - startupAt_ < 12000 ? startupText_ : std::string();
+    }
     const std::string& Status() const { return HasNotice() ? notice_ : status_; }
     const std::string& Speedo() const { return speedo_; }  // Vehicle > Speedometer, empty when off or on foot
     void Notify(const std::string& message) {
@@ -960,7 +965,29 @@ public:
                 (f.id == "spawn.bodyguard" || f.id == "spawn.attacker" || f.id == "spawn.gangwar" || f.id == "spawn.zombies"))
                 f.experimental = false;
         }
+        // A core older than this menu (an update that left the old shvi_core.dll in the host's mods folder: VODKA
+        // reads only the one next to vodka.exe) lacks the natives most rows need, and they all leave the menu.
+        // Say so, rather than show a near-empty menu.
+        int listed = 0, lacking = 0;
+        std::string firstMissing;
+        for (const auto& f : features_) {
+            if (f.hidden) continue;
+            ++listed;
+            if (!f.missing.empty()) {
+                ++lacking;
+                if (firstMissing.empty()) firstMissing = f.missing;
+            }
+        }
+        const bool old = haveCore_ && listed > 0 && lacking * 3 > listed;
+        if (old && !oldCore_)
+            Log("trainer: " + std::to_string(lacking) + " of " + std::to_string(listed) +
+                " options need natives this core lacks (first: " + firstMissing +
+                "): shvi_core.dll is older than the menu. Close the game and run Chiev-VI-Setup.exe (or copy "
+                "shvi_core.dll into the mods folder next to larp.exe / vodka.exe / clancy.exe).");
+        oldCore_ = old;
     }
+    // True when most options can't run because the core is older than this menu (see Refresh).
+    bool OldCore() const { return oldCore_; }
     bool Usable(const Feature& f) const { return f.available && (!f.experimental || settings.allowExperimental); }
 
     // The 2026-12-04 play test, option by option (chiev-vi-test-results.txt with shvi.log): what worked in the
@@ -13312,6 +13339,7 @@ private:
     bool moverCarSaid_ = false;
     std::uint32_t noclipLogAt_ = 0;
     bool haveCore_ = false;
+    bool oldCore_ = false;  // most options lack natives: the core is older than the menu
 };
 
 }  // namespace trainer
