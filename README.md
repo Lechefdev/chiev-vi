@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>A free, open-source story-mode trainer (mod menu) for <a href="https://github.com/modpapi/scripthook-vi">ScriptHook VI</a>.</b><br>
-  For an Xbox Series title run on Windows by larp 1.1.8 or newer (tested up to 1.3.0). You supply your own legally obtained copy of the title.
+  For an Xbox Series title run on Windows by larp 1.1.8 or newer, LarpCity Neo or VODKA. You supply your own legally obtained copy of the title.
   Keyboard (numpad) and controller. Menu in English, French, Spanish, Portuguese, Chinese and Arabic.
 </p>
 
@@ -70,50 +70,59 @@ result at the bottom left of the screen.
   The ready-made `larp.exe` / `vodka.exe` works: no patch, no building.
 - **A keyboard with a numpad, or a controller.**
 
-Older larp or VIctory: see [Other layers](#other-layers-older-larp-victory).
+| Layer | Known to work | Where `shvi_core.dll` goes |
+| --- | --- | --- |
+| [larp](https://github.com/larpcity/larp) | 1.1.8 to 1.3.1-rc.4 | `<larp>\mods` (or `<larp>\bin\mods`, or `%LOCALAPPDATA%\larp\mods`) |
+| [LarpCity Neo](https://github.com/larpcity/larpcity-neo) | larp-based | the `mods` folder next to Neo's `larp.exe` |
+| [VODKA](https://github.com/skuza-oss/vodka) | 0.5.5, 0.6.3, 0.7.0 | the `mods` folder next to `vodka.exe` (VODKA reads only that one) |
+
+`Chiev-VI-Setup.exe` puts the core in the right folder for each. Older larp, VIctory or Darner: see
+[Other layers](#other-layers-older-larp-victory-darner).
 
 ## Install
 
 > [!TIP]
 > **Two clicks.** Download **`Chiev-VI-Setup.exe`** from the [latest release](../../releases/latest), close the
-> game, run it, pick your game folder and your larp folder, press **Install**. Then start larp the way you always
-> do, load your story save and press **F4**.
+> game, run it, pick your game folder and your layer's folder (larp, Neo or VODKA), press **Install**. Then start
+> it the way you always do, load your story save and press **F4**.
 
 The installer has the Chiev VI files built in. It downloads nothing and sends nothing anywhere. It checks your
 Windows, DirectX and game version first, and its **Check** button tells you what is wrong if the menu doesn't open.
 Windows may show "Windows protected your PC" because the file isn't signed: click **More info**, then **Run anyway**
 (or build it yourself, below).
 
-**Rather use the zip?** Unzip `Chiev-VI-v0.6.0.zip` and double-click `Install-Chiev-VI.cmd`. It finds your game
+**Rather use the zip?** Unzip `Chiev-VI-v<version>.zip` from the same release and double-click `Install-Chiev-VI.cmd`. It finds your game
 folder on its own and does the same thing. `Install-Chiev-VI.cmd check` says what is installed, and
 `Uninstall-Chiev-VI.cmd` takes it out again.
 
 **By hand**, if you prefer. `<game>` is the folder with `game_scarlett_master.exe` in it:
 
 ```
-<Larp>\mods\shvi_core.dll           (or <Larp>\bin\mods, or %LOCALAPPDATA%\larp\mods)
+<layer>\mods\shvi_core.dll          (the folder from the table above)
 <game>\shvi\shvi_core.dll
 <game>\shvi\plugins\trainer.asi
 <game>\shvi\natives\1794606036.json
 <game>\shvi\lang\                   fr.txt, es.txt, pt.txt, zh.txt, ar.txt
 ```
 
-Never put `trainer.asi` in larp's `mods` folder: only `shvi_core.dll` goes there.
+Never put `trainer.asi` in a `mods` folder: only `shvi_core.dll` goes there.
 
-**How it works:** larp loads every DLL in its `mods` folder before the game starts. Chiev VI's core waits there
-for larp to load the game, then starts the menu from `<game>\shvi`. Your game files are never changed.
+**How it works:** larp, Neo and VODKA load every DLL in their `mods` folder before the game starts. Chiev VI's core
+waits there for the layer to load the game, then starts the menu from `<game>\shvi`. Your game files are never changed.
 
 **Check it loaded:** `<game>\shvi\shvi.log` says `hosted start` and then `trainer: started, F4 opens the menu`.
-On larp, **F10** is larp's own menu and **F9** its FPS overlay: use the numpad for Chiev VI.
+On larp and VODKA, **F10** is the layer's own menu and **F9** its FPS overlay: use the numpad for Chiev VI.
 
 **Uninstall:** run `Chiev-VI-Setup.exe` and press **Uninstall** (or `Uninstall-Chiev-VI.cmd`). Your settings and
 logs stay in `<game>\shvi`.
 
-### Other layers (older larp, VIctory)
+### Other layers (older larp, VIctory, Darner)
 
 - **larp older than 1.1.8:** build it with [`hosts/larp/shvi-loader.patch`](hosts/larp) and start it with
   `SHVI_LOAD_DLLS=<game>\shvi\shvi_core.dll`. Better: update larp.
 - **VIctory:** apply [`hosts/victory/load_host_dlls.patch`](hosts/victory), which adds `VICTORY_LOAD_DLLS`.
+- **Darner:** the core starts from Darner's `mods` folder too (`Install-Chiev-VI.cmd` handles it), but we no longer
+  test it.
 
 With `SHVI_LOAD_DLLS` (or `LARP_LOAD_DLLS`) set, the mods-folder copy stays off, so the two
 ways never start twice. Use one or the other.
@@ -135,7 +144,7 @@ it, Chiev VI did not load: run the installer's **Check**.
 
 **Another key to open the menu:** add a line `menu_key Insert` to `<game>\shvi\trainer_settings.txt` (F4 keeps
 working). Allowed: F1, F2, F3, F6, F7, F11, F12, Insert, Home, End, PageUp, PageDown, Pause. Not F5, F8, F9 or F10:
-larp uses them.
+the layers use them.
 
 ## Build
 
