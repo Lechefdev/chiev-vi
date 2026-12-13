@@ -797,6 +797,7 @@ struct Settings {
     bool getIn = false;              // Vehicles: seat the player in a vehicle once it has spawned (off by default;
                                      // kept in trainer_settings.txt: get_in)
     bool keepPrevious = false;       // Vehicles: a new cheat vehicle does not remove the last one
+    int menuSlow = 0;                // Settings > While the menu is open: 0 normal, 1 slow 50%, 2 slow 25%, 3 paused (menu_slow)
     bool sidebarUi = false;          // Settings > Experimental UI: the sidebar window instead of the list menu (sidebar_ui)
     bool showExperimental = false;   // menu: experimental rows and the Beta test page shown (trainer_settings.txt: show_experimental)
     int spawnLimit = 10;             // Vehicles, with keepPrevious: the most spawned vehicles kept (Kerosene's Spawn Limit)
@@ -4977,6 +4978,9 @@ public:
             .Hint("For videos: while the menu is closed, nothing of the menu is drawn (no notices, no status line). Kerosene.")
             .Button("Log feature availability", [this] { LogAvailability(); })
             .Hint("Writes every feature's state to shvi.log")
+            .Choice("While the menu is open (experimental)", &settings.menuSlow, {"Game runs normally", "Slow motion 50%", "Slow motion 25%", "Game paused"},
+                    [this] { SaveSettings(); })
+            .Hint("Like the radio wheel: the game slows down or stops while you pick in the menu, and runs again when it closes.")
             .Toggle("Experimental UI", &settings.sidebarUi, [this] { SaveSettings(); })
             .Hint("A window with the pages in a sidebar and the options in cards. Off: the list menu (the main one).")
             .Toggle("Show experimental options", &settings.showExperimental, [this] { SaveSettings(); ++carsVersion_; })
@@ -6444,6 +6448,7 @@ public:
             else if (std::sscanf(line, "spawn_limit %d", &v) == 1 && v >= 2 && v <= 50) settings.spawnLimit = v;
             else if (std::sscanf(line, "show_experimental %d", &v) == 1) settings.showExperimental = v != 0;
             else if (std::sscanf(line, "sidebar_ui %d", &v) == 1) settings.sidebarUi = v != 0;
+            else if (std::sscanf(line, "menu_slow %d", &v) == 1) settings.menuSlow = std::clamp(v, 0, 3);
             else if (std::sscanf(line, "quick_key %d", &v) == 1) settings.quickKey = std::clamp(v, 0, static_cast<int>(KeyChoices().size()) - 1);
             else if (std::sscanf(line, "quick_mod %d", &v) == 1) settings.quickMod = std::clamp(v, 0, 3);
             else if (std::sscanf(line, "quick_pad %d", &v) == 1) settings.quickPad = std::clamp(v, 0, static_cast<int>(PadChoices().size()) - 1);
@@ -6622,6 +6627,7 @@ public:
         std::fprintf(f, "spawn_limit %d\n", settings.spawnLimit);
         std::fprintf(f, "show_experimental %d\n", settings.showExperimental ? 1 : 0);
         std::fprintf(f, "sidebar_ui %d\n", settings.sidebarUi ? 1 : 0);
+        std::fprintf(f, "menu_slow %d\n", settings.menuSlow);
         std::fprintf(f, "controller %d\n", settings.pad);
         std::fprintf(f, "quick_key %d\nquick_mod %d\nquick_pad %d\n", settings.quickKey, settings.quickMod, settings.quickPad);
         std::fprintf(f, "remember_values %d\n", settings.rememberValues ? 1 : 0);
@@ -12503,8 +12509,23 @@ public:
         const std::string k = KeyChoices()[static_cast<std::size_t>(std::clamp(key, 0, static_cast<int>(KeyChoices().size()) - 1))].name;
         return mod > 0 && mod < static_cast<int>(ModChoices().size()) ? ModChoices()[static_cast<std::size_t>(mod)] + "+" + k : k;
     }
+    // Settings > While the menu is open (2026-12-13, a tester's idea, like the radio wheel): Kerosene's game speed
+    // (MIT; SET_TIME_SCALE held every frame while slowed, set back once) held while the menu is open. Runs after
+    // Tick, so it wins over the game speed rows; on close the speed they ask for is written again.
+    void StepMenuSlow() {
+        static constexpr float kScale[] = {1.0f, 0.5f, 0.25f, 0.0f};
+        if (settings.menuSlow > 0 && menuOpen_ && exists_("SET_TIME_SCALE")) {
+            A::SET_TIME_SCALE(kScale[std::clamp(settings.menuSlow, 0, 3)]);
+            menuSlowed_ = true;
+        } else if (menuSlowed_) {
+            menuSlowed_ = false;
+            const Feature* pause = Find("world.pause");
+            ApplyGameSpeed(pause && pause->on ? 0.0f : SpeedWanted());
+        }
+    }
     void Hotkeys(const std::function<bool(int)>& keyDown, std::uint16_t pad, bool menuOpen, bool typing) {
         menuOpen_ = menuOpen;
+        StepMenuSlow();
         for (FavOption& o : favOptions_) {
             const int combo = PadChoices()[static_cast<std::size_t>(std::clamp(o.pad, 0, static_cast<int>(PadChoices().size()) - 1))].code;
             const bool k = o.key && KeyPressed(keyDown, o.key, o.mod);
@@ -13260,6 +13281,7 @@ private:
     std::uint32_t morphRefreshUntil_ = 0;
     struct NoclipIn { float fwd = 0, side = 0, up = 0, mult = 1; } noclipIn_;
     bool menuOpen_ = false;  // from Hotkeys, every frame
+    bool menuSlowed_ = false;  // StepMenuSlow wrote the time scale
     Ref moverPed_{};           // the player No-clip or Fly is moving
     Ref noclipLandEnt_{}, noclipLandPed_{};
     std::uint32_t noclipLandUntil_ = 0, moverLookAt_ = 0;
