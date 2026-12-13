@@ -50,7 +50,9 @@ inline HostInfo HostInfoFromTitle(HMODULE base, std::wstring_view exePath) {
 
 // Mods-folder start: larp and the larp forks (funk-larp, larp-amd, MiniXS, CNF, Luna, VODKA, Neo keep larp's name;
 // Clancy and mothercore rename it) and Darner map the title as a prepared copy named larp-image-<hash>.dll /
-// clancy-image-<hash>.dll / mothercore-image-<hash>.dll / darner-image-<hash>[-p<hash>].dll.
+// clancy-image-<hash>.dll / mothercore-image-<hash>.dll / darner-image-<hash>[-p<hash>].dll. VIctory builds
+// (VIctory-bogdy) name it victory-image-<hash>.dll; they have no mods folder, so the Chiev Launcher loads this DLL
+// into them before they start.
 inline bool StartsWithNoCase(std::wstring_view s, std::wstring_view prefix) {
     if (s.size() < prefix.size()) return false;
     for (std::size_t i = 0; i < prefix.size(); ++i) {
@@ -62,7 +64,7 @@ inline bool StartsWithNoCase(std::wstring_view s, std::wstring_view prefix) {
 }
 inline bool IsLarpImageName(std::wstring_view baseName) {
     return StartsWithNoCase(baseName, L"larp-image-") || StartsWithNoCase(baseName, L"clancy-image-") ||
-           StartsWithNoCase(baseName, L"mothercore-image-") ||
+           StartsWithNoCase(baseName, L"mothercore-image-") || StartsWithNoCase(baseName, L"victory-image-") ||
            StartsWithNoCase(baseName, L"darner-image-");
 }
 

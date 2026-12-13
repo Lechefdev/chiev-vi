@@ -892,7 +892,7 @@ std::wstring TitleExePath() {
         }
         LocalFree(argv);
     }
-    for (const wchar_t* var : {L"LARP_GAME_DIR", L"CLANCY_GAME_DIR", L"MOTHERCORE_GAME_DIR", L"LUNA_GAME_DIR", L"DARNER_GAME_DIR"}) {  // the host's game folder
+    for (const wchar_t* var : {L"LARP_GAME_DIR", L"CLANCY_GAME_DIR", L"MOTHERCORE_GAME_DIR", L"LUNA_GAME_DIR", L"VICTORY_GAME_DIR", L"DARNER_GAME_DIR"}) {  // the host's game folder
         if (!exe.empty()) break;
         wchar_t dir[MAX_PATH * 2];
         DWORD n = GetEnvironmentVariableW(var, dir, static_cast<DWORD>(std::size(dir)));
@@ -945,7 +945,7 @@ DWORD WINAPI Waiter(void*) {
 void Arm() {
     wchar_t v[8];
     if (GetEnvironmentVariableW(L"SHVI_LOAD_DLLS", v, 8) || GetEnvironmentVariableW(L"LARP_LOAD_DLLS", v, 8) ||
-        GetEnvironmentVariableW(L"DARNER_LOAD_DLLS", v, 8))
+        GetEnvironmentVariableW(L"DARNER_LOAD_DLLS", v, 8) || GetEnvironmentVariableW(L"VICTORY_LOAD_DLLS", v, 8))
         return;
     if (GetEnvironmentVariableW(L"SHVI_NO_MODS_START", v, 8) && v[0] == L'1') return;
     // A proxy start (the game exe is the process image) needs none of this.

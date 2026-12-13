@@ -65,6 +65,7 @@ TEST(larp_mods_start_helpers) {
     CHECK(IsLarpImageName(L"LARP-IMAGE-0123.dll"));
     CHECK(IsLarpImageName(L"clancy-image-b99f876b74d4a77f.dll"));
     CHECK(IsLarpImageName(L"mothercore-image-b99f876b74d4a77f.dll"));
+    CHECK(IsLarpImageName(L"victory-image-b99f876b74d4a77f.dll"));
     CHECK(!IsLarpImageName(L"game_scarlett_master.exe"));
     CHECK(!IsLarpImageName(L"larp-imag.dll"));
     CHECK(!IsLarpImageName(L"shvi_core.dll"));
