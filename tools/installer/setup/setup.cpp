@@ -587,6 +587,38 @@ struct Installer {
         if (k == Kind::Error) ++errors;
         if (sink) sink(k, t, sinkUser);
     }
+    // Mods folders of other hosts on this PC that may hold a Chiev VI core: VODKA as its own setup installs it
+    // (HKCU\Software\VODKA InstallDir, or %LOCALAPPDATA%\VODKA), the Chiev Launcher's host copies
+    // (%LOCALAPPDATA%\Chiev VI\hosts\<host>\<version>), and Clancy's shared folder.
+    std::vector<std::wstring> OtherHostMods() const {
+        std::vector<std::wstring> out;
+        wchar_t b[1024] = {};
+        DWORD n = sizeof(b);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\VODKA", L"InstallDir", RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS && b[0])
+            out.push_back(Join(b, L"mods"));
+        out.push_back(Join(localAppData, L"VODKA\\mods"));
+        out.push_back(Join(localAppData, L"clancy\\mods"));
+        const std::wstring hosts = Join(localAppData, L"Chiev VI\\hosts");
+        WIN32_FIND_DATAW h{}, v{};
+        HANDLE fh = FindFirstFileW(Join(hosts, L"*").c_str(), &h);
+        if (fh == INVALID_HANDLE_VALUE) return out;
+        do {
+            if (!(h.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || h.cFileName[0] == L'.') continue;
+            const std::wstring host = Join(hosts, h.cFileName);
+            HANDLE fv = FindFirstFileW(Join(host, L"*").c_str(), &v);
+            if (fv == INVALID_HANDLE_VALUE) continue;
+            do {
+                if ((v.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && v.cFileName[0] != L'.') {
+                    const std::wstring ver = Join(host, v.cFileName);
+                    out.push_back(Join(ver, L"mods"));
+                    out.push_back(Join(ver, L"bin\\mods"));
+                }
+            } while (FindNextFileW(fv, &v));
+            FindClose(fv);
+        } while (FindNextFileW(fh, &h));
+        FindClose(fh);
+        return out;
+    }
     // Every folder this larp reads mods from, in larp's order: <root>\mods, <exe dir>\mods, %LOCALAPPDATA%\larp\mods.
     std::vector<std::wstring> ModsFolders(const std::wstring& larpExe) const {
         std::vector<std::wstring> out;
@@ -801,6 +833,19 @@ struct Installer {
                 }
                 WriteText(Join(m, L"shvi-game-dir.txt"), game);
                 Say(Kind::Ok, isMain ? L"core -> " + m : L"older core replaced in " + m);
+            }
+            // 2b. Other hosts on this PC with an older core (VODKA installed by its own setup, the Chiev Launcher's host
+            // copies, Clancy's shared mods folder): VODKA reads only the core beside vodka.exe, so an old one left
+            // there runs a new menu with an old core and most options leave the menu.
+            for (const auto& m : OtherHostMods()) {
+                const std::wstring f = Join(m, L"shvi_core.dll");
+                bool same = false;
+                for (const auto& done : ModsFolders(larp)) same = same || Lower(done) == Lower(m);
+                if (same || !IsFile(f)) continue;
+                std::string have;
+                if (ReadAll(f, have, 64ll << 20) && have.size() == coreSize && std::memcmp(have.data(), core, coreSize) == 0) continue;
+                if (const DWORD e = WriteAll(f, core, coreSize)) { Say(Kind::Note, L"could not update the older core in " + m + L": " + ErrorText(e)); continue; }
+                Say(Kind::Ok, L"older core replaced in " + m);
             }
             // Check and the next install find the game from here.
             MakeDirs(sharedMods);
