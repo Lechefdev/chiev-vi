@@ -806,6 +806,13 @@ void ScriptMain(void*) {
             drawnSize = t.settings.menuSize;
             drawn = ui::Scaled(style, drawnSize);
         }
+        if (t.MenuDimmed() && menu->IsOpen()) {  // Settings > Blur behind the menu: the game darker behind it
+            ui::DrawCmd dim;
+            dim.kind = ui::DrawCmd::Rect;
+            dim.x = 0; dim.y = 0; dim.w = 1; dim.h = 1;
+            dim.color = {0, 0, 0, 110};
+            backend.Draw(dim);
+        }
         ui::Submit(backend, menu->Layout(drawn));
         {  // Experimental UI: the mouse (the host frees the pointer and draws it while the menu asks for it)
             const bool wantMouse = drawnSidebar && menu->IsOpen();

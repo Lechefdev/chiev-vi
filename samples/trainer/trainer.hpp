@@ -797,6 +797,7 @@ struct Settings {
     bool getIn = false;              // Vehicles: seat the player in a vehicle once it has spawned (off by default;
                                      // kept in trainer_settings.txt: get_in)
     bool keepPrevious = false;       // Vehicles: a new cheat vehicle does not remove the last one
+    bool menuBlur = true;            // Settings > Blur behind the menu: the game's pause-menu blur and a dark layer (menu_blur)
     int menuSlow = 0;                // Settings > While the menu is open: 0 normal, 1 slow 50%, 2 slow 25%, 3 paused (menu_slow)
     bool sidebarUi = false;          // Settings > Experimental UI: the sidebar window instead of the list menu (sidebar_ui)
     bool showExperimental = false;   // menu: experimental rows and the Beta test page shown (trainer_settings.txt: show_experimental)
@@ -4982,6 +4983,8 @@ public:
             .Hint("For videos: while the menu is closed, nothing of the menu is drawn (no notices, no status line). Kerosene.")
             .Button("Log feature availability", [this] { LogAvailability(); })
             .Hint("Writes every feature's state to shvi.log")
+            .Toggle("Blur behind the menu", &settings.menuBlur, [this] { SaveSettings(); })
+            .Hint("Like the weapon wheel: the game behind the menu is blurred and darker while it is open.")
             .Choice("While the menu is open", &settings.menuSlow, {"Game runs normally", "Slow motion 50%", "Slow motion 25%", "Game paused"},
                     [this] { SaveSettings(); })
             .Hint("Like the radio wheel: the game slows down or stops while you pick in the menu, and runs again when it closes.")
@@ -6453,6 +6456,7 @@ public:
             else if (std::sscanf(line, "show_experimental %d", &v) == 1) settings.showExperimental = v != 0;
             else if (std::sscanf(line, "sidebar_ui %d", &v) == 1) settings.sidebarUi = v != 0;
             else if (std::sscanf(line, "menu_slow %d", &v) == 1) settings.menuSlow = std::clamp(v, 0, 3);
+            else if (std::sscanf(line, "menu_blur %d", &v) == 1) settings.menuBlur = v != 0;
             else if (std::sscanf(line, "quick_key %d", &v) == 1) settings.quickKey = std::clamp(v, 0, static_cast<int>(KeyChoices().size()) - 1);
             else if (std::sscanf(line, "quick_mod %d", &v) == 1) settings.quickMod = std::clamp(v, 0, 3);
             else if (std::sscanf(line, "quick_pad %d", &v) == 1) settings.quickPad = std::clamp(v, 0, static_cast<int>(PadChoices().size()) - 1);
@@ -6632,6 +6636,7 @@ public:
         std::fprintf(f, "show_experimental %d\n", settings.showExperimental ? 1 : 0);
         std::fprintf(f, "sidebar_ui %d\n", settings.sidebarUi ? 1 : 0);
         std::fprintf(f, "menu_slow %d\n", settings.menuSlow);
+        std::fprintf(f, "menu_blur %d\n", settings.menuBlur ? 1 : 0);
         std::fprintf(f, "controller %d\n", settings.pad);
         std::fprintf(f, "quick_key %d\nquick_mod %d\nquick_pad %d\n", settings.quickKey, settings.quickMod, settings.quickPad);
         std::fprintf(f, "remember_values %d\n", settings.rememberValues ? 1 : 0);
@@ -12527,9 +12532,22 @@ public:
             ApplyGameSpeed(pause && pause->on ? 0.0f : SpeedWanted());
         }
     }
+    // Settings > Blur behind the menu (2026-12-13, as the weapon wheel does): the game's own pause-menu blur, the
+    // AnimPostFX stack HUD_PauseMenu, played while the menu is open and stopped once it closes. Port of VISE's
+    // Graphics::animpostfx_play / animpostfx_stop (letilav0, MIT): stack hash and natives from VISE.
+    static constexpr std::uint32_t kPostFxHudPauseMenu = 0xF4089660u;  // VISE: joaat32("HUD_PauseMenu")
+    void StepMenuBlur() {
+        const bool want = settings.menuBlur && menuOpen_ && exists_("_ANIMPOSTFX_PLAY_TAG") && exists_("_ANIMPOSTFX_STOP_STACKHASH_POSTFX");
+        if (want == menuBlurred_) return;
+        menuBlurred_ = want;
+        shvi::invoke<void>(shvi::sdk::EngineHash(want ? "_ANIMPOSTFX_PLAY_TAG" : "_ANIMPOSTFX_STOP_STACKHASH_POSTFX"),
+                           static_cast<std::int32_t>(kPostFxHudPauseMenu));
+    }
+    bool MenuDimmed() const { return settings.menuBlur && menuOpen_; }  // trainer_main draws the dark layer
     void Hotkeys(const std::function<bool(int)>& keyDown, std::uint16_t pad, bool menuOpen, bool typing) {
         menuOpen_ = menuOpen;
         StepMenuSlow();
+        StepMenuBlur();
         for (FavOption& o : favOptions_) {
             const int combo = PadChoices()[static_cast<std::size_t>(std::clamp(o.pad, 0, static_cast<int>(PadChoices().size()) - 1))].code;
             const bool k = o.key && KeyPressed(keyDown, o.key, o.mod);
@@ -13286,6 +13304,7 @@ private:
     struct NoclipIn { float fwd = 0, side = 0, up = 0, mult = 1; } noclipIn_;
     bool menuOpen_ = false;  // from Hotkeys, every frame
     bool menuSlowed_ = false;  // StepMenuSlow wrote the time scale
+    bool menuBlurred_ = false;  // StepMenuBlur started the pause-menu blur
     Ref moverPed_{};           // the player No-clip or Fly is moving
     Ref noclipLandEnt_{}, noclipLandPed_{};
     std::uint32_t noclipLandUntil_ = 0, moverLookAt_ = 0;
