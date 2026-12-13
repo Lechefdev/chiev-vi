@@ -227,26 +227,27 @@ std::wstring ErrorText(DWORD e) {
 // ------------------------------------------------------------------ larp
 // larp.exe from what the user picked: the exe itself, or a folder holding it (the release's Larp\ -> bin\larp.exe,
 // a source build -> target\release\larp.exe). Also the larp-based hosts: VODKA (vodka.exe) and LarpCity Neo
-// (LarpNeo\bin\larp.exe).
+// (LarpNeo\bin\larp.exe), and Clancy, a larp fork (Clancy\bin\clancy.exe).
 std::wstring ResolveLarp(const std::wstring& picked) {
     const std::wstring p = CleanDir(picked);
     if (p.empty()) return {};
     if (IsFile(p)) return EndsWith(p, L".exe") ? p : std::wstring();
     for (const wchar_t* rel : {L"larp.exe", L"bin\\larp.exe", L"target\\release\\larp.exe", L"release\\larp.exe", L"Larp\\bin\\larp.exe",
                                L"larp\\target\\release\\larp.exe", L"LarpNeo\\bin\\larp.exe", L"vodka.exe", L"bin\\vodka.exe",
-                               L"target\\release\\vodka.exe"})
+                               L"target\\release\\vodka.exe", L"clancy.exe", L"bin\\clancy.exe",
+                               L"Clancy\\bin\\clancy.exe", L"target\\release\\clancy.exe"})
         if (IsFile(Join(p, rel))) return Join(p, rel);
     return {};
 }
 // larp 1.1.8 and newer have the built-in mods\ loader; the name of its switch-off variable is in the exe (LarpCity
-// Neo keeps it as a UTF-16 string).
+// Neo keeps it as a UTF-16 string; Clancy, a larp fork, names it CLANCY_NO_MODS).
 enum class LarpKind { Missing, NoLoader, Ok };
 LarpKind CheckLarp(const std::wstring& exe) {
     if (!IsFile(exe)) return LarpKind::Missing;
     std::string bytes;
     if (!ReadAll(exe, bytes, 1ll << 30)) return LarpKind::Missing;
     static const std::string wide("L\0A\0R\0P\0_\0N\0O\0_\0M\0O\0D\0S\0", 24);
-    return bytes.find("LARP_NO_MODS") != std::string::npos || bytes.find(wide) != std::string::npos ? LarpKind::Ok
+    return bytes.find("LARP_NO_MODS") != std::string::npos || bytes.find("CLANCY_NO_MODS") != std::string::npos || bytes.find(wide) != std::string::npos ? LarpKind::Ok
                                                                                                    : LarpKind::NoLoader;
 }
 
@@ -635,7 +636,7 @@ struct Installer {
         bool running = false;
         for (BOOL ok = Process32FirstW(snap, &pe); ok && !running; ok = Process32NextW(snap, &pe)) {
             const std::wstring n = Lower(pe.szExeFile);
-            running = n == L"larp.exe" || n == L"vodka.exe" || n == L"game_scarlett_master.exe";
+            running = n == L"larp.exe" || n == L"vodka.exe" || n == L"clancy.exe" || n == L"game_scarlett_master.exe";
         }
         CloseHandle(snap);
         return running;
@@ -1048,7 +1049,7 @@ std::wstring PickPath(bool folder, const wchar_t* title) {
     dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
     dlg->SetTitle(title);
     if (!folder) {
-        const COMDLG_FILTERSPEC filter[] = {{L"larp.exe", L"larp*.exe"}, {L"Programs (*.exe)", L"*.exe"}};
+        const COMDLG_FILTERSPEC filter[] = {{L"larp.exe", L"larp*.exe;vodka*.exe;clancy*.exe"}, {L"Programs (*.exe)", L"*.exe"}};
         dlg->SetFileTypes(2, filter);
     }
     if (SUCCEEDED(dlg->Show(g_ui.wnd))) {

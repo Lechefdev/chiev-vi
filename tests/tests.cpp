@@ -63,6 +63,7 @@ using namespace shvi;
 TEST(larp_mods_start_helpers) {
     CHECK(IsLarpImageName(L"larp-image-0123456789abcdef.dll"));
     CHECK(IsLarpImageName(L"LARP-IMAGE-0123.dll"));
+    CHECK(IsLarpImageName(L"clancy-image-b99f876b74d4a77f.dll"));
     CHECK(!IsLarpImageName(L"larp-imag.dll"));
     CHECK(!IsLarpImageName(L"shvi_core.dll"));
     CHECK(IsLarpImageName(L"darner-image-0123456789abcdef-p01234567.dll"));

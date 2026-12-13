@@ -35,6 +35,8 @@ Page* Find() {
 
 void Arm() {
     wchar_t v[8];
+    // Clancy (a larp fork) reads CLANCY_TRAINER; the others LARP_TRAINER.
+    if (!GetEnvironmentVariableW(L"CLANCY_TRAINER", v, 8)) SetEnvironmentVariableW(L"CLANCY_TRAINER", L"1");
     if (GetEnvironmentVariableW(L"LARP_TRAINER", v, 8) || GetEnvironmentVariableW(L"DARNER_TRAINER", v, 8)) return;
     SetEnvironmentVariableW(L"LARP_TRAINER", L"1");
 }

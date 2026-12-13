@@ -48,8 +48,8 @@ inline HostInfo HostInfoFromTitle(HMODULE base, std::wstring_view exePath) {
     return h;
 }
 
-// Mods-folder start: larp and Darner map the title as a prepared copy named
-// larp-image-<hash>.dll / darner-image-<hash>[-p<hash>].dll.
+// Mods-folder start: larp, Clancy (a larp fork) and Darner map the title as a prepared copy named
+// larp-image-<hash>.dll / clancy-image-<hash>.dll / darner-image-<hash>[-p<hash>].dll.
 inline bool StartsWithNoCase(std::wstring_view s, std::wstring_view prefix) {
     if (s.size() < prefix.size()) return false;
     for (std::size_t i = 0; i < prefix.size(); ++i) {
@@ -60,7 +60,8 @@ inline bool StartsWithNoCase(std::wstring_view s, std::wstring_view prefix) {
     return true;
 }
 inline bool IsLarpImageName(std::wstring_view baseName) {
-    return StartsWithNoCase(baseName, L"larp-image-") || StartsWithNoCase(baseName, L"darner-image-");
+    return StartsWithNoCase(baseName, L"larp-image-") || StartsWithNoCase(baseName, L"clancy-image-") ||
+           StartsWithNoCase(baseName, L"darner-image-");
 }
 
 // The title exe from the host's command line (`larp.exe run "<game_exe>" --execute ...`,

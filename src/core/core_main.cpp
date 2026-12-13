@@ -743,7 +743,7 @@ int StartOnce(int (*start)(const void*), const void* arg) {
 // ---------------------------------------------------------------- mods-folder start (larp, Darner)
 // larp and Darner load every DLL in their mods folders before they map the title, and call nothing
 // in them afterwards. So with no host patch we ask Windows to tell us about DLL loads, spot the
-// prepared title copy (larp-image-* / darner-image-*.dll) matching the game exe (from the command
+// prepared title copy (larp-image-* / clancy-image-* / darner-image-*.dll) matching the game exe (from the command
 // line, LARP_GAME_DIR / DARNER_GAME_DIR, or shvi-game-dir.txt beside this DLL), wait for the host
 // to bind its imports, then start hosted exactly as victory_on_title_mapped would.
 // Off when SHVI_LOAD_DLLS / LARP_LOAD_DLLS / DARNER_LOAD_DLLS is set (a patched host calls us
@@ -892,7 +892,7 @@ std::wstring TitleExePath() {
         }
         LocalFree(argv);
     }
-    for (const wchar_t* var : {L"LARP_GAME_DIR", L"DARNER_GAME_DIR"}) {  // the host's game folder
+    for (const wchar_t* var : {L"LARP_GAME_DIR", L"CLANCY_GAME_DIR", L"DARNER_GAME_DIR"}) {  // the host's game folder
         if (!exe.empty()) break;
         wchar_t dir[MAX_PATH * 2];
         DWORD n = GetEnvironmentVariableW(var, dir, static_cast<DWORD>(std::size(dir)));
