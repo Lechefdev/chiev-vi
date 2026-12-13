@@ -12513,7 +12513,7 @@ public:
         const std::string k = KeyChoices()[static_cast<std::size_t>(std::clamp(key, 0, static_cast<int>(KeyChoices().size()) - 1))].name;
         return mod > 0 && mod < static_cast<int>(ModChoices().size()) ? ModChoices()[static_cast<std::size_t>(mod)] + "+" + k : k;
     }
-    // Settings > While the menu is open (2026-12-13, a tester's idea, like the radio wheel): Kerosene's game speed
+    // Settings > While the menu is open (2026-12-13, 4Sitam4's idea, like the radio wheel): Kerosene's game speed
     // (MIT; SET_TIME_SCALE held every frame while slowed, set back once) held while the menu is open. Runs after
     // Tick, so it wins over the game speed rows; on close the speed they ask for is written again.
     void StepMenuSlow() {

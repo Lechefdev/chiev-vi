@@ -1385,6 +1385,8 @@ void TestLanguages() {
             sawYear = true;
         }
     CHECK(sawYear);
+    for (const auto& v : trainer::kVehicleNamesEn)  // chiev-vi#10: no social handle or sentence as a car's name
+        CHECK(v.name[0] != '@' && std::string(v.name).size() < 48);
     CHECK(trainer::Trainer::EnglishCarName(0x1234, "Albany").empty());
     // the menu through a translator
     Fixture fx;

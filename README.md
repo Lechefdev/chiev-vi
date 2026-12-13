@@ -190,9 +190,11 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
 - [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT): becoming another person, the 1,424 animations, the car spawner,
   first person, snow, clothes in place, police car versions the full weather list; from 0.10.1: reveal map,
   focus, wanted lock, relationship, criminal profile, no key needed, fuel and play as nearest NPC; from 0.11.0: super jump,
-  grip, auto drive, remember menu values and key bindings with Ctrl, Shift or Alt; animal controls (attack, jump, call, birds fly); and Vehicle Mods: paint and nitrous
-  (the paint catalog from Marek-Codex's pull request #23, offsets from letilav0's VISE, MIT).
+  grip, auto drive, remember menu values and key bindings with Ctrl, Shift or Alt; animal controls (attack, jump, call, birds fly); Vehicle Mods: the Car editor's custom colour and
+  nitrous (Marek-Codex's pull request #23, offsets from letilav0's VISE, MIT); and the game speed behind slow motion while the menu is open.
 - [WorldSmith Trainer VI](https://gitlab.com/WorldSmithVI/WorldSmithTrainerVI) (GPL-3.0-or-later): flying car, teleport gun, into the nearest train, the quick menu.
+- [4Sitam4](https://github.com/4Sitam4): the Car editor (every part live, saved looks, undo, pro builds, mod shops), unique vehicles,
+  teleport keeping your car, the search keys, the fixed English car names (#10), and the idea of slow motion while the menu is open.
 - [larp-trainer](https://github.com/Yoshi-233/larp-trainer) by Yoshi-233 (GPL-3.0): hunger and fatigue, gym sets, clear police attention, stamina lock.
 - [Palmline](https://github.com/Raxu14/palmline) by Raxu14 (GPL-3.0): the Drive, Chaos and Calm presets, and the search behind Search every option.
 - **worldsmith by worldsmithh** ([worldsmith-prone-firing](https://github.com/Zyder99/worldsmith-prone-firing), Zyder99's edition, GPL-3.0-or-later): Prone (F3).
