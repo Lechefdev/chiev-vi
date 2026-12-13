@@ -154,6 +154,8 @@ Other credits
   group as default, config flags, combat attributes, buddy link, loyalty
   kept every second) and bringing the other protagonist before a switch,
   in samples/trainer/trainer.hpp.
+  From VISE's Graphics helpers (animpostfx_play / animpostfx_stop): the
+  blur behind the menu (StepMenuBlur in samples/trainer/trainer.hpp).
   ViceHook (0x000NULL): the idea of ticking inside a game script, which the
   extra creation ticks follow (src/games/gta6/gta6_profile.cpp).
   M0 Mod Menu (GPL-3.0): the game addresses and calls for moving the player

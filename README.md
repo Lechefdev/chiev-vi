@@ -209,6 +209,7 @@ Pull requests are welcome: fixes, new options, translations. Read [CONTRIBUTING.
 - [Palmline](https://github.com/Raxu14/palmline) by Raxu14 (GPL-3.0): the Drive, Chaos and Calm presets, and the search behind Search every option.
 - **worldsmith by worldsmithh** ([worldsmith-prone-firing](https://github.com/Zyder99/worldsmith-prone-firing), Zyder99's edition, GPL-3.0-or-later): Prone (F3).
 - Kerosene's wallet (with KillianG's gta6-mod-sdk and letilav0's VISE, MIT): the stash, as larp-trainer sets it.
+- [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT): the blur behind the menu (its AnimPostFX helpers).
 - [lightbar](https://github.com/keiranross/lightbar) by keiranross (GPL-3.0): the siren in stages.
 - [ViceNativeELS](https://github.com/paulohenriquekavasouza/ViceNativeELS) by paulohenriquekavasouza (MIT): emergency lights, siren and light patterns.
 - [Open All Interiors](https://github.com/AvixWinner/open-all-interiors) by AvixWinner (GPL-3.0): interiors teleport, open story places and doors, weapons indoors.
