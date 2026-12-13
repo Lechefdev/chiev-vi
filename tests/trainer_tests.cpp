@@ -754,6 +754,84 @@ void TestRememberMods() {
     std::remove(file.c_str());
 }
 
+void TestVehiclePresets() {
+    // shvi\trainer_presets.txt: service versions join Police & military (same name and model: one button that takes
+    // the next preset each spawn), unique and mission versions get their own searchable page; a spawn asks for the
+    // base model, then fits the preset on the new car the player sits in
+    Fixture fx;
+    const std::string file = (std::filesystem::temp_directory_path() / "fro_trainer_presets_test.txt").string();
+    {
+        std::FILE* f = std::fopen(file.c_str(), "w");
+        std::fputs("# header\n"
+                   "service\t0x00000000000000AA\t0x11111111\tBase A\tPolice A\n"
+                   "service\t0x00000000000000AA\t0x22222222\tBase A\tPolice A\n"
+                   "unique\t0x00000000000000BB\t0x33333333\tBase B\tGold B\n"
+                   "mission\t0x00000000000000BB\t0x44444444\tBase B\tBase B - mission\n"
+                   "not a preset line\n"
+                   "unique\t0x0\t0x55555555\tX\tNo model\n"
+                   "other\t0x00000000000000BB\t0x66666666\tBase B\tUnknown kind\n", f);
+        std::fclose(f);
+    }
+    fx.t.SetPresetsFile(file);
+    CHECK(fx.t.PresetCount("service") == 1 && fx.t.PresetCount("unique") == 1 && fx.t.PresetCount("mission") == 1);
+    static const char kName[] = "Velum", kMake[] = "Nagasaki";
+    for (const char* n : {"VI_VEHICLE_CATALOG", "VI_VEHICLE_CATALOG_KEY", "VI_VEHICLE_CATALOG_NAME", "VI_VEHICLE_CATALOG_MAKE",
+                          "VI_VEHICLE_CATALOG_TYPE", "VI_CHEAT_SPAWN_VEHICLE"})
+        g_bound.insert(H(n));
+    g_results[H("VI_VEHICLE_CATALOG")] = {1};
+    g_results[H("VI_VEHICLE_CATALOG_KEY")] = {0x1122334455667788ull};
+    g_results[H("VI_VEHICLE_CATALOG_NAME")] = {reinterpret_cast<std::uint64_t>(kName)};
+    g_results[H("VI_VEHICLE_CATALOG_MAKE")] = {reinterpret_cast<std::uint64_t>(kMake)};
+    g_results[H("VI_VEHICLE_CATALOG_TYPE")] = {1};
+    g_results[H("VI_CHEAT_SPAWN_VEHICLE")] = {1};
+    fx.t.Refresh();
+    shvi::ui::Menu menu("FRO TRAINER");
+    fx.t.BuildMenu(menu);
+    const shvi::ui::Page* spawn = nullptr;
+    for (const auto& it : menu.Root().Items())
+        if (it.label == "Vehicles") spawn = it.page->Items()[0].page;
+    CHECK(spawn != nullptr);
+    if (!spawn) return;
+    const shvi::ui::Page *uq = nullptr, *pm = nullptr;
+    for (const auto& it : spawn->Items()) {
+        if (it.label == "Unique vehicles") uq = it.page;
+        if (it.label == "Police & military") pm = it.page;
+    }
+    CHECK(uq && pm);
+    if (!uq || !pm) return;
+    CHECK(uq->IsSearchable() && uq->Items().size() == 4);
+    CHECK(uq->Items()[0].label == "Unique vehicles" && uq->Items()[1].label == "Gold B" && uq->Items()[1].detail == "Base B");
+    CHECK(uq->Items()[3].label == "Base B - mission");
+    const shvi::ui::Item* police = nullptr;
+    for (const auto& it : pm->Items())
+        if (it.label == "Police A") police = &it;
+    CHECK(police && police->detail == "Base A");
+
+    // Gold B: the base model is spawned, then its preset fits the car the player gets in
+    uq->Items()[1].onSelect();
+    CHECK(Count("VI_CHEAT_SPAWN_VEHICLE") == 1 && Last("VI_CHEAT_SPAWN_VEHICLE")->args[0] == 0xBBull);
+    CHECK(Count("_APPLY_VEHICLE_PRESET_BY_HASH") == 0);
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    fx.Frame();
+    fx.Frame(100);
+    CHECK(Count("_APPLY_VEHICLE_PRESET_BY_HASH") == 1 && Last("_APPLY_VEHICLE_PRESET_BY_HASH")->args.back() == 0x33333333ull);
+    fx.Frame(100);
+    CHECK(Count("_APPLY_VEHICLE_PRESET_BY_HASH") == 1);  // once
+
+    // Police A: each press takes the next of its two presets
+    auto logged = [](const char* s) {
+        for (const std::string& l : g_log)
+            if (l.find(s) != std::string::npos) return true;
+        return false;
+    };
+    police->onSelect();
+    CHECK(logged("trainer: spawning Police A (Base A), preset 0x11111111"));
+    fx.Frame(3100);
+    police->onSelect();
+    CHECK(logged("trainer: spawning Police A (Base A), preset 0x22222222"));
+    std::remove(file.c_str());
+}
+
 void TestVehicleCatalogPages() {
     // a one-model catalog (a plane): All vehicles and Planes, each searchable, Enter spawns it
     Fixture fx;
@@ -1984,6 +2062,7 @@ int main() {
     std::printf("> TestFirstPersonEntry\n"); TestFirstPersonEntry();
     std::printf("> TestRememberMods\n"); TestRememberMods();
     std::printf("> TestVehicleCatalogPages\n"); TestVehicleCatalogPages();
+    std::printf("> TestVehiclePresets\n"); TestVehiclePresets();
     std::printf("> TestStatusLine\n"); TestStatusLine();
     std::printf("> TestWeaponGiveThroughWrapper\n"); TestWeaponGiveThroughWrapper();
     std::printf("> TestCarClasses\n"); TestCarClasses();

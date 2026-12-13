@@ -3152,6 +3152,17 @@ public:
     Ref policeOld_{};                         // the vehicle the player was in when asking
     std::uint32_t policeUntil_ = 0;
     int policeNext_[std::size(kPoliceCars)] = {};
+    // Vehicle presets read from shvi\trainer_presets.txt (the player's game data, made on their PC, not this source):
+    // "kind<TAB>0xMODEL<TAB>0xPRESET<TAB>base car<TAB>name" lines. kind: service (police and service versions the table
+    // above lacks), unique (the game's named unique vehicles), mission (unnamed mission versions). Each spawns the base
+    // model, then the game's own preset (the same _APPLY_VEHICLE_PRESET_BY_HASH as the police versions) fits it.
+    struct PresetCar {
+        std::string kind, base, name;
+        ModelKey model = 0;
+        std::vector<std::uint32_t> presets;  // several for a service version: each spawn takes the next
+        std::size_t next = 0;
+    };
+    std::vector<PresetCar> presetCars_;
     std::uint32_t weatherWant_ = 0;           // Beta > every weather: the type asked for
     std::uint32_t tcHash_ = 0;                // our script timecycle modifier (rain, snow)
     std::int32_t tcIndex_ = -1;
@@ -3233,17 +3244,72 @@ public:
     }
     void SpawnPoliceVersion(int i) {
         if (i < 0 || i >= static_cast<int>(std::size(kPoliceCars))) return;
-        const Ctx& c = ctx_;
         const PoliceCar& p = kPoliceCars[i];
         int count = 0;
         while (count < 6 && p.presets[count]) ++count;
         if (!count) return;
-        policePreset_ = p.presets[policeNext_[i] % count];
+        const std::uint32_t preset = p.presets[policeNext_[i] % count];
         policeNext_[i] = (policeNext_[i] + 1) % count;  // each spawn takes the next one
-        policeModel_ = p.model;
+        SpawnPreset(p.model, preset);
+    }
+    // Spawns `model`, then fits the game's preset `preset` on it (the spawned car, or the next one the player sits in).
+    void SpawnPreset(ModelKey model, std::uint32_t preset) {
+        if (!model || !preset) return;
+        const Ctx& c = ctx_;
+        policePreset_ = preset;
+        policeModel_ = model;
         policeUntil_ = c.nowMs + 20000;
         policeOld_ = c.inVehicle ? c.veh : Ref{};
-        CheatVehicle(p.model);
+        CheatVehicle(model);
+    }
+    void SetPresetsFile(const std::string& path) {
+        presetCars_.clear();
+        std::FILE* f = path.empty() ? nullptr : std::fopen(path.c_str(), "r");
+        if (!f) return;
+        char line[512];
+        while (std::fgets(line, sizeof(line), f)) {
+            if (line[0] == '#') continue;
+            std::vector<std::string> cols;
+            std::string cur;
+            for (const char* p = line; *p && *p != '\r' && *p != '\n'; ++p) {
+                if (*p == '\t') { cols.push_back(cur); cur.clear(); } else cur += *p;
+            }
+            cols.push_back(cur);
+            if (cols.size() < 5 || cols[4].empty()) continue;
+            const ModelKey model = std::strtoull(cols[1].c_str(), nullptr, 16);
+            const std::uint32_t preset = static_cast<std::uint32_t>(std::strtoul(cols[2].c_str(), nullptr, 16));
+            if (!model || !preset || (cols[0] != "service" && cols[0] != "unique" && cols[0] != "mission")) continue;
+            auto same = std::find_if(presetCars_.begin(), presetCars_.end(), [&](const PresetCar& p) {
+                return p.kind == "service" && cols[0] == "service" && p.model == model && p.name == cols[4];
+            });
+            if (same != presetCars_.end()) { same->presets.push_back(preset); continue; }
+            PresetCar p;
+            p.kind = cols[0];
+            p.model = model;
+            p.base = cols[3];
+            p.name = cols[4];
+            p.presets.push_back(preset);
+            presetCars_.push_back(std::move(p));
+        }
+        std::fclose(f);
+        char b[96];
+        std::snprintf(b, sizeof(b), "trainer: %zu vehicle presets read (service, unique and mission versions)", presetCars_.size());
+        Log(b);
+    }
+    std::size_t PresetCount(const char* kind) const {
+        std::size_t n = 0;
+        for (const PresetCar& p : presetCars_) n += p.kind == kind ? 1 : 0;
+        return n;
+    }
+    void SpawnPresetCar(std::size_t i) {
+        if (i >= presetCars_.size()) return;
+        PresetCar& p = presetCars_[i];
+        const std::uint32_t preset = p.presets[p.next % p.presets.size()];
+        p.next = (p.next + 1) % p.presets.size();
+        char b[200];
+        std::snprintf(b, sizeof(b), "trainer: spawning %s (%s), preset 0x%08X", p.name.c_str(), p.base.c_str(), preset);
+        Log(b);
+        SpawnPreset(p.model, preset);
     }
     void StepPolicePreset(const Ctx& c) {
         if (!policePreset_) return;
@@ -5710,6 +5776,12 @@ private:
             pm.Section("Police and service");
             for (int i = 0; i < static_cast<int>(std::size(kPoliceCars)); ++i)
                 pm.Button(kPoliceCars[i].name, [this, i] { SpawnPoliceVersion(i); }).Hint("Each spawn takes the next version (livery, lightbar).");
+            for (std::size_t i = 0; i < presetCars_.size(); ++i)
+                if (presetCars_[i].kind == "service")
+                    pm.Button(presetCars_[i].name, [this, i] { SpawnPresetCar(i); })
+                        .Detail(presetCars_[i].base)
+                        .Hint(presetCars_[i].presets.size() > 1 ? "Each spawn takes the next version (from shvi\\trainer_presets.txt)."
+                                                                : "The game's own version of this car (from shvi\\trainer_presets.txt).");
             std::size_t army = 0;
             for (const Car& c : cars_) army += (c.type == 0 && std::string("Military") == CarClass(c.ClassName(), c.make)) ? 1 : 0;
             if (army) {
@@ -5719,7 +5791,28 @@ private:
                 pm.Section("Military");
                 pm.Submenu("Military vehicles", mil).Tag(count(army), kTagCount);
             }
-            page.Submenu("Police & military", pm).Tag(count(std::size(kPoliceCars) + army), kTagCount).Hint("Police, service and army vehicles.");
+            page.Submenu("Police & military", pm).Tag(count(std::size(kPoliceCars) + PresetCount("service") + army), kTagCount).Hint("Police, service and army vehicles.");
+        }
+        if (PresetCount("unique") || PresetCount("mission")) {
+            // The game's unique vehicles: a base model with its preset (paint, parts), by base car, searchable.
+            shvi::ui::Page& uq = menu.AddPage("Unique vehicles");
+            uq.Searchable();
+            for (const char* kind : {"unique", "mission"}) {
+                std::vector<std::size_t> order;
+                for (std::size_t i = 0; i < presetCars_.size(); ++i)
+                    if (presetCars_[i].kind == kind) order.push_back(i);
+                if (order.empty()) continue;
+                std::stable_sort(order.begin(), order.end(), [this](std::size_t a, std::size_t b) {
+                    return presetCars_[a].name < presetCars_[b].name;
+                });
+                uq.Section(std::string(kind) == "unique" ? "Unique vehicles" : "Mission versions (no name in the game)");
+                for (std::size_t i : order)
+                    uq.Button(presetCars_[i].name, [this, i] { SpawnPresetCar(i); })
+                        .Detail(presetCars_[i].base)
+                        .Hint("Spawns the base car with the game's preset for this vehicle (paint, parts). Type to search.");
+            }
+            page.Submenu("Unique vehicles", uq).Tag(count(PresetCount("unique") + PresetCount("mission")), kTagCount)
+                .Hint("The game's named unique vehicles and mission versions, from shvi\\trainer_presets.txt.");
         }
         std::vector<std::string> kinds;
         for (const VehicleKind& k : Kinds()) kinds.push_back(k.name);
@@ -6942,7 +7035,9 @@ private:
         std::string how;
         if (policePreset_ && policeModel_ == ks_.model) {  // Spawn police / service version, only on the car it was picked for
             A::_APPLY_VEHICLE_PRESET_BY_HASH(v, static_cast<std::int32_t>(policePreset_));
-            how += ", police version";
+            char ph[24];
+            std::snprintf(ph, sizeof(ph), ", preset 0x%08X", policePreset_);
+            how += ph;
         }
         policePreset_ = 0;
         // No tracker removal here: twice (2026-12-08 Elegy, 2026-12-09 Paragon) the game closed right after a spawn whose
