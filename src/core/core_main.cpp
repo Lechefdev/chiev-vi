@@ -892,7 +892,7 @@ std::wstring TitleExePath() {
         }
         LocalFree(argv);
     }
-    for (const wchar_t* var : {L"LARP_GAME_DIR", L"CLANCY_GAME_DIR", L"DARNER_GAME_DIR"}) {  // the host's game folder
+    for (const wchar_t* var : {L"LARP_GAME_DIR", L"CLANCY_GAME_DIR", L"MOTHERCORE_GAME_DIR", L"LUNA_GAME_DIR", L"DARNER_GAME_DIR"}) {  // the host's game folder
         if (!exe.empty()) break;
         wchar_t dir[MAX_PATH * 2];
         DWORD n = GetEnvironmentVariableW(var, dir, static_cast<DWORD>(std::size(dir)));

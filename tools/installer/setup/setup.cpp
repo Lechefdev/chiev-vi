@@ -226,16 +226,17 @@ std::wstring ErrorText(DWORD e) {
 
 // ------------------------------------------------------------------ larp
 // larp.exe from what the user picked: the exe itself, or a folder holding it (the release's Larp\ -> bin\larp.exe,
-// a source build -> target\release\larp.exe). Also the larp-based hosts: VODKA (vodka.exe) and LarpCity Neo
-// (LarpNeo\bin\larp.exe), and Clancy, a larp fork (Clancy\bin\clancy.exe).
+// a source build -> target\release\larp.exe). Also the larp-based hosts: VODKA (vodka.exe), LarpCity Neo
+// (LarpNeo\bin\larp.exe), Clancy (Clancy\bin\clancy.exe), mothercore (mothercore.exe), Luna (luna.exe) and MiniXS.
 std::wstring ResolveLarp(const std::wstring& picked) {
     const std::wstring p = CleanDir(picked);
     if (p.empty()) return {};
     if (IsFile(p)) return EndsWith(p, L".exe") ? p : std::wstring();
     for (const wchar_t* rel : {L"larp.exe", L"bin\\larp.exe", L"target\\release\\larp.exe", L"release\\larp.exe", L"Larp\\bin\\larp.exe",
                                L"larp\\target\\release\\larp.exe", L"LarpNeo\\bin\\larp.exe", L"vodka.exe", L"bin\\vodka.exe",
-                               L"target\\release\\vodka.exe", L"clancy.exe", L"bin\\clancy.exe",
-                               L"Clancy\\bin\\clancy.exe", L"target\\release\\clancy.exe"})
+                               L"target\\release\\vodka.exe", L"clancy.exe", L"bin\\clancy.exe", L"Clancy\\bin\\clancy.exe",
+                               L"target\\release\\clancy.exe", L"mothercore.exe", L"bin\\mothercore.exe", L"luna.exe", L"bin\\luna.exe",
+                               L"MiniXS.exe"})
         if (IsFile(Join(p, rel))) return Join(p, rel);
     return {};
 }
@@ -246,9 +247,10 @@ LarpKind CheckLarp(const std::wstring& exe) {
     if (!IsFile(exe)) return LarpKind::Missing;
     std::string bytes;
     if (!ReadAll(exe, bytes, 1ll << 30)) return LarpKind::Missing;
-    static const std::string wide("L\0A\0R\0P\0_\0N\0O\0_\0M\0O\0D\0S\0", 24);
-    return bytes.find("LARP_NO_MODS") != std::string::npos || bytes.find("CLANCY_NO_MODS") != std::string::npos || bytes.find(wide) != std::string::npos ? LarpKind::Ok
-                                                                                                   : LarpKind::NoLoader;
+    // LARP_NO_MODS, and the forks' own names for it (CLANCY_NO_MODS, MOTHERCORE_NO_MODS; Luna builds LUNA_ / LARP_ at
+    // run time): any "_NO_MODS", 8-bit or UTF-16.
+    static const std::string wide("_\0N\0O\0_\0M\0O\0D\0S\0", 16);
+    return bytes.find("_NO_MODS") != std::string::npos || bytes.find(wide) != std::string::npos ? LarpKind::Ok : LarpKind::NoLoader;
 }
 
 // ------------------------------------------------------------------ what Chiev VI needs from the PC and the game
@@ -598,6 +600,9 @@ struct Installer {
             out.push_back(Join(b, L"mods"));
         out.push_back(Join(localAppData, L"VODKA\\mods"));
         out.push_back(Join(localAppData, L"clancy\\mods"));
+        out.push_back(Join(localAppData, L"mothercore\\mods"));
+        out.push_back(Join(localAppData, L"luna\\mods"));
+        out.push_back(Join(localAppData, L"larp-neo\\mods"));
         const std::wstring hosts = Join(localAppData, L"Chiev VI\\hosts");
         WIN32_FIND_DATAW h{}, v{};
         HANDLE fh = FindFirstFileW(Join(hosts, L"*").c_str(), &h);
@@ -668,7 +673,8 @@ struct Installer {
         bool running = false;
         for (BOOL ok = Process32FirstW(snap, &pe); ok && !running; ok = Process32NextW(snap, &pe)) {
             const std::wstring n = Lower(pe.szExeFile);
-            running = n == L"larp.exe" || n == L"vodka.exe" || n == L"clancy.exe" || n == L"game_scarlett_master.exe";
+            running = n == L"larp.exe" || n == L"vodka.exe" || n == L"clancy.exe" || n == L"mothercore.exe" || n == L"luna.exe" ||
+                      n == L"minixs.exe" || n == L"game_scarlett_master.exe";
         }
         CloseHandle(snap);
         return running;
