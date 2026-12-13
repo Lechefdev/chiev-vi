@@ -4964,7 +4964,7 @@ public:
             .Choice("Controller while the menu is open", &settings.pad, {"Character stops", "Keep driving"}, [this] { SaveSettings(); })
             .Hint("Keep driving: only D-pad, A, B, X, Y, LB and RB go to the menu; the sticks and triggers still steer, accelerate and brake.")
             .Toggle("Type to search vehicle lists", &settings.typeSearch, [this] { SaveSettings(); })
-            .Hint("Off: the numpad only moves. On: letters and digits search the list (and may move you).")
+            .Hint("Letters always search a list. On: WASD and the other letters stop moving you as soon as a search page opens.")
             .Toggle("Remember my mods", &settings.rememberMods, [this] { SaveSettings(); })
             .Hint("On: god mode, never wanted, infinite ammo and the like switch back on by themselves 5 s after the game loads.")
             .Toggle("Remember menu values", &settings.rememberValues, [this] { SaveSettings(); })

@@ -309,6 +309,12 @@ std::vector<AutoStep> LoadAutorun(const std::string& shviDir) {
 }
 
 // One autorun or command step: a feature id with an optional value, or a settings pseudo step. Logs what it did.
+// Letters always search a search page (2026-12-13: with "Type to search" off, Spawn vehicle could not be searched).
+// The game's keys (WASD...) are held back only once something is typed, or always with Type to search on.
+bool TypingHeld(const trainer::Trainer& t, const shvi::ui::Menu& m) {
+    return t.settings.typeSearch || m.Current().IsRanked() || !m.Current().Filter().empty();
+}
+
 void RunStep(trainer::Trainer& t, const std::string& id, const std::string& arg, const char* when) {
     char b[320];
     if (id == "settings.experimental") {
@@ -587,7 +593,7 @@ void ScriptMain(void*) {
         {  // no-clip input (Kerosene's keys): WASD, Space/E up, Ctrl/Q down, Shift x4, Alt x0.25; pad left stick, triggers
             float fwd = static_cast<float>(g_forward.load() - g_back.load()), side = 0, up = 0, mult = 1;
 #ifdef _WIN32
-            if (!((t.settings.typeSearch || menu->Current().IsRanked()) && menu->Searching())) {
+            if (!(TypingHeld(t, *menu) && menu->Searching())) {
                 auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
                 fwd = (down('W') ? 1.0f : 0.0f) - (down('S') ? 1.0f : 0.0f);
                 side = (down('D') ? 1.0f : 0.0f) - (down('A') ? 1.0f : 0.0f);
@@ -606,7 +612,7 @@ void ScriptMain(void*) {
 #ifdef _WIN32
             {  // flying car (WorldSmith): W / RT throttle, S / LT brake, Down / stick back climbs, Left / Right banks
                 auto k = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0 ? 1.0f : 0.0f; };
-                const bool typing = (t.settings.typeSearch || menu->Current().IsRanked()) && menu->Searching();
+                const bool typing = TypingHeld(t, *menu) && menu->Searching();
                 const float th = typing ? 0 : std::max(k('W'), rt), br = typing ? 0 : std::max(k('S'), lt);
                 const float pull = typing ? 0 : clamp1(k(VK_DOWN) - k(VK_UP) - ly), bank = typing ? 0 : clamp1(k(VK_RIGHT) - k(VK_LEFT) + lx);
                 t.SetFlyCarInput(th, br, pull, bank);
@@ -656,14 +662,14 @@ void ScriptMain(void*) {
             }
         }
         for (char ch; (ch = g_input.PopChar()) != 0;)
-            if (menu->IsOpen() && (t.settings.typeSearch || menu->Current().IsRanked())) menu->Type(ch);  // Palmline's search always types
+            if (menu->Searching()) menu->Type(ch);  // Palmline's search always types
         // controller: RB + D-pad left opens, D-pad moves, A selects, B goes back, Y the main menu
         std::vector<ui::Action> padActions;
         const std::uint16_t padNow = xpad.Buttons(now);
         padInput.Update(padNow, NowMs(), menu->IsOpen(), padActions);
 #if defined(_WIN32)
         t.Hotkeys([](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }, padNow, menu->IsOpen(),
-                  (t.settings.typeSearch || menu->Current().IsRanked()) && menu->Searching());  // favourites run from their own keys
+                  TypingHeld(t, *menu) && menu->Searching());  // favourites run from their own keys
 #else
         t.Hotkeys(nullptr, padNow, menu->IsOpen(), false);
 #endif
@@ -682,7 +688,7 @@ void ScriptMain(void*) {
             api()->log(sony == 2 ? "trainer: PS5 DualSense found: it drives the menu" : "trainer: PS4 DualShock 4 found: it drives the menu");
 #endif
         for (ui::Action a : padActions) menu->Handle(a);
-        const bool typing = (t.settings.typeSearch || menu->Current().IsRanked()) && menu->Searching();
+        const bool typing = TypingHeld(t, *menu) && menu->Searching();
         g_input.SetTyping(typing);
 #if defined(_WIN32)
         // Settings > Keyboard: 0 the game gets every key, 1 the menu's keys stay in the menu, 2 the whole keyboard does
