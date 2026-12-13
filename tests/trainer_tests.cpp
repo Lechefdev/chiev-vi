@@ -32,11 +32,14 @@ std::vector<shvi_entity_ref> g_vehicles, g_peds;
 std::uint64_t H(const char* n) { return shvi::sdk::EngineHash(n); }
 void Init(std::uint64_t h) { g_hash = h; g_args.clear(); }
 void Push(std::uint64_t v) { g_args.push_back(v); }
+// A test's own answer to a call, after g_results (it may write through pointer arguments and set g_ret).
+std::function<void(std::uint64_t, const std::vector<std::uint64_t>&)> g_onCall;
 std::uint64_t* CallFn() {
     g_calls.push_back({g_hash, g_args});
     std::memset(g_ret, 0, sizeof(g_ret));
     if (auto it = g_results.find(g_hash); it != g_results.end())
         for (std::size_t i = 0; i < it->second.size() && i < 4; ++i) g_ret[i] = it->second[i];
+    if (g_onCall) g_onCall(g_hash, g_args);
     return g_ret;
 }
 int Exists(std::uint64_t h) { return g_bound.count(h) ? 1 : 0; }
@@ -85,6 +88,7 @@ void Reset(bool bindAll) {
     g_log.clear();
     g_vehicles.clear();
     g_peds.clear();
+    g_onCall = nullptr;
     g_results[H("PLAYER_PED_ID")] = {kPed.lo, kPed.hi};
     if (bindAll)
         for (const auto& m : trainer::kNativeMeta) g_bound.insert(H(m.name));
@@ -1458,8 +1462,506 @@ void TestAutoDriveNeedsDriver() {
     CHECK(Count("TASK_VEHICLE_DRIVE_TO_COORD") == before);
 }
 
+// Car editor: the car's categories are read when the player gets in, each row fits its parts live (the one fitted
+// before taken off first), Stock takes it off, and nothing is fitted once the player has left that car.
+void TestCarEditor() {
+    using trainer::Trainer;
+    // every known category name hashes to its value, and no value is listed twice
+    {
+        int bad = 0;
+        std::set<std::uint32_t> seen;
+        for (const auto& p : trainer::kPartNames) {
+            if (trainer::HashName32(p.name) != p.hash || !seen.insert(p.hash).second) ++bad;
+        }
+        CHECK(bad == 0);
+        CHECK(seen.size() == std::size(trainer::kPartNames));
+    }
+    CHECK(Trainer::PrettyPart("bumper_f") == "Bumper front");
+    CHECK(Trainer::PrettyPart("lights_rims_rear") == "Lights rims rear");
+    CHECK(Trainer::PartGroup("stickers_headlight") == "Lights");
+    CHECK(Trainer::PartGroup("calipers_front") == "Wheels and brakes");
+    CHECK(Trainer::PartGroup("engine_wear") == "Wear and dirt");
+    CHECK(Trainer::PartGroup("bumper_r") == "Body");
+    CHECK(Trainer::PartGroup("") == "Not named yet");
+    CHECK(Trainer::PartGroup("Headlights") == "Lights");  // the garage's display names have capitals
+    CHECK(Trainer::PartGroup("Underglow Front") == "Lights");
+    CHECK(Trainer::PartGroup("Window Tints") == "Body");
+    CHECK(Trainer::PartGroup("Steering Wheel") == "Interior");
+
+    Fixture fx;
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    g_results[H("VI_VEHICLE_MOD_LIST")] = {2};  // two categories, two parts each (the fake host writes no hashes: 0)
+    fx.Frame(600);
+    CHECK(Count("VI_VEHICLE_MOD_LIST") == 0);  // not read while the editor is not open
+
+    shvi::ui::Menu first("VI TRAINER");
+    fx.t.BuildMenu(first);
+    for (const auto& it : first.Root().Items())
+        if (it.label == "Vehicles")
+            for (const auto& v : it.page->Items())
+                if (v.label == "Car editor" && !v.page->Items().empty()) v.page->Items()[0].onSelect();  // "Read this car again"
+    CHECK(Count("VI_VEHICLE_MOD_LIST") == 3);  // the categories, then each one's parts
+
+    shvi::ui::Menu menu("VI TRAINER");
+    fx.t.BuildMenu(menu);
+    const shvi::ui::Page* veh = nullptr;
+    const shvi::ui::Page* ed = nullptr;
+    for (const auto& it : menu.Root().Items())
+        if (it.label == "Vehicles") veh = it.page;
+    CHECK(veh != nullptr);
+    if (!veh) return;
+    for (const auto& it : veh->Items())
+        if (it.label == "Car editor") ed = it.page;
+    CHECK(ed != nullptr);
+    if (!ed) return;
+    std::vector<const shvi::ui::Item*> rows;
+    const shvi::ui::Page* unnamed = nullptr;  // the fake host's categories have no name: on their own page
+    for (const auto& it : ed->Items()) {
+        if (it.kind == shvi::ui::Item::Choice) rows.push_back(&it);
+        if (it.kind == shvi::ui::Item::Submenu && it.label.rfind("Categories not named yet", 0) == 0) unnamed = it.page;
+    }
+    CHECK(rows.empty() && unnamed != nullptr);
+    if (unnamed)
+        for (const auto& it : unnamed->Items())
+            if (it.kind == shvi::ui::Item::Choice) rows.push_back(&it);
+    CHECK(rows.size() == 2);
+    if (rows.empty()) return;
+    const shvi::ui::Item& row = *rows[0];
+    CHECK(row.options.size() == 3 && row.options[0] == "Stock");
+    CHECK(row.options[1] == "Part 1/2");  // no name for the part (hash 0 in the fake host)
+
+    *row.ival = 1;
+    row.onSelect();
+    CHECK(Count("_0xF8D9720AB9633C40") == 1 && Count("_0xBAF45734DD937C4E") == 0);
+    CHECK(Count("VI_VEHICLE_APPLY_VARIATION") == 1);
+    fx.Frame(400);  // a row changed again waits its gap (300 ms)
+    *row.ival = 2;
+    row.onSelect();
+    CHECK(Count("_0xBAF45734DD937C4E") == 1 && Count("_0xF8D9720AB9633C40") == 2);
+    fx.Frame(400);
+    *row.ival = 0;
+    row.onSelect();
+    CHECK(Count("_0xBAF45734DD937C4E") == 2 && Count("_0xF8D9720AB9633C40") == 2);
+
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {0, 0};  // got out
+    fx.Frame(600);
+    *row.ival = 1;
+    row.onSelect();
+    CHECK(Count("_0xF8D9720AB9633C40") == 2);  // not fitted on a car the player is not in
+
+    // a car with more than 256 categories (seen in game): each list that does not fit is read again, whole
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    g_results[H("VI_VEHICLE_MOD_LIST")] = {300};
+    fx.Frame(600);
+    const int before = Count("VI_VEHICLE_MOD_LIST");
+    shvi::ui::Menu third("VI TRAINER");
+    fx.t.BuildMenu(third);
+    for (const auto& it : third.Root().Items())
+        if (it.label == "Vehicles")
+            for (const auto& v : it.page->Items())
+                if (v.label == "Car editor" && !v.page->Items().empty()) v.page->Items()[0].onSelect();
+    CHECK(Count("VI_VEHICLE_MOD_LIST") - before == 2 + 300 * 2);
+    const Call* big = Last("VI_VEHICLE_MOD_LIST");
+    CHECK(big && big->args.size() >= 5 && big->args[4] == 300);  // the second read has room for all 300
+}
+
+// Car editor, specialist shops: with shvi\trainer_partshops.txt the page names the car's shop kind, each part shows
+// its kinds, and "Show parts from" keeps one kind's parts, the fitted one keeping its place and fit still working.
+void TestCarEditorShops() {
+    using trainer::Trainer;
+    CHECK(Trainer::ShopKindsText(0) == "");
+    CHECK(Trainer::ShopKindsText(1ull << 10) == "Tuner");
+    CHECK(Trainer::ShopKindsText((1ull << 2) | (1ull << 10)) == "Luxury, Tuner");
+    CHECK(Trainer::ShopKindsText((1ull << 0) | (1ull << 2) | (1ull << 4) | (1ull << 10)) == "Donk, Luxury +2");
+    CHECK(Trainer::ShopKindsText(1ull << 17) == "Special");  // a bit no known shop uses
+
+    // the fake host's parts all hash 0 and its car's model key is 0x5EED
+    const auto path = (std::filesystem::temp_directory_path() / "chiev_test_partshops.txt").string();
+    if (std::FILE* f = std::fopen(path.c_str(), "w")) {
+        std::fputs("# Parts\n0x00000000 0x400\n0x12345678 0x\n# Cars\n0x0000000000005EED 0x404\n", f);
+        std::fclose(f);
+    }
+    Fixture fx;
+    fx.t.SetPartShopsFile(path);
+    std::filesystem::remove(path);
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    g_results[H("GET_ENTITY_MODEL")] = {0x5EEDu};
+    g_results[H("VI_VEHICLE_MOD_LIST")] = {2};
+    fx.Frame(600);  // the player is seen in the car
+    auto editor =[&](shvi::ui::Menu& m) -> const shvi::ui::Page* {
+        fx.t.BuildMenu(m);
+        for (const auto& it : m.Root().Items())
+            if (it.label == "Vehicles")
+                for (const auto& v : it.page->Items())
+                    if (v.label == "Car editor") return v.page;
+        return nullptr;
+    };
+    shvi::ui::Menu first("VI TRAINER");
+    if (const auto* p = editor(first); p && !p->Items().empty()) p->Items()[0].onSelect();  // "Read this car again"
+
+    shvi::ui::Menu menu("VI TRAINER");
+    const shvi::ui::Page* ed = editor(menu);
+    CHECK(ed != nullptr);
+    if (!ed) return;
+    const shvi::ui::Item* specialist = nullptr;
+    const shvi::ui::Item* filter = nullptr;
+    const shvi::ui::Page* unnamed = nullptr;
+    for (const auto& it : ed->Items()) {
+        if (it.label.rfind("This car's specialist", 0) == 0) specialist = &it;
+        if (it.label == "Show parts from") filter = &it;
+        if (it.kind == shvi::ui::Item::Submenu && it.label.rfind("Categories not named yet", 0) == 0) unnamed = it.page;
+    }
+    CHECK(specialist && specialist->label == "This car's specialist: Luxury, Tuner");
+    CHECK(filter && filter->options.size() == 2);  // every shop, then the one kind its 4 parts carry
+    if (!filter || filter->options.size() != 2 || !unnamed) return;
+    CHECK(filter->options[0] == "Every shop" && filter->options[1] == "Tuner, this car's (4)");
+    const shvi::ui::Item* row = nullptr;
+    for (const auto& it : unnamed->Items())
+        if (it.kind == shvi::ui::Item::Choice) { row = &it; break; }
+    CHECK(row && row->options.size() == 3 && row->options[1] == "Part 1/2 [Tuner]");
+    if (!row) return;
+    *row->ival = 2;
+    row->onSelect();
+    CHECK(Count("_0xF8D9720AB9633C40") == 1);
+
+    // only the Tuner parts: the same two, the one fitted still chosen in its row
+    *filter->ival = 1;
+    filter->onSelect();
+    shvi::ui::Menu again("VI TRAINER");
+    const shvi::ui::Page* ed2 = editor(again);
+    const shvi::ui::Page* unnamed2 = nullptr;
+    if (ed2)
+        for (const auto& it : ed2->Items())
+            if (it.kind == shvi::ui::Item::Submenu && it.label.rfind("Categories not named yet", 0) == 0) unnamed2 = it.page;
+    CHECK(unnamed2 != nullptr);
+    if (!unnamed2) return;
+    const shvi::ui::Item* row2 = nullptr;
+    for (const auto& it : unnamed2->Items())
+        if (it.kind == shvi::ui::Item::Choice) { row2 = &it; break; }
+    CHECK(row2 && row2->options.size() == 3 && *row2->ival == 2);
+}
+
+// Car editor tools on a car with two categories: the spoiler (A1, A2) and an unnamed one (B1, B2 "Red LEDs",
+// B3 "Donk Build - Elite"). Spoilers fit again, each fit logged before and after with the car's items around a
+// spoiler; red LEDs, pro builds, saved looks, everything stock and the random look go through the same fit.
+// The editor reads the car's own parts (VI_VEHICLE_ITEMS_READ): Stock puts them back, a saved look keeps the whole car
+// and putting it on undoes every change made since (the game, 2026-12-13: a look kept only the one part fitted here).
+void TestCarEditorCarParts() {
+    const auto looks = (std::filesystem::temp_directory_path() / "chiev_test_carlooks3.txt").string();
+    std::filesystem::remove(looks);
+    constexpr std::uint32_t kCol = 0xC0, kLed = 0xD0, kX = 0xE0, kZ = 0xF0, kTrackerSlot = 0x8C570222u;
+    const std::map<std::uint32_t, std::vector<std::uint32_t>> rows = {
+        {kCol, {0xC1, 0xC2, 0xC3}}, {kLed, {0xD1, 0xD2}}, {kX, {0xE1, 0xE2}}, {kZ, {0xF1, 0xF2}}};
+    std::map<std::uint32_t, std::uint32_t> car = {{kCol, 0xC2}, {kLed, 0xD1}, {kZ, 0xF9}, {kTrackerSlot, 0xBCD8A25Fu}};
+    const std::map<std::uint32_t, std::uint32_t> asItCame = car;
+    auto rowOf = [&](std::uint32_t part) -> std::uint32_t {
+        for (const auto& [c, v] : rows)
+            for (std::uint32_t x : v)
+                if (x == part) return c;
+        return part == 0xF9 ? kZ : 0;
+    };
+    Fixture fx;
+    fx.t.SetCarLooksFile(looks);
+    g_bound.insert(H("VI_VEHICLE_ITEMS_READ"));
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    g_results[H("GET_ENTITY_MODEL")] = {0xBEEFu};
+    g_onCall = [&](std::uint64_t h, const std::vector<std::uint64_t>& a) {
+        if (h == H("VI_VEHICLE_MOD_LIST") && a.size() >= 5) {
+            std::vector<std::uint32_t> v;
+            if (a[2] == 0) {
+                for (const auto& [c, parts] : rows) v.push_back(c);
+            } else if (auto it = rows.find(static_cast<std::uint32_t>(a[2])); it != rows.end()) {
+                v = it->second;
+            }
+            auto* out = reinterpret_cast<std::uint32_t*>(a[3]);
+            for (std::size_t i = 0; i < v.size() && i < a[4]; ++i) out[i] = v[i];
+            g_ret[0] = v.size();
+        } else if (h == H("VI_VEHICLE_ITEMS_READ") && a.size() >= 4) {
+            auto* out = reinterpret_cast<std::uint32_t*>(a[2]);
+            std::uint64_t n = 0;
+            for (const auto& [slot, key] : car) {
+                if (n < a[3]) {
+                    out[2 * n] = slot;
+                    out[2 * n + 1] = key;
+                }
+                ++n;
+            }
+            g_ret[0] = n;
+        } else if (h == H("_0xF8D9720AB9633C40") && a.size() >= 3) {  // fit: in the place of the part there
+            const auto part = static_cast<std::uint32_t>(a[2]);
+            if (std::uint32_t c = rowOf(part)) car[c] = part;
+        } else if (h == H("_0xBAF45734DD937C4E") && a.size() >= 3) {  // remove
+            const auto part = static_cast<std::uint32_t>(a[2]);
+            if (auto it = car.find(rowOf(part)); it != car.end() && it->second == part) car.erase(it);
+        }
+    };
+    fx.Frame(600);
+    std::unique_ptr<shvi::ui::Menu> menu;
+    auto item = [&](const std::string& label) -> const shvi::ui::Item* {
+        menu = std::make_unique<shvi::ui::Menu>("VI TRAINER");
+        fx.t.BuildMenu(*menu);
+        const shvi::ui::Page* ed = nullptr;
+        for (const auto& it : menu->Root().Items())
+            if (it.label == "Vehicles")
+                for (const auto& v : it.page->Items())
+                    if (v.label == "Car editor") ed = v.page;
+        if (!ed) return nullptr;
+        for (const auto& it : ed->Items())
+            if (it.label == label) return &it;
+        for (const auto& it : ed->Items())
+            if (it.kind == shvi::ui::Item::Submenu && it.label.rfind("Categories not named yet", 0) == 0)
+                for (const auto& u : it.page->Items())
+                    if (u.label == label) return &u;
+        return nullptr;
+    };
+    auto pick = [&](const char* row, int sel) {
+        const shvi::ui::Item* r = item(row);
+        CHECK(r != nullptr);
+        if (!r) return;
+        fx.Frame(400);  // a player's pace: a row changed again waits its gap (300 ms)
+        *r->ival = sel;
+        r->onSelect();
+    };
+    auto logged = [&](const char* s) {
+        for (const auto& l : g_log)
+            if (l.find(s) != std::string::npos) return true;
+        return false;
+    };
+    auto fitsOf = [&](std::uint32_t part) {
+        int n = 0;
+        for (const auto& c : g_calls)
+            if (c.hash == H("_0xF8D9720AB9633C40") && c.args.size() >= 3 && static_cast<std::uint32_t>(c.args[2]) == part) ++n;
+        return n;
+    };
+    if (const auto* r = item("Read this car again")) r->onSelect();
+    CHECK(logged("the car has 4 parts on, 3 in the editor's categories (2 of them in their row)"));
+    // the car's own part shows as Stock
+    const shvi::ui::Item* col = item("Category 000000C0");
+    CHECK(col && *col->ival == 0);
+
+    // the whole car saved, the tracker (not an editor category) left out
+    if (const auto* s = item("Save this look")) s->onSelect();
+    std::string saved;
+    if (std::FILE* f = std::fopen(looks.c_str(), "r")) {
+        char line[512] = {};
+        if (std::fgets(line, sizeof(line), f)) saved = line;
+        std::fclose(f);
+    }
+    CHECK(saved.rfind("0x000000000000BEEF|Look 1|full| 0x000000C0:0x000000C2 0x000000D0:0x000000D1 0x000000F0:0x000000F9", 0) == 0);
+    // the same car again is not a second look
+    if (const auto* s = item("Save this look")) s->onSelect();
+    {
+        int lines = 0;
+        if (std::FILE* f = std::fopen(looks.c_str(), "r")) {
+            char line[512];
+            while (std::fgets(line, sizeof(line), f)) ++lines;
+            std::fclose(f);
+        }
+        CHECK(lines == 1 && logged("not saved, the same as Look 1"));
+    }
+
+    // changes: another colour (the car's own is replaced, not taken off first), a new part, other lights, a part in the
+    // row whose own part the row does not offer
+    pick("Category 000000C0", 1);
+    pick("Category 000000E0", 2);
+    pick("Category 000000D0", 2);
+    pick("Category 000000F0", 1);
+    CHECK(car[kCol] == 0xC1 && car[kX] == 0xE2 && car[kLed] == 0xD2 && car[kZ] == 0xF1);
+    CHECK(Count("_0xBAF45734DD937C4E") == 0);
+
+    // putting the look on gives back the car as it was saved
+    if (const auto* p = item("Put it on")) p->onSelect();
+    CHECK(car == asItCame);
+    CHECK(logged("Look 1 put on: 3 fitted, 1 taken off, 0 already there, 0 not on this car"));
+    CHECK(item("Category 000000C0") && *item("Category 000000C0")->ival == 0);
+
+    // putting it on again changes nothing
+    const std::size_t calls = g_calls.size();
+    if (const auto* p = item("Put it on")) p->onSelect();
+    CHECK(car == asItCame);
+    CHECK(logged("Look 1 put on: 0 fitted, 0 taken off, 4 already there, 0 not on this car"));
+    int changes = 0;
+    for (std::size_t k = calls; k < g_calls.size(); ++k)
+        changes += (g_calls[k].hash == H("_0xF8D9720AB9633C40") || g_calls[k].hash == H("_0xBAF45734DD937C4E")) ? 1 : 0;
+    CHECK(changes == 0);
+
+    // undo every change: the same, from what the car had when the editor read it
+    pick("Category 000000C0", 3);
+    pick("Category 000000F0", 2);
+    pick("Category 000000E0", 1);
+    CHECK(car[kCol] == 0xC3 && car[kZ] == 0xF2 && car[kX] == 0xE1);
+    const int f9 = fitsOf(0xF9);
+    if (const auto* u = item("Undo every change")) u->onSelect();
+    CHECK(car == asItCame);
+    CHECK(fitsOf(0xF9) == f9 + 1);  // the car's own part, put back though its row does not list it
+
+    // Stock in one row: that row only
+    pick("Category 000000C0", 1);
+    pick("Category 000000D0", 2);
+    if (const auto* r = item("Category 000000D0")) {  // the same row again at once: fitted once its gap has passed
+        *r->ival = 0;
+        r->onSelect();
+    }
+    CHECK(car[kLed] == 0xD2 && car[kCol] == 0xC1);
+    fx.Frame(400);
+    CHECK(car[kLed] == 0xD1 && car[kCol] == 0xC1);
+    std::filesystem::remove(looks);
+}
+
+void TestCarEditorTools() {
+    using trainer::Trainer;
+    CHECK(Trainer::PartGroup("Leather / Mock Crocodile Leather ...") == "Interior");
+    CHECK(Trainer::PartGroup("Painted / Black Plastic ...") == "Paint and materials");
+    CHECK(Trainer::PartGroup("Gloss / Smooth Gloss / Solid Metallic ...") == "Paint and materials");
+    CHECK(Trainer::PartGroup("Carbon Hood") == "Body");  // the piece first, its material second
+    CHECK(Trainer::PartGroup("bike_mudguard_f") == "Body");
+    CHECK(Trainer::PartGroup("Twin Stripe / Bolt Racer ...") == "Stickers, plates and livery");
+
+    const auto dir = std::filesystem::temp_directory_path();
+    const auto names = (dir / "chiev_test_partnames2.txt").string();
+    const auto looks = (dir / "chiev_test_carlooks.txt").string();
+    std::filesystem::remove(looks);
+    if (std::FILE* f = std::fopen(names.c_str(), "w")) {
+        std::fputs("0x000000B2 Red LEDs\n0x000000B3 Donk Build - Elite\n", f);
+        std::fclose(f);
+    }
+    constexpr std::uint32_t kSpoiler = 0x8CB81681u, kOther = 0x11111111u;
+    Fixture fx;
+    fx.t.SetPartNamesFile(names);
+    fx.t.SetCarLooksFile(looks);
+    std::filesystem::remove(names);
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    g_results[H("GET_ENTITY_MODEL")] = {0xC0FFEEu};
+    g_onCall = [&](std::uint64_t h, const std::vector<std::uint64_t>& a) {
+        if (h != H("VI_VEHICLE_MOD_LIST") || a.size() < 5) return;
+        std::vector<std::uint32_t> v;
+        if (a[2] == 0) v = {kSpoiler, kOther};
+        else if (a[2] == kSpoiler) v = {0xA1, 0xA2};
+        else if (a[2] == kOther) v = {0xB1, 0xB2, 0xB3};
+        auto* out = reinterpret_cast<std::uint32_t*>(a[3]);
+        for (std::size_t i = 0; i < v.size() && i < a[4]; ++i) out[i] = v[i];
+        g_ret[0] = v.size();
+    };
+    fx.Frame(600);
+    std::unique_ptr<shvi::ui::Menu> menu;
+    const shvi::ui::Page* ed = nullptr;
+    auto build = [&] {
+        menu = std::make_unique<shvi::ui::Menu>("VI TRAINER");
+        fx.t.BuildMenu(*menu);
+        ed = nullptr;
+        for (const auto& it : menu->Root().Items())
+            if (it.label == "Vehicles")
+                for (const auto& v : it.page->Items())
+                    if (v.label == "Car editor") ed = v.page;
+    };
+    // an item of the editor page or of its "not named yet" page
+    auto item = [&](const std::string& label) -> const shvi::ui::Item* {
+        build();
+        if (!ed) return nullptr;
+        for (const auto& it : ed->Items())
+            if (it.label == label) return &it;
+        for (const auto& it : ed->Items())
+            if (it.kind == shvi::ui::Item::Submenu && it.label.rfind("Categories not named yet", 0) == 0)
+                for (const auto& u : it.page->Items())
+                    if (u.label == label) return &u;
+        return nullptr;
+    };
+    auto fits = [&](std::uint32_t part) {  // how many times this part was fitted
+        int n = 0;
+        for (const auto& c : g_calls)
+            if (c.hash == H("_0xF8D9720AB9633C40") && c.args.size() >= 3 && static_cast<std::uint32_t>(c.args[2]) == part) ++n;
+        return n;
+    };
+    auto removes = [&](std::uint32_t part) {
+        int n = 0;
+        for (const auto& c : g_calls)
+            if (c.hash == H("_0xBAF45734DD937C4E") && c.args.size() >= 3 && static_cast<std::uint32_t>(c.args[2]) == part) ++n;
+        return n;
+    };
+    auto logged = [&](const char* s) {
+        for (const auto& l : g_log)
+            if (l.find(s) != std::string::npos) return true;
+        return false;
+    };
+    if (const auto* r = item("Read this car again")) r->onSelect();
+
+    // the spoiler row fits, logged begin / end
+    const shvi::ui::Item* spoiler = item("Spoiler");
+    CHECK(spoiler && spoiler->options.size() == 3);
+    if (!spoiler) return;
+    *spoiler->ival = 1;
+    spoiler->onSelect();
+    CHECK(fits(0xA1) == 1);
+    CHECK(logged("fit part 0x000000A1 (category 0x8CB81681, spoiler)") && logged("fit part 0x000000A1: end"));
+    CHECK(logged("refresh the car: begin") && logged("refresh the car: end"));
+
+    // red LEDs, by name
+    if (const auto* r = item("Red LED headlights")) r->onSelect();
+    CHECK(fits(0xB2) == 1);
+    // pro builds: one, fitted in its row (the red LEDs come off first: same row)
+    const shvi::ui::Item* pro = item("Pro build");
+    CHECK(pro && pro->options.size() == 2 && pro->options[1] == "Donk Build - Elite");
+    if (pro) {
+        *pro->ival = 1;
+        pro->onSelect();
+    }
+    CHECK(fits(0xB3) == 1 && removes(0xB2) == 1);
+    // pro builds are spaced 1.2 s: scrolling past one fits only where it stops
+    if (pro) {
+        *pro->ival = 0;
+        pro->onSelect();
+        *pro->ival = 1;
+        pro->onSelect();
+        *pro->ival = 0;
+        pro->onSelect();
+    }
+    CHECK(removes(0xB3) == 0);
+    fx.Frame(600);
+    CHECK(removes(0xB3) == 0);
+    fx.Frame(700);
+    CHECK(removes(0xB3) == 1 && fits(0xB3) == 1);
+
+    // without the car's own parts (an older core): save, undo and put on refuse, and change nothing
+    const std::size_t before = g_calls.size();
+    if (const auto* s = item("Save this look")) s->onSelect();
+    if (const auto* s = item("Undo every change")) s->onSelect();
+    CHECK(!std::filesystem::exists(looks));
+    CHECK(item("Saved look") == nullptr);
+    int changed = 0;
+    for (std::size_t k = before; k < g_calls.size(); ++k)
+        changed += (g_calls[k].hash == H("_0xF8D9720AB9633C40") || g_calls[k].hash == H("_0xBAF45734DD937C4E")) ? 1 : 0;
+    CHECK(changed == 0);
+    // an older look in the file is listed, but not put on
+    if (std::FILE* f = std::fopen(looks.c_str(), "w")) {
+        std::fputs("0x0000000000C0FFEE|Look 1| 0x8CB81681:0x000000A1\n", f);
+        std::fclose(f);
+    }
+    fx.t.SetCarLooksFile(looks);
+    if (const auto* r = item("Read this car again")) r->onSelect();
+    const shvi::ui::Item* look = item("Saved look");
+    CHECK(look && look->options.size() == 1 && look->options[0] == "Look 1 (1 parts)");
+    const int a1 = fits(0xA1);
+    if (const auto* p = item("Put it on")) p->onSelect();
+    CHECK(fits(0xA1) == a1);
+
+    // random look: never the spoiler, never a build; only B1 or B2 in the other row
+    const int a = fits(0xA1) + fits(0xA2), b = fits(0xB1) + fits(0xB2), c = fits(0xB3);
+    if (const auto* r = item("Random look")) r->onSelect();
+    CHECK(fits(0xA1) + fits(0xA2) == a && fits(0xB3) == c && fits(0xB1) + fits(0xB2) == b + 1);
+
+    // deleting the look rewrites the file without it
+    if (const auto* d = item("Delete it")) d->onSelect();
+    CHECK(std::filesystem::exists(looks) && std::filesystem::file_size(looks) == 0);
+    CHECK(item("Saved look") == nullptr);
+    std::filesystem::remove(looks);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the tests that ran
+    std::printf("> TestCarEditor\n"); TestCarEditor();
+    std::printf("> TestCarEditorShops\n"); TestCarEditorShops();
+    std::printf("> TestCarEditorTools\n"); TestCarEditorTools();
+    std::printf("> TestCarEditorCarParts\n"); TestCarEditorCarParts();
     std::printf("> TestMetaTable\n"); TestMetaTable();
     std::printf("> TestEveryNeedIsANamedNative\n"); TestEveryNeedIsANamedNative();
     std::printf("> TestNothingBoundMeansNothingCalled\n"); TestNothingBoundMeansNothingCalled();

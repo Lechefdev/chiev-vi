@@ -3492,6 +3492,9 @@ namespace vitems = gta6::vehicle_items;
 std::int32_t VehicleItemsLog(std::uint64_t lo, std::uint64_t hi) {
     return t_tickThread ? vitems::LogItems(lo, hi) : vitems::kNotGameThread;
 }
+std::int32_t VehicleItemsRead(std::uint64_t lo, std::uint64_t hi, std::uint64_t out, std::int32_t max) {
+    return t_tickThread ? vitems::ReadItemPairs(lo, hi, reinterpret_cast<std::uint32_t*>(out), max) : vitems::kNotGameThread;
+}
 std::int32_t VehicleTrackerCount(std::uint64_t lo, std::uint64_t hi) {
     return t_tickThread ? vitems::TrackerCount(lo, hi) : vitems::kNotGameThread;
 }
@@ -4332,6 +4335,8 @@ private:
             if (can & vitems::kCanRead) {
                 engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_VEHICLE_ITEMS_LOG"), &VehicleItemsLog);
                 engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_VEHICLE_TRACKER_COUNT"), &VehicleTrackerCount);
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t, std::uint64_t, std::int32_t)>(EngineHash("VI_VEHICLE_ITEMS_READ"),
+                                                                                                 &VehicleItemsRead);
             }
             if (can & vitems::kCanRemove)
                 engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_VEHICLE_REMOVE_TRACKERS"), &VehicleRemoveTrackers);

@@ -174,6 +174,7 @@ struct MenyooItem {
     char gender;  // 'M', 'F' or 'U'
 };
 #include "menyoo_data.inc"
+#include "part_names.inc"
 
 // Attribute ranks (Gym page): a port of gta6master (MIT, see NOTICE) as FRO Trainer has it. Neither project checked it
 // in game. Four ranks 0..100; the rank command _0xC9441974E6FA0BD7 takes the character key and is called for attribute
@@ -1736,13 +1737,45 @@ public:
         if (f->options.empty()) f->options.emplace_back("(none)");
         OptionsChanged();
     }
-    // Fitting a spoiler crashed the game (larp 1.1.8, 2026-12-06): the category is refused until that is traced.
+    // Fitting a spoiler crashed the game once (larp 1.1.8, 2026-12-06). The category is allowed again so the crash can
+    // be traced: every fit and removal in it is logged step by step (FitPart), with the car's item list before and after.
     static constexpr std::uint32_t kSpoilerCategory = 0x8CB81681u;
+    // Fits (fit true) or removes one part, with a log line before and after each game call: the log is flushed line by
+    // line, so after a crash the last "begin" line without its "end" names the call that was running. (Spoilers were
+    // kept out of the editor after a crash; fitted this way they worked in game, 2026-12-13.)
+    void FitPart(const Ref& veh, std::uint32_t cat, std::uint32_t item, bool fit, const char* who) {
+        const bool spoiler = cat == kSpoilerCategory;
+        char b[200];
+        std::snprintf(b, sizeof(b), "trainer: %s: %s part 0x%08X (category 0x%08X%s) on car %016llX:%016llX: begin", who,
+                      fit ? "fit" : "remove", item, cat, spoiler ? ", spoiler" : "", static_cast<unsigned long long>(veh.hi),
+                      static_cast<unsigned long long>(veh.lo));
+        EdLog(b);
+        if (fit) AU::_0xF8D9720AB9633C40(veh, static_cast<std::int32_t>(item));
+        else AU::_0xBAF45734DD937C4E(veh, static_cast<std::int32_t>(item));
+        std::snprintf(b, sizeof(b), "trainer: %s: %s part 0x%08X: end", who, fit ? "fit" : "remove", item);
+        EdLog(b);
+    }
+    // The car's look applied again after parts changed, logged the same way (begin / end).
+    void ApplyVariationLogged(const Ref& veh, const char* who) {
+        char b[120];
+        std::snprintf(b, sizeof(b), "trainer: %s: refresh the car: begin", who);
+        EdLog(b);
+        shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_VEHICLE_APPLY_VARIATION"), veh.lo, veh.hi);
+        std::snprintf(b, sizeof(b), "trainer: %s: refresh the car: end", who);
+        EdLog(b);
+    }
     // Vehicle tuning (Menyoo's LSC page): the core lists a category's items for this car; the natives fit and remove one.
     std::vector<std::uint32_t> ModItems(const Ref& veh, std::uint32_t category, std::int32_t* total) {
         std::vector<std::uint32_t> items(256);
-        const auto n = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_VEHICLE_MOD_LIST"), veh.lo, veh.hi, category, items.data(),
-                                                  static_cast<std::int32_t>(items.size()));
+        auto n = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_VEHICLE_MOD_LIST"), veh.lo, veh.hi, category, items.data(),
+                                            static_cast<std::int32_t>(items.size()));
+        // The call says how many there are, writing at most max: a car had more than 256 categories (2026-12-11),
+        // so read again with room for all of them (bounded: a bad count does not allocate without end).
+        if (n > static_cast<std::int32_t>(items.size()) && n <= 65536) {
+            items.assign(static_cast<std::size_t>(n), 0u);
+            n = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_VEHICLE_MOD_LIST"), veh.lo, veh.hi, category, items.data(),
+                                           static_cast<std::int32_t>(items.size()));
+        }
         *total = n;
         items.resize(static_cast<std::size_t>(std::clamp<std::int32_t>(n, 0, static_cast<std::int32_t>(items.size()))));
         return items;
@@ -1758,20 +1791,21 @@ public:
             return;
         }
         const int cat = Find("veh.modcat")->i;
-        if (cat < 0 || cat >= static_cast<int>(std::size(kMenyooModCategories))) return;
-        if (kMenyooModCategories[cat].hash == kSpoilerCategory) {
-            f->options.emplace_back("(spoilers are blocked for now)");
-            Notify("Spoilers are blocked for now: fitting one crashed the game.");
-            OptionsChanged();
-            return;
-        }
+        if (cat < 0 || cat >= static_cast<int>(modCats_.size())) return;
+        const std::uint32_t catHash = modCats_[static_cast<std::size_t>(cat)];
         std::int32_t total = 0;
-        modItems_ = ModItems(c.veh, kMenyooModCategories[cat].hash, &total);
+        modItems_ = ModItems(c.veh, catHash, &total);
         char b[64];
+        std::string line = "trainer: parts of category ";
+        std::snprintf(b, sizeof(b), "0x%08X:", catHash);
+        line += b;
         for (std::size_t k = 0; k < modItems_.size(); ++k) {
             std::snprintf(b, sizeof(b), "%zu of %zu (0x%08X)", k + 1, modItems_.size(), modItems_[k]);
             f->options.emplace_back(b);
+            std::snprintf(b, sizeof(b), " 0x%08X", modItems_[k]);
+            line += b;
         }
+        Log(line.c_str());
         if (modItems_.empty()) f->options.emplace_back(total < 0 ? "(not available)" : "(none for this car)");
         modVeh_ = modItems_.empty() ? Ref{} : c.veh;
         OptionsChanged();
@@ -1781,9 +1815,780 @@ public:
         const int i = Find("veh.moditem")->i;
         if (!c.inVehicle || i < 0 || i >= static_cast<int>(modItems_.size())) { Notify("List the parts first (in the car)."); return; }
         if (!Same(modVeh_, c.veh)) { Notify("Those parts were listed for another car: list them again."); return; }
-        if (fit) AU::_0xF8D9720AB9633C40(c.veh, static_cast<std::int32_t>(modItems_[static_cast<std::size_t>(i)]));
-        else AU::_0xBAF45734DD937C4E(c.veh, static_cast<std::int32_t>(modItems_[static_cast<std::size_t>(i)]));
+        const int cat = Find("veh.modcat")->i;
+        const std::uint32_t catHash = cat >= 0 && cat < static_cast<int>(modCats_.size()) ? modCats_[static_cast<std::size_t>(cat)] : 0;
+        FitPart(c.veh, catHash, modItems_[static_cast<std::size_t>(i)], fit, "tuning");
+        char b[96];
+        std::snprintf(b, sizeof(b), "trainer: part 0x%08X %s", modItems_[static_cast<std::size_t>(i)], fit ? "fitted" : "removed");
+        Log(b);
         Notify(fit ? "Part fitted." : "Part removed.");
+    }
+    // The car's own part categories (VI_VEHICLE_MOD_LIST with category 0), in place of Menyoo's GTA V list: VI has
+    // categories that list does not name (lights, for one). Known ones keep their name, the others show their hash.
+    void ListCarCategories(const Ctx& c) {
+        if (!c.inVehicle) { Notify("Get in a vehicle first."); return; }
+        std::int32_t total = 0;
+        const auto cats = ModItems(c.veh, 0, &total);
+        if (cats.empty()) { Notify(total < 0 ? "Part categories: not available." : "This car has no part categories."); return; }
+        Feature* f = Find("veh.modcat");
+        modCats_ = cats;
+        f->options.clear();
+        f->i = 0;
+        char b[64];
+        std::string line = "trainer: this car's part categories:";
+        for (std::uint32_t h : cats) {
+            const char* known = nullptr;
+            for (const MenyooModCategory& m : kMenyooModCategories)
+                if (m.hash == h) known = m.name;
+            if (known) std::snprintf(b, sizeof(b), "%s", known);
+            else std::snprintf(b, sizeof(b), "Unnamed 0x%08X", h);
+            f->options.emplace_back(b);
+            std::snprintf(b, sizeof(b), " 0x%08X%s", h, known ? "" : "?");
+            line += b;
+        }
+        Log(line.c_str());
+        modItems_.clear();
+        Feature* items = Find("veh.moditem");
+        items->options.assign(1, "(list the parts first)");
+        items->i = 0;
+        OptionsChanged();
+        std::snprintf(b, sizeof(b), "%zu part categories read from this car.", cats.size());
+        Notify(b);
+    }
+
+    // ---------------------------------------------------------------- Car editor
+    // Every part category the car has (VI_VEHICLE_MOD_LIST, category 0), one row each: Left/Right fits the
+    // category's parts one after the other on the car (the game's own fit native, no garage, so nothing is locked),
+    // "Stock" takes off the one fitted here. Category names are joaat hashes: the known ones (part_names.inc,
+    // shvi\trainer_partnames.txt) show by name, under a heading by kind; the others by hash.
+    void SetPartNamesFile(std::string path) {
+        partNamesFile_ = std::move(path);
+        userPartNames_.clear();
+        std::FILE* f = partNamesFile_.empty() ? nullptr : std::fopen(partNamesFile_.c_str(), "r");
+        if (!f) return;
+        char line[256];
+        while (std::fgets(line, sizeof(line), f)) {
+            unsigned h = 0;
+            char name[200] = {};
+            if (std::sscanf(line, "0x%x %199[^\r\n]", &h, name) == 2 && name[0]) userPartNames_[h] = name;
+        }
+        std::fclose(f);
+    }
+    // Specialist mod shops. VI's mod shops each serve a kind of vehicle (donks, lowriders, off-road, tuners...) and
+    // sell parts the others do not. The game's catalog gives each part (its item flags) and each car (its vehicle
+    // info flags) a set of these kinds, one bit each. The bits were matched to the kinds by the cars that carry them
+    // and by each specialist's own build packages, which carry its bit. The car editor fits any part, whatever the
+    // shop, so this only names where a part comes from and lets the list be cut down to one kind.
+    // The flags themselves are the player's game data: shvi\trainer_partshops.txt, made on their PC, not this source.
+    struct ShopKind { int bit; const char* name; };
+    static constexpr ShopKind kShopKinds[] = {{0, "Donk"},       {2, "Luxury"},      {3, "Hot rod"},     {4, "Lowrider"},
+                                              {5, "Muscle"},     {6, "Off-road"},    {7, "Racing"},      {9, "Retro"},
+                                              {10, "Tuner"},     {11, "Car shops"},  {12, "Chopper"},    {13, "Dirt bike"},
+                                              {14, "Sports bike"}, {16, "Bike shops"}};
+    static const char* ShopKindName(int bit) {
+        for (const ShopKind& k : kShopKinds)
+            if (k.bit == bit) return k.name;
+        return "Special";  // a bit no shop above is known to use (a few off-road tyres carry one)
+    }
+    // "Tuner", "Tuner, Luxury", "Tuner, Luxury +2": at most `most` kinds by name; empty for no bit.
+    static std::string ShopKindsText(std::uint64_t flags, std::size_t most = 2) {
+        std::string out;
+        std::size_t shown = 0, more = 0;
+        for (int b = 0; b < 64; ++b) {
+            if (!((flags >> b) & 1)) continue;
+            if (shown < most) {
+                out += (shown ? ", " : "");
+                out += ShopKindName(b);
+                ++shown;
+            } else {
+                ++more;
+            }
+        }
+        if (more) out += " +" + std::to_string(more);
+        return out;
+    }
+    // "0xHASH 0xBITS" lines: under "# Parts" a part's 32-bit hash, under "# Cars" a car's 64-bit model key.
+    void SetPartShopsFile(std::string path) {
+        partShopsFile_ = std::move(path);
+        partShops_.clear();
+        carShops_.clear();
+        std::FILE* f = partShopsFile_.empty() ? nullptr : std::fopen(partShopsFile_.c_str(), "r");
+        if (!f) return;
+        char line[128];
+        bool cars = false;
+        while (std::fgets(line, sizeof(line), f)) {
+            if (line[0] == '#') {
+                if (std::strncmp(line, "# Cars", 6) == 0) cars = true;
+                if (std::strncmp(line, "# Parts", 7) == 0) cars = false;
+                continue;
+            }
+            unsigned long long h = 0, bits = 0;
+            if (std::sscanf(line, "0x%llx 0x%llx", &h, &bits) != 2 || !bits) continue;
+            if (cars) carShops_[h] = bits;
+            else if (h <= 0xFFFFFFFFull) partShops_[static_cast<std::uint32_t>(h)] = bits;
+        }
+        std::fclose(f);
+    }
+    std::uint64_t PartShops(std::uint32_t item) const {
+        auto it = partShops_.find(item);
+        return it == partShops_.end() ? 0 : it->second;
+    }
+    // The "Show parts from" filter: -1 every part, -2 the parts no specialist is tied to, else one kind's bit.
+    bool EdShows(std::uint32_t item) const {
+        const int bit = edShop_ >= 0 && edShop_ < static_cast<int>(edShopBits_.size()) ? edShopBits_[static_cast<std::size_t>(edShop_)] : -1;
+        if (bit == -1) return true;
+        const std::uint64_t f = PartShops(item);
+        return bit == -2 ? f == 0 : ((f >> bit) & 1) != 0;
+    }
+    // The filter's choices for the car just read: every kind its parts carry, with how many, the car's own first.
+    void EdShopChoices() {
+        edShop_ = 0;
+        edShopBits_.assign(1, -1);
+        edShopOpts_.assign(1, "Every shop");
+        if (partShops_.empty()) return;
+        std::map<int, std::size_t> perBit;
+        std::size_t untagged = 0;
+        for (const EdCat& e : ed_)
+            for (std::uint32_t it : e.items) {
+                const std::uint64_t f = PartShops(it);
+                if (!f) ++untagged;
+                for (int b = 0; b < 64; ++b)
+                    if ((f >> b) & 1) ++perBit[b];
+            }
+        char b[96];
+        auto add = [&](int bit, std::size_t n) {
+            std::snprintf(b, sizeof(b), "%s%s (%zu)", ShopKindName(bit), ((edCarShops_ >> bit) & 1) ? ", this car's" : "", n);
+            edShopBits_.push_back(bit);
+            edShopOpts_.emplace_back(b);
+        };
+        for (const auto& [bit, n] : perBit)
+            if ((edCarShops_ >> bit) & 1) add(bit, n);
+        for (const auto& [bit, n] : perBit)
+            if (!((edCarShops_ >> bit) & 1)) add(bit, n);
+        if (untagged) {
+            std::snprintf(b, sizeof(b), "No specialist (%zu)", untagged);
+            edShopBits_.push_back(-2);
+            edShopOpts_.emplace_back(b);
+        }
+    }
+    std::string PartCategoryName(std::uint32_t h) const {
+        if (auto it = userPartNames_.find(h); it != userPartNames_.end()) return it->second;
+        for (const PartName& p : kPartNames)
+            if (p.hash == h) return p.name;
+        return {};
+    }
+    static std::string PrettyPart(const std::string& raw) {
+        std::string out;
+        std::size_t i = 0;
+        while (i <= raw.size()) {
+            std::size_t j = raw.find('_', i);
+            if (j == std::string::npos) j = raw.size();
+            std::string w = raw.substr(i, j - i);
+            if (w == "f") w = "front";
+            else if (w == "r") w = "rear";
+            else if (w == "l") w = "left";
+            if (!w.empty()) out += (out.empty() ? "" : " ") + w;
+            i = j + 1;
+        }
+        if (!out.empty() && out[0] >= 'a' && out[0] <= 'z') out[0] = static_cast<char>(out[0] - 'a' + 'A');
+        return out;
+    }
+    static const char* const* EdGroups() {
+        static const char* const k[] = {"Lights", "Not named yet", "Body", "Paint and materials", "Wheels and brakes",
+                                        "Stickers, plates and livery", "Interior", "Performance and security", "Wear and dirt",
+                                        "Other", nullptr};
+        return k;
+    }
+    static std::string PartGroup(const std::string& name) {
+        if (name.empty()) return "Not named yet";
+        std::string n = name;  // internal names are lower case, display names (the garage's) are not
+        for (char& ch : n)
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        auto has = [&](std::initializer_list<const char*> ws) {
+            for (const char* w : ws)
+                if (n.find(w) != std::string::npos) return true;
+            return false;
+        };
+        if (has({"light", "lamp", "neon", "led", "xenon", "glow", "beam"})) return "Lights";
+        if (has({"wear", "dirt"})) return "Wear and dirt";
+        if (has({"interior", "seat", "dash", "steering", "speaker", "shifter", "upholstery", "leather", "cloth", "suede",
+                 "alcantara", "stitch", "headliner", "carpet"}))
+            return "Interior";
+        if (has({"rim", "wheel", "tyre", "tire", "caliper", "brakedisc", "hubcap"})) return "Wheels and brakes";
+        if (has({"sticker", "badge", "plate", "livery", "plaque", "decal", "stripe", "vinyl", "wrap", "sunstrip"}))
+            return "Stickers, plates and livery";
+        if (has({"engine", "boost", "handling", "drive", "brake", "suspension", "transmission", "audio", "armour", "immobilizer",
+                 "tracker", "alarm"}))
+            return "Performance and security";
+        if (has({"bumper", "bonnet", "boot", "grill", "skirt", "wing", "roof", "door", "spoiler", "splitter", "mirror", "exhaust",
+                 "snorkel", "aerial", "chassis", "window", "cargo", "hood", "trim", "style", "tint", "mudguard", "handguard",
+                 "sissybar", "catches", "diffuser", "fender", "bullbar", "toolbox"}))
+            return "Body";
+        // after Body, so a carbon hood stays a body part: what a row of colours or finishes is made of
+        if (has({"paint", "gloss", "matte", "metallic", "pearl", "chrome", "carbon", "plastic", "anodized", "flake", "glitter",
+                 "colour", "color", "finish", "material"}))
+            return "Paint and materials";
+        return "Other";
+    }
+    void ScanCarEditor(const Ref& veh) {
+        ed_.clear();
+        std::fill(std::begin(edSel_), std::end(edSel_), 0);
+        ++edGen_;
+        edVeh_ = veh;
+        edCarShops_ = 0;
+        edModel_ = exists_("GET_ENTITY_MODEL") ? ModelOf(veh) : 0;
+        if (auto it = carShops_.find(edModel_); it != carShops_.end()) edCarShops_ = it->second;
+        std::int32_t total = 0;
+        const auto cats = ModItems(veh, 0, &total);
+        std::size_t parts = 0, named = 0;
+        for (std::uint32_t h : cats) {
+            if (ed_.size() >= kEdMax) break;
+            EdCat e;
+            e.hash = h;
+            e.name = PartCategoryName(h);
+            e.group = PartGroup(e.name);
+            std::int32_t n = 0;
+            e.items = ModItems(veh, h, &n);
+            parts += e.items.size();
+            named += e.name.empty() ? 0 : 1;
+            ed_.push_back(std::move(e));
+        }
+        EdShopChoices();
+        EdFindBuilds();
+        EdFindLooks();
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: car editor read %zu part categories (%zu named), %zu parts", ed_.size(), named, parts);
+        EdLog(b);
+        EdReadOriginal();
+        std::string line;  // every category and its parts, to name them later
+        for (const EdCat& e : ed_) {
+            std::snprintf(b, sizeof(b), "trainer: car editor 0x%08X %s:", e.hash, e.name.empty() ? "?" : e.name.c_str());
+            line = b;
+            for (std::uint32_t it : e.items) {
+                std::snprintf(b, sizeof(b), " 0x%08X", it);
+                line += b;
+            }
+            EdLog(line);
+        }
+        OptionsChanged();
+    }
+    // Reads the car the player is in while the Car editor page is open (twice a second at most), so getting in a
+    // car costs nothing otherwise; the list stays for the last car after getting out.
+    void StepCarEditor(std::uint32_t now) {
+        EdStepPending(now);
+        if (now - edLook_ < 500) return;
+        edLook_ = now;
+        if (!edPage_ || !menu_ || !menu_->IsOpen() || &menu_->Current() != edPage_) return;
+        if (!ctx_.inVehicle || Same(ctx_.veh, edVeh_) || !exists_("VI_VEHICLE_MOD_LIST")) return;
+        ScanCarEditor(ctx_.veh);
+    }
+    // The editor's own lines go to shvi.log only (Log would also show them on screen as a feature's result).
+    static void EdLog(const std::string& s) {
+        if (shvi::api() && shvi::api()->log) shvi::api()->log(s.c_str());
+    }
+    // The editor changes parts only on the car it read, with the player in it, and with the fit natives bound.
+    bool EdReady() {
+        if (!ctx_.inVehicle || !Same(ctx_.veh, edVeh_) || ed_.empty()) {
+            Notify("Get back in the car these parts were read from.");
+            return false;
+        }
+        if (!exists_("_0xF8D9720AB9633C40") || !exists_("_0xBAF45734DD937C4E")) {
+            Notify("Fitting parts is not available in this build.");
+            return false;
+        }
+        return true;
+    }
+    // The parts on the car now, category -> part (VI_VEHICLE_ITEMS_READ: the game's own list, read only). False when
+    // that list cannot be read; then the editor knows only the parts it fitted itself.
+    bool EdCarParts(std::unordered_map<std::uint32_t, std::uint32_t>* out) {
+        out->clear();
+        if (!exists_("VI_VEHICLE_ITEMS_READ")) return false;
+        std::vector<std::uint32_t> buf(2 * 512);
+        const auto n = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_VEHICLE_ITEMS_READ"), edVeh_.lo, edVeh_.hi, buf.data(),
+                                                  static_cast<std::int32_t>(buf.size() / 2));
+        if (n < 0) {
+            char b[96];
+            std::snprintf(b, sizeof(b), "trainer: car editor: the car's parts could not be read (%d)", n);
+            EdLog(b);
+            return false;
+        }
+        for (std::int32_t k = 0; k < n && k < 512; ++k) (*out)[buf[2 * static_cast<std::size_t>(k)]] = buf[2 * static_cast<std::size_t>(k) + 1];
+        return true;
+    }
+    // Undo, saved looks and putting one on need the car's own parts: without them they would leave rows empty (the
+    // game, 2026-12-13: a look kept one part and putting it on undid nothing). They refuse instead.
+    bool EdCanReadCar() {
+        if (exists_("VI_VEHICLE_ITEMS_READ")) return true;
+        Notify("Needs the newer Chiev core (shvi_core.dll): this one cannot read the car's parts.");
+        return false;
+    }
+    static int IndexOf(const std::vector<std::uint32_t>& v, std::uint32_t x) {
+        for (std::size_t k = 0; k < v.size(); ++k)
+            if (v[k] == x) return static_cast<int>(k);
+        return -1;
+    }
+    // Each row's part as the car came (what "Stock" puts back), read once when the editor reads the car.
+    void EdReadOriginal() {
+        std::unordered_map<std::uint32_t, std::uint32_t> on;
+        if (!EdCarParts(&on)) return;
+        std::size_t inRows = 0, offered = 0;
+        for (EdCat& e : ed_) {
+            auto it = on.find(e.hash);
+            if (it == on.end()) continue;
+            e.orig = it->second;
+            e.origAt = IndexOf(e.items, e.orig);
+            e.fitted = e.origAt;
+            ++inRows;
+            offered += e.origAt >= 0 ? 1 : 0;
+        }
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: car editor: the car has %zu parts on, %zu in the editor's categories (%zu of them in their row)",
+                      on.size(), inRows, offered);
+        EdLog(b);
+    }
+    // Row i gets part `at` (an index into its items; -1: none). The part on the car in that row is taken off first,
+    // unless it is the car's own: fitting a part puts it in the place of the one there (the game does that itself).
+    // Each game call is logged (FitPart).
+    void EdFit(std::size_t i, int at, const char* who) {
+        EdCat& e = ed_[i];
+        if (e.fitted >= 0 && e.fitted < static_cast<int>(e.items.size()) && (at < 0 || e.fitted != e.origAt)) {
+            FitPart(edVeh_, e.hash, e.items[static_cast<std::size_t>(e.fitted)], false, who);
+            e.fitted = -1;
+        }
+        if (at >= 0 && at < static_cast<int>(e.items.size())) {
+            FitPart(edVeh_, e.hash, e.items[static_cast<std::size_t>(at)], true, who);
+            e.fitted = at;
+        }
+    }
+    // Row i back as the car came (its part when the editor read it, or none). True when a part changed.
+    bool EdStock(std::size_t i, const char* who) {
+        EdCat& e = ed_[i];
+        if (e.origAt >= 0) {
+            if (e.fitted == e.origAt) return false;
+            EdFit(i, e.origAt, who);
+            return true;
+        }
+        if (e.fitted < 0) return false;  // nothing fitted here, or the car's own part (one the row does not offer) still on
+        EdFit(i, -1, who);
+        if (e.orig) FitPart(edVeh_, e.hash, e.orig, true, who);
+        return true;
+    }
+    void EdRefresh(const char* who) {
+        if (edRefresh_ && exists_("VI_VEHICLE_APPLY_VARIATION")) ApplyVariationLogged(edVeh_, who);
+    }
+    // A row's Left / Right changes are spaced out. The game loads a part's models after it is fitted, and changing the same
+    // row again before that faulted it (2026-12-13 08:52: three pro builds in 0.9 s, a read of -1 in a game job). A row
+    // changed again too soon is fitted once its gap has passed, with the choice the row shows then: scrolling fast
+    // through a row fits only where it stops.
+    static constexpr int kBuildRow = -2;
+    static constexpr std::uint32_t kRowGapMs = 300, kBuildGapMs = 1200;
+    std::map<int, std::uint32_t> edLastFit_;  // row (or kBuildRow) -> when it was last fitted
+    std::map<int, int> edPending_;            // row (or kBuildRow) -> the editor generation it was asked in
+    bool EdTooSoon(int row, std::uint32_t now) const {
+        auto it = edLastFit_.find(row);
+        return it != edLastFit_.end() && now - it->second < (row == kBuildRow ? kBuildGapMs : kRowGapMs);
+    }
+    void EdApply(int row, int gen, std::uint32_t now) {
+        edPending_.erase(row);
+        edLastFit_[row] = now;
+        if (row == kBuildRow) EdApplyBuild(gen);
+        else EdApplyRow(static_cast<std::size_t>(row), gen);
+    }
+    void EdRequest(int row, int gen) {
+        const std::uint32_t now = clock_();
+        if (EdTooSoon(row, now)) { edPending_[row] = gen; return; }
+        EdApply(row, gen, now);
+    }
+    void EdStepPending(std::uint32_t now) {
+        std::vector<std::pair<int, int>> due;
+        for (const auto& [row, gen] : edPending_)
+            if (!EdTooSoon(row, now)) due.emplace_back(row, gen);
+        for (const auto& [row, gen] : due) EdApply(row, gen, now);
+    }
+    void EdChanged(std::size_t i, int gen) { EdRequest(static_cast<int>(i), gen); }
+    void EdApplyRow(std::size_t i, int gen) {
+        if (gen != edGen_ || i >= ed_.size() || !EdReady()) return;
+        EdCat& e = ed_[i];
+        // the row's choices are the parts the shop filter shows (e.shown, indexes into e.items), after "Stock"
+        const int sel = std::clamp(edSel_[i], 0, static_cast<int>(e.shown.size()));
+        const int at = sel > 0 ? e.shown[static_cast<std::size_t>(sel - 1)] : -1;
+        if (at >= 0) EdFit(i, at, "car editor");
+        else EdStock(i, "car editor");
+        char b[160];
+        if (at >= 0)
+            std::snprintf(b, sizeof(b), "trainer: car editor 0x%08X %s: part %d of %zu (0x%08X) fitted", e.hash,
+                          e.name.empty() ? "?" : e.name.c_str(), at + 1, e.items.size(), e.items[static_cast<std::size_t>(at)]);
+        else
+            std::snprintf(b, sizeof(b), "trainer: car editor 0x%08X %s: back to stock", e.hash, e.name.empty() ? "?" : e.name.c_str());
+        EdLog(b);
+        EdRefresh("car editor");
+    }
+    // A part's display name from shvi\trainer_partnames.txt, or empty.
+    std::string EdPartName(std::uint32_t item) const {
+        auto it = userPartNames_.find(item);
+        return it == userPartNames_.end() ? std::string() : it->second;
+    }
+    static bool NameHas(std::string s, const char* w) {
+        for (char& ch : s)
+            if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        return s.find(w) != std::string::npos;
+    }
+    // A specialist shop's whole package ("<Kind> Build - Standard / Advanced / Elite" in the game's text).
+    bool IsBuild(std::uint32_t item) const { return EdPartName(item).find(" Build - ") != std::string::npos; }
+
+    // ---- Quick actions
+    // Every row back as the car came when the editor read it (without the game's list of the car's parts: every part
+    // this editor fitted taken off).
+    void EdAllStock() {
+        if (!EdReady() || !EdCanReadCar()) return;
+        int n = 0;
+        for (std::size_t i = 0; i < ed_.size(); ++i)
+            if (EdStock(i, "undo every change")) ++n;
+        edBuildSel_ = 0;
+        if (n) EdRefresh("undo every change");
+        OptionsChanged();
+        char b[96];
+        std::snprintf(b, sizeof(b), "%d part(s) put back as the car came.", n);
+        Notify(n ? b : "Nothing to undo: the car is as it came.");
+    }
+    // A random part in every row of two parts or more (under the shop filter): no builds, no wear or dirt, and no
+    // spoiler (spoilers are fitted from their own row while their crash is traced).
+    void EdRandomLook() {
+        if (!EdReady()) return;
+        if (!edRng_) edRng_ = static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u;
+        auto next = [this] {
+            edRng_ ^= edRng_ << 13;
+            edRng_ ^= edRng_ >> 17;
+            edRng_ ^= edRng_ << 5;
+            return edRng_;
+        };
+        int n = 0;
+        for (std::size_t i = 0; i < ed_.size(); ++i) {
+            EdCat& e = ed_[i];
+            if (e.hash == kSpoilerCategory || e.group == "Wear and dirt") continue;
+            std::vector<int> pick;
+            for (int at : e.shown)
+                if (!IsBuild(e.items[static_cast<std::size_t>(at)])) pick.push_back(at);
+            if (pick.size() < 2) continue;
+            EdFit(i, pick[next() % pick.size()], "random look");
+            ++n;
+        }
+        if (n) EdRefresh("random look");
+        OptionsChanged();
+        char b[96];
+        std::snprintf(b, sizeof(b), "Random look: %d part(s) fitted.", n);
+        Notify(b);
+    }
+    // The first red LED headlight part this car takes (by name, or the Cypher's, 0xAA305136, seen in game).
+    void EdRedLeds() {
+        if (!EdReady()) return;
+        for (std::size_t i = 0; i < ed_.size(); ++i)
+            for (std::size_t k = 0; k < ed_[i].items.size(); ++k) {
+                const std::uint32_t item = ed_[i].items[k];
+                if (item != 0xAA305136u && !NameHas(EdPartName(item), "red led")) continue;
+                EdFit(i, static_cast<int>(k), "red leds");
+                EdRefresh("red leds");
+                OptionsChanged();
+                Notify("Red LED headlights fitted.");
+                return;
+            }
+        Notify("This car has no red LED headlights part (or its parts have no names yet).");
+    }
+
+    // ---- Pro builds: each specialist's packages, gathered from the rows that hold them.
+    void EdFindBuilds() {
+        edBuilds_.clear();
+        edBuildOpts_.assign(1, "None");
+        edBuildSel_ = 0;
+        for (std::size_t i = 0; i < ed_.size(); ++i)
+            for (std::size_t k = 0; k < ed_[i].items.size(); ++k)
+                if (IsBuild(ed_[i].items[k])) edBuilds_.push_back({i, static_cast<int>(k)});
+        std::stable_sort(edBuilds_.begin(), edBuilds_.end(), [this](const auto& a, const auto& b) {
+            return EdPartName(ed_[a.first].items[static_cast<std::size_t>(a.second)]) <
+                   EdPartName(ed_[b.first].items[static_cast<std::size_t>(b.second)]);
+        });
+        for (const auto& [i, k] : edBuilds_) edBuildOpts_.push_back(EdPartName(ed_[i].items[static_cast<std::size_t>(k)]));
+    }
+    void EdBuildChanged(int gen) { EdRequest(kBuildRow, gen); }
+    void EdApplyBuild(int gen) {
+        if (gen != edGen_ || !EdReady()) return;
+        const int sel = std::clamp(edBuildSel_, 0, static_cast<int>(edBuilds_.size()));
+        if (sel == 0) {  // take off whichever build this editor fitted
+            for (const auto& [i, k] : edBuilds_)
+                if (ed_[i].fitted == k) EdStock(i, "pro build");
+        } else {
+            const auto [i, k] = edBuilds_[static_cast<std::size_t>(sel - 1)];
+            for (const auto& [j, m] : edBuilds_)  // a build fitted from another row comes off first
+                if (j != i && ed_[j].fitted == m) EdFit(j, -1, "pro build");
+            EdFit(i, k, "pro build");
+        }
+        EdRefresh("pro build");
+        OptionsChanged();
+    }
+
+    // ---- Saved looks: shvi\trainer_carlooks.txt, one line a look: "0xMODELKEY|name|[full|] 0xCATEGORY:0xPART ...".
+    // A full look is every part the car had (read from the game): putting it on also takes off what it did not have.
+    // Without "full" it holds only the parts the editor had fitted (the game's list could not be read).
+    struct CarLook {
+        ModelKey model = 0;
+        std::string name;
+        bool full = false;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> parts;  // category, part
+    };
+    void SetCarLooksFile(std::string path) {
+        carLooksFile_ = std::move(path);
+        carLooks_.clear();
+        std::FILE* f = carLooksFile_.empty() ? nullptr : std::fopen(carLooksFile_.c_str(), "r");
+        if (!f) return;
+        char line[8192];
+        while (std::fgets(line, sizeof(line), f)) {
+            std::string s(line);
+            while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+            const auto a = s.find('|'), b = a == std::string::npos ? a : s.find('|', a + 1);
+            if (b == std::string::npos) continue;
+            CarLook look;
+            unsigned long long m = 0;
+            if (std::sscanf(s.c_str(), "0x%llx", &m) != 1) continue;
+            look.model = m;
+            look.name = s.substr(a + 1, b - a - 1);
+            const char* p = s.c_str() + b + 1;
+            if (std::strncmp(p, "full|", 5) == 0) {
+                look.full = true;
+                p += 5;
+            }
+            unsigned c = 0, it = 0;
+            int used = 0;
+            while (std::sscanf(p, " 0x%x:0x%x%n", &c, &it, &used) == 2) {
+                look.parts.push_back({c, it});
+                p += used;
+            }
+            if (!look.parts.empty()) carLooks_.push_back(std::move(look));
+        }
+        std::fclose(f);
+    }
+    void SaveCarLooks() {
+        if (carLooksFile_.empty()) return;
+        std::FILE* f = std::fopen(carLooksFile_.c_str(), "w");
+        if (!f) { Notify("Could not write shvi\\trainer_carlooks.txt."); return; }
+        for (const CarLook& l : carLooks_) {
+            std::fprintf(f, "0x%016llX|%s|%s", static_cast<unsigned long long>(l.model), l.name.c_str(), l.full ? "full|" : "");
+            for (const auto& [c, it] : l.parts) std::fprintf(f, " 0x%08X:0x%08X", c, it);
+            std::fputc('\n', f);
+        }
+        std::fclose(f);
+    }
+    // The saved looks of the car the editor read (indexes into carLooks_), and the "Saved look" choices.
+    void EdFindLooks() {
+        edLooks_.clear();
+        edLookOpts_.clear();
+        edLookSel_ = 0;
+        char b[96];
+        for (std::size_t n = 0; n < carLooks_.size(); ++n)
+            if (carLooks_[n].model == edModel_) {
+                edLooks_.push_back(n);
+                std::snprintf(b, sizeof(b), "%s (%zu parts)", carLooks_[n].name.c_str(), carLooks_[n].parts.size());
+                edLookOpts_.emplace_back(b);
+            }
+        if (edLookOpts_.empty()) edLookOpts_.emplace_back("(none saved for this car)");
+    }
+    void EdSaveLook() {
+        if (!EdReady() || !EdCanReadCar()) return;
+        CarLook look;
+        look.model = edModel_;
+        std::unordered_map<std::uint32_t, std::uint32_t> on;
+        if (EdCarParts(&on)) {  // the whole car, as it is now, in the editor's categories
+            look.full = true;
+            for (const EdCat& e : ed_)
+                if (auto it = on.find(e.hash); it != on.end()) look.parts.push_back({e.hash, it->second});
+        } else {
+            for (const EdCat& e : ed_)
+                if (e.fitted >= 0 && e.fitted != e.origAt) look.parts.push_back({e.hash, e.items[static_cast<std::size_t>(e.fitted)]});
+        }
+        if (look.parts.empty()) { Notify("Fit parts with this editor first: the look keeps the parts fitted here."); return; }
+        for (const CarLook& l : carLooks_)  // the same car twice is one look
+            if (l.model == edModel_ && l.full == look.full && l.parts == look.parts) {
+                Notify("This look is already saved as " + l.name + ".");
+                EdLog("trainer: car editor: not saved, the same as " + l.name);
+                return;
+            }
+        int num = 0;
+        for (const CarLook& l : carLooks_)
+            if (l.model == edModel_) {
+                int k = 0;
+                if (std::sscanf(l.name.c_str(), "Look %d", &k) == 1) num = std::max(num, k);
+            }
+        look.name = "Look " + std::to_string(num + 1);
+        const std::string name = look.name;
+        const std::size_t parts = look.parts.size();
+        carLooks_.push_back(std::move(look));
+        SaveCarLooks();
+        EdFindLooks();
+        edLookSel_ = static_cast<int>(edLooks_.size()) - 1;
+        OptionsChanged();
+        char b[128];
+        std::snprintf(b, sizeof(b), "%s saved (%zu parts).", name.c_str(), parts);
+        Notify(b);
+        std::snprintf(b, sizeof(b), "trainer: car editor: %s saved, %zu parts%s", name.c_str(), parts,
+                      carLooks_.back().full ? " (the whole car)" : " (the parts fitted here)");
+        EdLog(b);
+    }
+    // A full look puts every row as it was saved: its part, or none. The car's parts are read first, so a part already
+    // there is left alone. An older look (parts fitted here only) fits its parts and leaves the other rows.
+    void EdLoadLook() {
+        if (!EdReady() || !EdCanReadCar()) return;
+        if (edLookSel_ < 0 || edLookSel_ >= static_cast<int>(edLooks_.size())) { Notify("No saved look for this car."); return; }
+        const CarLook& l = carLooks_[edLooks_[static_cast<std::size_t>(edLookSel_)]];
+        std::unordered_map<std::uint32_t, std::uint32_t> want(l.parts.begin(), l.parts.end()), on;
+        const bool read = EdCarParts(&on);
+        int fitted = 0, removed = 0, kept = 0;
+        for (std::size_t i = 0; i < ed_.size(); ++i) {
+            EdCat& e = ed_[i];
+            auto w = want.find(e.hash);
+            if (w == want.end() && !l.full) continue;
+            const std::uint32_t target = w == want.end() ? 0u : w->second;
+            std::uint32_t now = 0;  // the part on the car in this row
+            if (read) {
+                if (auto it = on.find(e.hash); it != on.end()) now = it->second;
+            } else {
+                now = e.fitted >= 0 ? e.items[static_cast<std::size_t>(e.fitted)] : e.orig;
+            }
+            if (want.count(e.hash)) want.erase(e.hash);
+            if (now == target) {
+                e.fitted = target ? IndexOf(e.items, target) : -1;
+                ++kept;
+                continue;
+            }
+            if (!target) {
+                FitPart(edVeh_, e.hash, now, false, "saved look");
+                e.fitted = -1;
+                ++removed;
+            } else {
+                FitPart(edVeh_, e.hash, target, true, "saved look");  // in the place of the part there
+                e.fitted = IndexOf(e.items, target);
+                ++fitted;
+            }
+        }
+        const int missing = static_cast<int>(want.size());  // categories this car does not have
+        if (fitted || removed) EdRefresh("saved look");
+        OptionsChanged();
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: car editor: %s put on: %d fitted, %d taken off, %d already there, %d not on this car",
+                      l.name.c_str(), fitted, removed, kept, missing);
+        EdLog(b);
+        if (missing) std::snprintf(b, sizeof(b), "%s: %d part(s) changed, %d this car no longer offers.", l.name.c_str(), fitted + removed, missing);
+        else std::snprintf(b, sizeof(b), "%s: %d part(s) changed.", l.name.c_str(), fitted + removed);
+        Notify(b);
+    }
+    void EdDeleteLook() {
+        if (edLookSel_ < 0 || edLookSel_ >= static_cast<int>(edLooks_.size())) { Notify("No saved look for this car."); return; }
+        const std::string name = carLooks_[edLooks_[static_cast<std::size_t>(edLookSel_)]].name;
+        carLooks_.erase(carLooks_.begin() + static_cast<std::ptrdiff_t>(edLooks_[static_cast<std::size_t>(edLookSel_)]));
+        SaveCarLooks();
+        EdFindLooks();
+        OptionsChanged();
+        Notify((name + " deleted.").c_str());
+    }
+    void BuildCarEditor(shvi::ui::Menu& menu, shvi::ui::Page& p) {
+        p.Button("Read this car again", [this] {
+            if (!ctx_.inVehicle) { Notify("Get in a car first."); return; }
+            ScanCarEditor(ctx_.veh);
+            Notify("Parts read again.");
+        }).Hint("The list is read by itself when you get in a car. Stock then means the parts the car has at that moment.");
+        p.Toggle("Show categories with one part", &edShowSingles_, [this] { OptionsChanged(); })
+            .Hint("Off: categories with a single part (mostly the one already on the car) are left out.");
+        p.Toggle("Refresh the car after each part", &edRefresh_)
+            .Hint("Applies the car's look again after a change, as Menyoo does. Turn it off if a part does not show or the game stutters.");
+        if (ed_.empty()) {
+            p.Button(exists_("VI_VEHICLE_MOD_LIST") ? "(get in a car: its parts are read then)" : "(not available in this build)", [] {});
+            return;
+        }
+        const int gen = edGen_;
+        char b[160];
+        if (!partShops_.empty()) {
+            p.Section("Mod shops");
+            const std::string kinds = ShopKindsText(edCarShops_, 3);
+            std::snprintf(b, sizeof(b), "This car's specialist: %s", kinds.empty() ? "none" : kinds.c_str());
+            p.Button(b, [] {}).Hint("The mod shop kind that serves this car in the game. Here every part fits, whatever the shop.");
+            p.Choice("Show parts from", &edShop_, edShopOpts_, [this] { OptionsChanged(); })
+                .Hint("Only the parts a kind of specialist shop sells (from shvi\\trainer_partshops.txt). Each part shows its shops.");
+        }
+        p.Section("Quick");
+        p.Button("Red LED headlights", [this] { EdRedLeds(); }).Hint("Fits this car's red LED headlights, if it takes them.");
+        p.Button("Random look", [this] { EdRandomLook(); })
+            .Hint("A random part in every category (under the shop filter). No builds, wear, dirt or spoiler.");
+        p.Button("Undo every change", [this] { EdAllStock(); })
+            .Hint("Puts every part back as the car was when the editor read it (Stock in a row does it for that row).");
+        if (!edBuilds_.empty()) {
+            p.Section("Pro builds");
+            p.Choice("Pro build", &edBuildSel_, edBuildOpts_, [this, gen] { EdBuildChanged(gen); })
+                .Hint("A specialist shop's whole package. None takes off the one fitted here.");
+        }
+        p.Section("Saved looks");
+        p.Button("Save this look", [this] { EdSaveLook(); })
+            .Hint("Keeps every part the car has now, for this car model (shvi\\trainer_carlooks.txt).");
+        if (!edLooks_.empty()) {
+            p.Choice("Saved look", &edLookSel_, edLookOpts_, [] {});
+            p.Button("Put it on", [this] { EdLoadLook(); }).Hint("Puts this car back as it was when the look was saved.");
+            p.Button("Delete it", [this] { EdDeleteLook(); }).Hint("Removes the saved look from the file.");
+        }
+        // Each row lists the parts the shop filter keeps; a part fitted here keeps its place in the row.
+        for (std::size_t i = 0; i < ed_.size(); ++i) {
+            EdCat& e = ed_[i];
+            e.shown.clear();
+            for (std::size_t k = 0; k < e.items.size(); ++k)
+                if (EdShows(e.items[k])) e.shown.push_back(static_cast<int>(k));
+            edSel_[i] = 0;  // Stock: the car's own part
+            for (std::size_t s = 0; s < e.shown.size(); ++s)
+                if (e.shown[s] == e.fitted && e.fitted != e.origAt) edSel_[i] = static_cast<int>(s) + 1;
+        }
+        // Categories without a name go on their own page, so the main one lists what can be read.
+        shvi::ui::Page* unnamed = nullptr;
+        std::size_t unnamedCount = 0;
+        for (const char* const* g = EdGroups(); *g; ++g) {
+            const bool isUnnamed = std::string(*g) == "Not named yet";
+            shvi::ui::Page* target = &p;
+            bool heading = false;
+            for (std::size_t i = 0; i < ed_.size(); ++i) {
+                const EdCat& e = ed_[i];
+                if (e.group != *g) continue;
+                if (e.shown.empty() || (e.shown.size() < 2 && !edShowSingles_)) continue;
+                if (isUnnamed) {
+                    if (!unnamed) unnamed = &menu.AddPage("Categories not named yet");
+                    target = unnamed;
+                    ++unnamedCount;
+                } else if (!heading) {
+                    p.Section(*g);
+                    heading = true;
+                }
+                std::vector<std::string> opts{"Stock"};
+                for (std::size_t s = 0; s < e.shown.size(); ++s) {
+                    const std::uint32_t item = e.items[static_cast<std::size_t>(e.shown[s])];
+                    // a part named in shvi\trainer_partnames.txt (same "0xHASH name" lines as the categories): name first
+                    if (auto it = userPartNames_.find(item); it != userPartNames_.end())
+                        std::snprintf(b, sizeof(b), "%s (%zu/%zu)", it->second.c_str(), s + 1, e.shown.size());
+                    else
+                        std::snprintf(b, sizeof(b), "Part %zu/%zu", s + 1, e.shown.size());
+                    std::string opt = b;
+                    if (const std::string shops = ShopKindsText(PartShops(item)); !shops.empty()) opt += " [" + shops + "]";
+                    opts.emplace_back(std::move(opt));
+                }
+                std::string label;
+                if (e.name.empty()) {
+                    std::snprintf(b, sizeof(b), "Category %08X", e.hash);
+                    label = b;
+                } else {
+                    label = PrettyPart(e.name);
+                }
+                std::snprintf(b, sizeof(b), "0x%08X%s%s, %zu parts. Left/Right fits them on the car.", e.hash, e.name.empty() ? "" : " ",
+                              e.name.c_str(), e.items.size());
+                target->Choice(label, &edSel_[i], opts, [this, i, gen] { EdChanged(i, gen); }).Hint(b);
+            }
+        }
+        if (unnamed) {
+            std::snprintf(b, sizeof(b), "Categories not named yet (%zu)", unnamedCount);
+            p.Section("More");
+            p.Submenu(b, *unnamed).Hint("Part categories whose name is not known yet, by hash.");
+        }
     }
     // Menyoo's MaxOutVehicleLscMods: the last item of each performance and body category (Menyoo takes the last as the
     // top one; not checked).
@@ -1799,13 +2604,14 @@ public:
         const auto items = ModItems(c.veh, cat, &total);
         char b[96];
         if (items.empty()) { std::snprintf(b, sizeof(b), "%s: this car has no parts to fit.", name); Notify(b); return; }
-        AU::_0xF8D9720AB9633C40(c.veh, static_cast<std::int32_t>(items.back()));
+        FitPart(c.veh, cat, items.back(), true, "max part");
         std::snprintf(b, sizeof(b), "%s: top part fitted.", name);
         Notify(b);
     }
     void MaxUpgrade(const Ctx& c) {
         if (!c.inVehicle) { Notify("Get in a vehicle first."); return; }
-        // No spoiler: fitting one crashed the game on larp 1.1.8 (2026-12-06 play test).
+        // No spoiler: fitting one crashed the game on larp 1.1.8 (2026-12-06 play test); spoilers are fitted from their
+        // own row in the Car editor, logged, while that is traced.
         static const std::uint32_t kCats[] = {0x1324C9DAu, 0x3A25339Au, 0x03BC4FB4u, 0xE6DE018Fu,
                                               0x80116E55u, 0xE7A4B1F5u, 0x8D48FD33u, 0x659DA09Bu, 0xA0E3AB7Fu};
         int fitted = 0;
@@ -1813,7 +2619,7 @@ public:
             std::int32_t total = 0;
             const auto items = ModItems(c.veh, cat, &total);
             if (items.empty()) continue;
-            AU::_0xF8D9720AB9633C40(c.veh, static_cast<std::int32_t>(items.back()));
+            FitPart(c.veh, cat, items.back(), true, "max upgrade");
             ++fitted;
         }
         char b[64];
@@ -3248,9 +4054,15 @@ public:
                [this](Ctx& c, Feature&) { MaxUpgrade(c); }).guess = true;
         {
             std::vector<std::string> cats;
-            for (const MenyooModCategory& m : kMenyooModCategories) cats.emplace_back(m.name);
+            modCats_.clear();
+            for (const MenyooModCategory& m : kMenyooModCategories) {
+                cats.emplace_back(m.name);
+                modCats_.push_back(m.hash);
+            }
             ChoiceList(C::Tuning, "veh.modcat", "Part category", {"VI_VEHICLE_MOD_LIST"}, cats, [this](Ctx& c, Feature&) { ListModItems(c); });
         }
+        Action(C::Tuning, "veh.modcats", "Read this car's own part categories", {"VI_VEHICLE_MOD_LIST"},
+               [this](Ctx& c, Feature&) { ListCarCategories(c); }).guess = true;
         Action(C::Tuning, "veh.modlist", "List this car's parts in that category", {"VI_VEHICLE_MOD_LIST"},
                [this](Ctx& c, Feature&) { ListModItems(c); }).guess = true;
         ChoiceList(C::Tuning, "veh.moditem", "Part", {"VI_VEHICLE_MOD_LIST"}, {"(list the parts first)"}, [](Ctx&, Feature&) {});
@@ -3454,6 +4266,7 @@ public:
         StepKeepMine(now);
         StepEngineTeleport(now);
         StepAutoDrive(ctx_);
+        StepCarEditor(now);
     }
 
     // SHVI_RADIO_LOG=1: logs the player's radio station and whether they are in a vehicle when either
@@ -3642,7 +4455,7 @@ public:
             {C::Vehicle, "Personal vehicle", {"veh.jasonpersonal"}},
             {C::Tuning, "Performance", {"veh.maxengine", "veh.maxbrakes", "veh.maxgearbox", "veh.maxsuspension", "veh.power",
                   "veh.maxspeed", "veh.steerbias", "veh.tyresproof", "veh.grip"}},
-            {C::Tuning, "Parts", {"veh.modcat", "veh.modlist", "veh.moditem", "veh.modfit", "veh.modremove"}},
+            {C::Tuning, "Parts", {"veh.modcats", "veh.modcat", "veh.modlist", "veh.moditem", "veh.modfit", "veh.modremove"}},
             {C::Tuning, "Vehicle Mods: paint and nitrous (Kerosene)", {"veh.vmpreset", "veh.vmlive", "veh.vmr1", "veh.vmg1", "veh.vmb1",
                   "veh.vmr2", "veh.vmg2", "veh.vmb2", "veh.vmapply", "veh.vmsame", "veh.vmrestore", "veh.vmcatalog", "veh.vmnitrous",
                   "veh.vmnitrostate", "veh.vmunlimited", "veh.vmrefill"}},
@@ -3824,6 +4637,13 @@ public:
             pages[static_cast<int>(Category::Spawn)]->Submenu("Spawn vehicle", cars).Icon("icons/spawnvehicle")
                 .Hint("Every vehicle of the game: cars, police and military, bikes, boats, aircraft...");
             BuildVehiclePages(menu, cars);
+        }
+        {
+            Page& ed = menu.AddPage("Car editor");
+            edPage_ = &ed;
+            pages[static_cast<int>(Category::Vehicle)]->Submenu("Car editor", ed).Icon("icons/tuning")
+                .Hint("Every part the car you are in can take, fitted live with Left/Right: nothing locked, no garage.");
+            BuildCarEditor(menu, ed);
         }
         menu_ = &menu;
         weaponSearchPage_ = &menu.AddPage("Give weapons");
@@ -12265,6 +13085,45 @@ private:
     bool timeMaxMode_ = false;               // the core's time scale max mode is set (a game speed above 1)
     std::vector<std::uint32_t> modItems_;  // the parts listed for "Part" (Vehicle > Tuning)
     Ref modVeh_{};                         // the car they were listed for
+    std::vector<std::uint32_t> modCats_;   // the categories behind "Part category" (Menyoo's, or the car's own once read)
+    // Car editor (Vehicles > Car editor): the car's own part categories, read when the player gets in.
+    struct EdCat {
+        std::uint32_t hash = 0;
+        std::string name, group;            // name empty: not known (shown by hash)
+        std::vector<std::uint32_t> items;
+        std::vector<int> shown;             // the row's parts under the shop filter (indexes into items), set by the menu
+        int fitted = -1;                    // the part on the car in this row (index into items), -1 none or not known
+        std::uint32_t orig = 0;             // the part the car had here when the editor read it (0: none or not known)
+        int origAt = -1;                    // orig's index into items, -1 when the row does not offer it
+    };
+    static constexpr std::size_t kEdMax = 1024;
+    std::vector<EdCat> ed_;
+    int edSel_[kEdMax] = {};                // each row's choice (0: stock); a fixed array, so the menu's pointers stay good
+    Ref edVeh_{};                           // the car ed_ was read from
+    int edGen_ = 0;                         // bumped on each read: callbacks of an older menu do nothing
+    std::uint32_t edLook_ = 0;
+    shvi::ui::Page* edPage_ = nullptr;      // the Car editor page of the current menu (the car is read while it is open)
+    bool edShowSingles_ = false;            // also list categories with a single part (mostly the stock one)
+    bool edRefresh_ = true;                 // apply the car's variation after each change (Menyoo does after mods)
+    std::string partNamesFile_;             // shvi\trainer_partnames.txt: "0xHASH name" lines, names found in game
+    std::unordered_map<std::uint32_t, std::string> userPartNames_;
+    std::string partShopsFile_;             // shvi\trainer_partshops.txt: the specialist shop bits of parts and cars
+    std::unordered_map<std::uint32_t, std::uint64_t> partShops_;  // part hash -> shop kind bits (kShopKinds)
+    std::unordered_map<std::uint64_t, std::uint64_t> carShops_;   // car model key -> shop kind bits
+    std::uint64_t edCarShops_ = 0;          // the shop kinds of the car ed_ was read from
+    int edShop_ = 0;                        // "Show parts from": index into edShopBits_ / edShopOpts_
+    std::vector<int> edShopBits_{-1};       // -1 every part, -2 parts no specialist is tied to, else a kind's bit
+    std::vector<std::string> edShopOpts_{"Every shop"};
+    ModelKey edModel_ = 0;                  // the model key of the car ed_ was read from
+    std::uint32_t edRng_ = 0;               // "Random look"
+    std::vector<std::pair<std::size_t, int>> edBuilds_;  // pro builds: row, index into its items (by name)
+    std::vector<std::string> edBuildOpts_{"None"};
+    int edBuildSel_ = 0;
+    std::string carLooksFile_;              // shvi\trainer_carlooks.txt
+    std::vector<CarLook> carLooks_;
+    std::vector<std::size_t> edLooks_;      // the saved looks of the car read (indexes into carLooks_)
+    std::vector<std::string> edLookOpts_;
+    int edLookSel_ = 0;
     std::vector<Ref> sirenCars_, gravityCars_;  // the cars "Siren" / "Apply vehicle gravity" changed (put back when off)
     std::vector<Ref> funFrozen_;           // what "Freeze what you shoot" froze (unfrozen when that mode is left)
     std::uint32_t funTeleportAt_ = 0;
