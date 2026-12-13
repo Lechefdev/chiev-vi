@@ -12562,13 +12562,41 @@ public:
     // Settings > Blur behind the menu (2026-12-13, as the weapon wheel does): the game's own pause-menu blur, the
     // AnimPostFX stack HUD_PauseMenu, played while the menu is open and stopped once it closes. Port of VISE's
     // Graphics::animpostfx_play / animpostfx_stop (letilav0, MIT): stack hash and natives from VISE.
-    static constexpr std::uint32_t kPostFxHudPauseMenu = 0xF4089660u;  // VISE: joaat32("HUD_PauseMenu")
+    // 2026-12-13 play test: HUD_PauseMenu alone showed nothing. Each stack is now preloaded and played at full strength,
+    // and 1 s later the game is asked whether it plays; if not, the next pause-menu stack from VISE's notes
+    // (docs/re-deep/interiors-props-timecycles-1.0.2.1.md: UI_PauseTransition, the pause screen's first stack
+    // 0xA2CB4BE0, SwitchHUDIn) is tried. The log says which one played.
+    static constexpr std::uint32_t kMenuBlurStacks[] = {0xF4089660u /* HUD_PauseMenu */, 0x233BEDAAu /* UI_PauseTransition */,
+                                                       0xA2CB4BE0u /* pause screen, first stack */, 0xB2895E1Bu /* SwitchHUDIn */};
+    void PostFx(const char* native, std::uint32_t stack) { shvi::invoke<void>(shvi::sdk::EngineHash(native), static_cast<std::int32_t>(stack)); }
+    void PlayMenuBlur() {
+        const std::uint32_t s = kMenuBlurStacks[menuBlurPick_];
+        if (exists_("_ANIMPOSTFX_PRELOAD_POSTFX_BY_STACKHASH")) PostFx("_ANIMPOSTFX_PRELOAD_POSTFX_BY_STACKHASH", s);
+        PostFx("_ANIMPOSTFX_PLAY_TAG", s);
+        if (exists_("_ANIMPOSTFX_SET_STRENGTH"))
+            shvi::invoke<void>(shvi::sdk::EngineHash("_ANIMPOSTFX_SET_STRENGTH"), static_cast<std::int32_t>(s), 1.0f);
+        menuBlurAt_ = ctx_.nowMs;
+        menuBlurChecked_ = false;
+    }
     void StepMenuBlur() {
         const bool want = settings.menuBlur && menuOpen_ && exists_("_ANIMPOSTFX_PLAY_TAG") && exists_("_ANIMPOSTFX_STOP_STACKHASH_POSTFX");
-        if (want == menuBlurred_) return;
-        menuBlurred_ = want;
-        shvi::invoke<void>(shvi::sdk::EngineHash(want ? "_ANIMPOSTFX_PLAY_TAG" : "_ANIMPOSTFX_STOP_STACKHASH_POSTFX"),
-                           static_cast<std::int32_t>(kPostFxHudPauseMenu));
+        if (want != menuBlurred_) {
+            menuBlurred_ = want;
+            if (want) PlayMenuBlur();
+            else PostFx("_ANIMPOSTFX_STOP_STACKHASH_POSTFX", kMenuBlurStacks[menuBlurPick_]);
+            return;
+        }
+        if (!want || menuBlurChecked_ || ctx_.nowMs - menuBlurAt_ < 1000 || !exists_("_ANIMPOSTFX_IS_STACKHASH_PLAYING")) return;
+        menuBlurChecked_ = true;
+        const std::uint32_t s = kMenuBlurStacks[menuBlurPick_];
+        const bool playing = shvi::invoke<bool>(shvi::sdk::EngineHash("_ANIMPOSTFX_IS_STACKHASH_PLAYING"), static_cast<std::int32_t>(s));
+        char line[160];
+        std::snprintf(line, sizeof line, "trainer: menu blur stack 0x%08X %s", s, playing ? "plays" : "does not play");
+        Log(line);
+        if (playing || menuBlurPick_ + 1 >= static_cast<int>(std::size(kMenuBlurStacks))) return;
+        PostFx("_ANIMPOSTFX_STOP_STACKHASH_POSTFX", s);
+        ++menuBlurPick_;
+        PlayMenuBlur();
     }
     bool MenuDimmed() const { return settings.menuBlur && menuOpen_; }  // trainer_main draws the dark layer
     void Hotkeys(const std::function<bool(int)>& keyDown, std::uint16_t pad, bool menuOpen, bool typing) {
@@ -13332,6 +13360,9 @@ private:
     bool menuOpen_ = false;  // from Hotkeys, every frame
     bool menuSlowed_ = false;  // StepMenuSlow wrote the time scale
     bool menuBlurred_ = false;  // StepMenuBlur started the pause-menu blur
+    int menuBlurPick_ = 0;       // kMenuBlurStacks: the stack in use (moves on when one does not play)
+    std::uint32_t menuBlurAt_ = 0;
+    bool menuBlurChecked_ = false;
     Ref moverPed_{};           // the player No-clip or Fly is moving
     Ref noclipLandEnt_{}, noclipLandPed_{};
     std::uint32_t noclipLandUntil_ = 0, moverLookAt_ = 0;
