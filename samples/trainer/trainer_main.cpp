@@ -481,7 +481,7 @@ void ScriptMain(void*) {
     // menu in purple, =classic the first look of the trainer.
     const char* lookEnv = std::getenv("SHVI_TRAINER_LOOK");
     const std::string look = lookEnv ? lookEnv : "";
-    ui::Style style = ui::ViceGlassStyle("CHIEF VI");
+    ui::Style style = ui::ViceGlassStyle("CHIEV VI");
     style.maxVisible = 14;
     if (look == "vi") style = ui::ViStyle();
     if (look == "zrox") style = ui::BannerStyle("FRO TRAINER", {157, 92, 255, 255}, {96, 40, 176, 255});
@@ -552,7 +552,7 @@ void ScriptMain(void*) {
         api()->log(b);
     }
 
-    auto menu = std::make_unique<ui::Menu>("CHIEF VI");
+    auto menu = std::make_unique<ui::Menu>("CHIEV VI");
     std::uint32_t lastRefresh = 0;
     bool built = false, lastExperimental = t.settings.allowExperimental;
     int lastCars = t.CarsVersion();
@@ -579,7 +579,7 @@ void ScriptMain(void*) {
                 lastCars = t.CarsVersion();
                 bool wasOpen = built && menu->IsOpen();
                 std::vector<int> path = built ? menu->Path() : std::vector<int>{};
-                menu = std::make_unique<ui::Menu>("CHIEF VI");
+                menu = std::make_unique<ui::Menu>("CHIEV VI");
                 t.BuildMenu(*menu);
                 menu->RestorePath(path);
                 menu->SetOpen(wasOpen);

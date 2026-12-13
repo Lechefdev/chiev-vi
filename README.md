@@ -174,7 +174,6 @@ languages.
 - **The Spawn page** (bodyguards, squads, zombie horde, survival waves) doesn't show up in the menu yet.
 - **Second character options** need that point of the story.
 - **Title updates** can move what the menu relies on. Wait for an update here after a title update.
-- The menu banner still reads "CHIEF VI".
 - **Beta test** options are new and not confirmed yet: tell us what happens.
 - **Become someone:** story characters and animals are open for testing, but in our tests becoming a copy of a
   story character froze the game, and going back from an animal closed it. Save first. Go back to your story
