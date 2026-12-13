@@ -1129,7 +1129,7 @@ public:
     // Settings > Experimental UI: the sidebar window (2026-12-09). The list menu's glass look (same colours, same
     // see-through gradient, the pink-orange pill), 30% smaller than the first try and held at the top left. Pages whose
     // rows carry pictures (cars, weapons) are a gallery of tiles. Every row, tile and page is a mouse target (Pointer).
-    struct Hit { float x, y, w, h; int kind, index; };  // kind 0: a main page in the sidebar, 1: a row or tile
+    struct Hit { float x, y, w, h; int kind, index; };  // kind 0: a main page in the sidebar, 1: a row or tile, 2: a page number
     mutable std::vector<Hit> hits_;
     mutable bool hitsOnRoot_ = false;
     float lastPx_ = -1, lastPy_ = -1;
@@ -1236,9 +1236,14 @@ public:
         const float ts = 0.30f * k / 0.7f;
         text(Tr(title), cx0, mid(ty, 0.024f * k / 0.7f, ts), ts, st.boldFont, Color{255, 255, 255, 255}, Align::Left);
         ty += 0.030f * k / 0.7f;
-        const float areaTop = ty, areaBottom = wy + wh - 0.034f * k / 0.7f;
+        const float areaTop = ty, fullBottom = wy + wh - 0.034f * k / 0.7f;
+        float areaBottom = fullBottom;
         const auto& items = p.Items();
         const int n = static_cast<int>(items.size());
+        // pages instead of scrolling (2026-12-13, tester): what doesn't fit goes on page 2, 3...; the numbers are clicked
+        const float tabH = 0.026f * k / 0.7f;
+        int pageCount = 1, pageNow = 0;
+        std::vector<int> pageFirst{0};  // each page's first row, for its number
         // a gallery when most rows carry a picture (cars, weapons)
         int pictured = 0, rows = 0;
         for (const Item& it : items)
@@ -1271,19 +1276,42 @@ public:
             for (int l = 0; l < static_cast<int>(lines.size()); ++l)
                 for (int t : lines[static_cast<std::size_t>(l)].tiles)
                     if (t == cur) curLine = l;
-            if (curLine > 0 && lines[static_cast<std::size_t>(curLine - 1)].tiles.empty()) --curLine;  // keep its heading in view
-            int first = 0;
-            {
+            const int nl = static_cast<int>(lines.size());
+            auto split = [&](float area) {  // the first line of each page; a heading never ends a page
+                std::vector<int> starts{0};
                 float h = 0;
-                for (int l = curLine; l >= 0; --l) {
-                    h += lineH(lines[static_cast<std::size_t>(l)]);
-                    if (h > areaBottom - areaTop + gap) break;
-                    first = l;
+                for (int l = 0; l < nl; ++l) {
+                    const float lh = lineH(lines[static_cast<std::size_t>(l)]);
+                    if (h > 0 && h + lh > area + gap + 0.001f) {
+                        int st0 = l;
+                        if (st0 - 1 > starts.back() && lines[static_cast<std::size_t>(st0 - 1)].tiles.empty()) --st0;
+                        starts.push_back(st0);
+                        h = 0;
+                        for (int j = st0; j < l; ++j) h += lineH(lines[static_cast<std::size_t>(j)]);
+                    }
+                    h += lh;
                 }
+                return starts;
+            };
+            std::vector<int> starts = split(areaBottom - areaTop);
+            if (starts.size() > 1) { areaBottom = fullBottom - tabH; starts = split(areaBottom - areaTop); }
+            int pg = 0;
+            for (int i = 0; i < static_cast<int>(starts.size()); ++i)
+                if (starts[static_cast<std::size_t>(i)] <= curLine) pg = i;
+            pageCount = static_cast<int>(starts.size());
+            pageNow = pg;
+            pageFirst.clear();
+            for (int st0 : starts) {
+                int fi = 0;
+                for (int l = st0; l < nl && !fi; ++l)
+                    if (!lines[static_cast<std::size_t>(l)].tiles.empty()) fi = lines[static_cast<std::size_t>(l)].tiles.front();
+                pageFirst.push_back(fi);
             }
+            const int first = starts[static_cast<std::size_t>(pg)];
+            const int last = pg + 1 < pageCount ? starts[static_cast<std::size_t>(pg + 1)] : nl;
             float yy = areaTop;
             const float hs3 = st.subScale * k / 0.7f * 0.9f;
-            for (int l = first; l < static_cast<int>(lines.size()); ++l) {
+            for (int l = first; l < last; ++l) {
                 const Row& row = lines[static_cast<std::size_t>(l)];
                 if (yy + lineH(row) > areaBottom + gap + 0.001f) break;
                 if (row.tiles.empty()) {
@@ -1317,36 +1345,57 @@ public:
                 text(Tr("Nothing here yet"), cx0, mid(areaTop, 0.03f, itemScale), itemScale, st.font, st.textDim, Align::Left);
         } else {
             // cards: one per section, placed in the shorter of two columns
-            struct Card { std::string head; int first, end; int col; float y, h; };
-            std::vector<Card> cards;
+            struct Card { std::string head; int first, end; int col; float y, h; int page; };
+            struct Sec { std::string head; int first, end; };
+            std::vector<Sec> secs;
             {
                 int start = 0;
                 std::string head;
                 for (int i = 0; i <= n; ++i) {
                     const bool sec = i < n && items[static_cast<std::size_t>(i)].kind == Item::Section;
                     if (i == n || sec) {
-                        if (i > start) cards.push_back({head, start, i, 0, 0, 0});
+                        if (i > start) secs.push_back({head, start, i});
                         if (sec) { head = items[static_cast<std::size_t>(i)].label; start = i + 1; }
                     }
                 }
             }
             const float colGap = 0.009f * k / 0.7f, colW = (cx1 - cx0 - colGap) * 0.5f, rh = st.itemHeight * k,
                         cardHead = 0.022f * k / 0.7f, cardGap = 0.010f * k / 0.7f;
-            float colY[2] = {0, 0};
-            for (Card& c : cards) {
-                c.col = colY[1] < colY[0] - 0.001f ? 1 : 0;
-                c.h = (c.head.empty() ? 0.0f : cardHead) + rh * static_cast<float>(c.end - c.first);
-                c.y = colY[c.col];
-                colY[c.col] += c.h + cardGap;
-            }
-            float offset = 0;  // scroll so the cursor's row is in view
-            for (const Card& c : cards)
-                if (cur >= c.first && cur < c.end) {
-                    const float ry = c.y + (c.head.empty() ? 0.0f : cardHead) + rh * static_cast<float>(cur - c.first);
-                    if (ry + rh > areaBottom - areaTop) offset = ry + rh - (areaBottom - areaTop);
+            std::vector<Card> cards;
+            // a long section is cut in parts that fit; parts fill two columns, then the next page
+            auto place = [&](float area) {
+                cards.clear();
+                const int maxRows = std::max(1, static_cast<int>((area - cardHead) / rh));
+                for (const Sec& sc : secs)
+                    for (int s0 = sc.first; s0 < sc.end; s0 += maxRows) cards.push_back({sc.head, s0, std::min(sc.end, s0 + maxRows), 0, 0, 0, 0});
+                float colY[2] = {0, 0};
+                int page = 0;
+                for (Card& c : cards) {
+                    c.h = (c.head.empty() ? 0.0f : cardHead) + rh * static_cast<float>(c.end - c.first);
+                    int col = colY[1] < colY[0] - 0.001f ? 1 : 0;
+                    if (colY[col] > 0 && colY[col] + c.h > area + 0.001f) {
+                        if (colY[1 - col] + c.h <= area + 0.001f) col = 1 - col;
+                        else { ++page; colY[0] = colY[1] = 0; col = 0; }
+                    }
+                    c.col = col;
+                    c.y = colY[col];
+                    c.page = page;
+                    colY[col] += c.h + cardGap;
                 }
+                return page + 1;
+            };
+            pageCount = place(areaBottom - areaTop);
+            if (pageCount > 1) { areaBottom = fullBottom - tabH; pageCount = place(areaBottom - areaTop); }
+            pageFirst.assign(static_cast<std::size_t>(pageCount), -1);
+            for (const Card& c : cards) {
+                if (cur >= c.first && cur < c.end) pageNow = c.page;
+                int& pf = pageFirst[static_cast<std::size_t>(c.page)];
+                if (pf < 0) pf = c.first;
+            }
+            const float offset = 0;
             const float hs = st.subScale * k / 0.7f * 0.85f;
             for (const Card& c : cards) {
+                if (c.page != pageNow) continue;
                 const float x = cx0 + static_cast<float>(c.col) * (colW + colGap);
                 float y = areaTop + c.y - offset;
                 if (!c.head.empty()) {
@@ -1405,6 +1454,21 @@ public:
                 }
             }
         }
+        if (pageCount > 1) {  // Page  1  2  3: a click opens that page
+            const float ps = itemScale * 0.9f, by = areaBottom + (tabH - tabH * 0.78f) * 0.5f, bh = tabH * 0.78f;
+            const std::string lab = Tr("Page");
+            text(lab, cx0, mid(areaBottom, tabH, ps), ps, st.boldFont, st.textDim, Align::Left);
+            float bx = cx0 + TextWidth(lab, ps, st.boldFont, st) + 0.008f;
+            for (int i = 0; i < pageCount; ++i) {
+                const std::string num = std::to_string(i + 1);
+                const float bw = std::max(bh * ax * 1.3f, TextWidth(num, ps, st.boldFont, st) + 0.012f);
+                if (i == pageNow) pill(bx, by, bw, bh);
+                else box(bx, by, bw, bh, Color{255, 255, 255, 26}, {}, rect::Solid, bh * 0.5f);
+                text(num, bx + bw * 0.5f, mid(by, bh, ps), ps, st.boldFont, i == pageNow ? st.textSelected : st.text, Align::Center);
+                hits_.push_back({bx, by, bw, bh, 2, pageFirst[static_cast<std::size_t>(i)]});
+                bx += bw + 0.005f;
+            }
+        }
         // the selected option's hint, and the keys
         std::string hint = onRoot ? Tr("Click a page, or Up / Down and Enter") : std::string();
         if (!onRoot && cur >= 0 && cur < n) hint = items[static_cast<std::size_t>(cur)].hint;
@@ -1451,6 +1515,18 @@ public:
             return;
         }
         const Hit h = *hit;
+        if (h.kind == 2) {  // a page number: its first row
+            if (!click) return;
+            if (hitsOnRoot_) {
+                const auto& roots = stack_.front().page->Items();
+                const int rc = stack_.front().cursor;
+                if (rc < 0 || rc >= static_cast<int>(roots.size())) return;
+                Activate(roots[static_cast<std::size_t>(rc)]);
+                if (stack_.size() < 2) return;
+            }
+            if (h.index >= 0) stack_.back().cursor = h.index;
+            return;
+        }
         if (h.kind == 0) {  // a main page
             if (moved && stack_.size() == 1) stack_.front().cursor = h.index;
             if (click) {

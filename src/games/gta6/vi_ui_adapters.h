@@ -62,11 +62,13 @@ inline constexpr std::array<std::uint32_t, 22> kPadMenuControls{{
     Joaat("INPUT_VEH_HORN"),
 }};
 
-// Held back while a menu has the pointer: only the weapon wheel's next / previous (the mouse wheel scrolls the
-// menu). Look, shoot and aim are not: larp lets go of mouse look itself (shvi_menu_wants_pointer), and a
-// controller's sticks and triggers keep working.
-inline constexpr std::array<std::uint32_t, 2> kMouseControls{{
+// Held back while a menu has the pointer: the weapon wheel's next / previous (the mouse wheel scrolls the menu) and
+// the camera look (2026-12-13: on VODKA the camera turned with the cursor; larp lets go of mouse look itself).
+inline constexpr std::array<std::uint32_t, 8> kMouseControls{{
     Joaat("INPUT_WEAPON_WHEEL_NEXT"), Joaat("INPUT_WEAPON_WHEEL_PREV"),
+    Joaat("INPUT_LOOK_LR"),           Joaat("INPUT_LOOK_UD"),
+    Joaat("INPUT_LOOK_LEFT_ONLY"),    Joaat("INPUT_LOOK_RIGHT_ONLY"),
+    Joaat("INPUT_LOOK_UP_ONLY"),      Joaat("INPUT_LOOK_DOWN_ONLY"),
 }};
 
 // Calls DISABLE_CONTROL_ACTION(group, control, disableRelated) the way the VM does:
