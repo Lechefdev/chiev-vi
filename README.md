@@ -74,7 +74,7 @@ result at the bottom left of the screen.
 | --- | --- | --- |
 | [larp](https://github.com/larpcity/larp) | 1.1.8 to 1.3.1-rc.4 | `<larp>\mods` (or `<larp>\bin\mods`, or `%LOCALAPPDATA%\larp\mods`) |
 | [LarpCity Neo](https://github.com/larpcity/larpcity-neo) | larp-based | the `mods` folder next to Neo's `larp.exe` |
-| [VODKA](https://github.com/skuza-oss/vodka) | 0.5.5, 0.6.3, 0.7.0 | the `mods` folder next to `vodka.exe` (VODKA reads only that one) |
+| [VODKA](https://github.com/skuza-oss/vodka) | 0.5.5, 0.6.3, 0.7.0, 0.7.3 | the `mods` folder next to `vodka.exe` (VODKA reads only that one) |
 | [Clancy](https://github.com/ka1qux/clancy-larp) | larp fork, not tested yet | `Clancy\bin\mods` (next to `clancy.exe`) |
 
 `Chiev-VI-Setup.exe` puts the core in the right folder for each. Older larp, VIctory or Darner: see

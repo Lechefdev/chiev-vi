@@ -798,9 +798,11 @@ struct Settings {
                                      // kept in trainer_settings.txt: get_in)
     bool keepPrevious = false;       // Vehicles: a new cheat vehicle does not remove the last one
     bool menuBlur = true;            // Settings > Blur behind the menu: the game's pause-menu blur and a dark layer (menu_blur)
+    int menuBlurStrength = 100;      // Settings > Blur strength: 10..100 % of the blur and the dark layer (menu_blur_strength)
     int menuSlow = 0;                // Settings > While the menu is open: 0 normal, 1 slow 50%, 2 slow 25%, 3 paused (menu_slow)
     bool sidebarUi = false;          // Settings > Experimental UI: the sidebar window instead of the list menu (sidebar_ui)
     bool showExperimental = false;   // menu: experimental rows and the Beta test page shown (trainer_settings.txt: show_experimental)
+    bool experimentalNoticed = false;  // the "options are hidden" hint was shown once (experimental_notice)
     int spawnLimit = 10;             // Vehicles, with keepPrevious: the most spawned vehicles kept (Kerosene's Spawn Limit)
     bool cleanMode = false;          // Kerosene's Clean Recording Mode: no notices or status while the menu is closed;
                                      // always starts off, so a fresh game never hides the menu's messages
@@ -911,11 +913,30 @@ public:
         Log("trainer: startup notice shown (" + keys + ")");
     }
     // The startup line, for 12 s (drawn above the status line by trainer_main); empty after.
-    std::string StartupText() const {
-        if (oldCore_ && !startupText_.empty() && ctx_.nowMs - startupAt_ < 30000)
+    std::string StartupText() {
+        if (startupText_.empty()) return {};
+        const std::uint32_t since = ctx_.nowMs - startupAt_;
+        if (oldCore_ && since < 30000)
             return shvi::ui::Tr("Chiev VI: your shvi_core.dll is older than the menu, so most options are hidden. Close the "
                                 "game and run Chiev-VI-Setup.exe again (it puts the new core next to larp.exe / vodka.exe).");
-        return !startupText_.empty() && ctx_.nowMs - startupAt_ < 12000 ? startupText_ : std::string();
+        if (someMissing_ && since < 30000)
+            return shvi::ui::Tr("Chiev VI: some options are hidden because your shvi_core.dll is older than the menu. Close the "
+                                "game and run Chiev-VI-Setup.exe again.");
+        if (since < 12000) return startupText_;
+        // Once per install, after the startup line: where the experimental options are (they are off by default).
+        if (!settings.showExperimental && !settings.experimentalNoticed && since < 24000) {
+            if (const int n = HiddenExperimental(); n > 0) {
+                char t[256];
+                std::snprintf(t, sizeof t, shvi::ui::Tr("Chiev VI: %d more options are hidden. Settings > Show experimental options shows them.").c_str(), n);
+                if (!experimentalNoticeAt_) experimentalNoticeAt_ = ctx_.nowMs;
+                if (ctx_.nowMs - experimentalNoticeAt_ > 10000) {
+                    settings.experimentalNoticed = true;
+                    SaveSettings();
+                }
+                return t;
+            }
+        }
+        return {};
     }
     const std::string& Status() const { return HasNotice() ? notice_ : status_; }
     const std::string& Speedo() const { return speedo_; }  // Vehicle > Speedometer, empty when off or on foot
@@ -985,6 +1006,18 @@ public:
                 "): shvi_core.dll is older than the menu. Close the game and run Chiev-VI-Setup.exe (or copy "
                 "shvi_core.dll into the mods folder next to larp.exe / vodka.exe / clancy.exe).");
         oldCore_ = old;
+        // 2026-12-15: a core a little behind (or a game build the core knows less of) took some options away without a
+        // word. More than 1 in 10 missing is told on screen too; this build lacks under 2 % (7 of 528).
+        someMissing_ = haveCore_ && !old && listed > 0 && lacking * 10 > listed;
+        // One line a change, so a player's shvi.log says why options are not in their menu.
+        if (haveCore_ && (lacking != menuLacking_ || settings.showExperimental != menuLoggedShow_)) {
+            menuLacking_ = lacking;
+            menuLoggedShow_ = settings.showExperimental;
+            Log("trainer: menu: " + std::to_string(listed - lacking) + " of " + std::to_string(listed) + " options can run; " +
+                std::to_string(lacking) + " need natives this core lacks" + (firstMissing.empty() ? "" : " (first: " + firstMissing + ")") +
+                "; " + std::to_string(HiddenExperimental()) + " experimental, " +
+                (settings.showExperimental ? "shown" : "hidden (Settings > Show experimental options)"));
+        }
     }
     // True when most options can't run because the core is older than this menu (see Refresh).
     bool OldCore() const { return oldCore_; }
@@ -1703,6 +1736,89 @@ public:
         Notify("Undressing...");
     }
     // A wardrobe item or a tattoo: fitted through the same queue (streamed first). Clothes replace the slot's item.
+    // For Chiev Core, the roleplay resource of SixM servers: its character page asks through trainer_cmd.txt (SixM's
+    // chiev.run). "rp.wear <item hex>" puts one wardrobe item on the story character played; "rp.story jason|lucia"
+    // takes control of that story character unless already playing them.
+    void RpWear(std::uint32_t item) {
+        for (const MenyooItem& it : kMenyooWardrobe)
+            if (it.item == item) {
+                if (BlockedSlot(it.group)) return;
+                if (!WearFromWardrobe(item)) WearItem(it, true, "Item on.");
+                return;
+            }
+        Log("trainer: rp.wear: not a wardrobe item");
+    }
+    // "rp.clear <category hex>": takes off what the story character wears in one wardrobe category (a slot left
+    // empty in the character page). Only the wardrobe's own categories, never a blocked slot's.
+    void RpClear(std::uint32_t cat) {
+        bool known = false;
+        for (const MenyooItem& it : kMenyooWardrobe)
+            if (it.category == cat) { known = !BlockedSlot(it.group) && std::string(it.group) != "underwear" && std::string(it.group) != "hair"; break; }
+        const std::uint32_t me = MyCharacter();
+        if (!known || !Valid(ctx_.ped) || (me != 0x072B3FF4u && me != 0xD058819Fu)) return;
+        std::uint32_t cats[1] = {cat};
+        shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_PED_REMOVE_CATEGORIES"), ctx_.ped.lo, ctx_.ped.hi, cats, 1, 1);
+    }
+    // rp.cam on|off: Chiev Core's character page. A camera in front of the player, facing them, moved to
+    // their right so they stand in the right half of the screen (the page covers the left half). Made with the
+    // first-person camera's engine (cam_), the only way a camera is safe from the trainer.
+    void RpCam(bool on) { rpCamWant_ = on; }
+    void StepRpCam(Ctx& c) {
+        if (!rpCamWant_) {
+            if (rpCam_.cam >= 0) {
+                if (A::IS_CAM_RENDERING(rpCam_.cam)) cam_.render(false);
+                cam_.destroy(rpCam_.cam);
+                rpCam_ = {};
+                Log("trainer: rp.cam off");
+            }
+            return;
+        }
+        if (rpCam_.cam < 0) {
+            if (fp_.cam >= 0) StopFirstPerson("Chiev Core's character camera");
+            if (c.nowMs - rpCam_.tried < 2000) return;
+            rpCam_.tried = c.nowMs;
+            std::string why = cam_.problem ? cam_.problem() : "no camera engine";
+            if (why.empty() && cam_.state() != fpcam::kOff) why = "a script camera is already on screen";
+            if (!why.empty()) {
+                if (!rpCam_.said) Log("trainer: rp.cam waits: " + why);
+                rpCam_.said = true;
+                return;
+            }
+            const int cam = cam_.create(fpcam::kDefaultScripted);
+            if (cam < 0) return;
+            const std::uint32_t tried = rpCam_.tried;
+            rpCam_ = {};
+            rpCam_.cam = cam;
+            rpCam_.tried = tried;
+            A::SET_CAM_FOV(cam, 42.0f);
+            A::SET_CAM_ACTIVE(cam, true);
+            cam_.render(true);
+            Log("trainer: rp.cam on, camera " + std::to_string(cam));
+        }
+        if (!A::DOES_CAM_EXIST(rpCam_.cam)) {
+            rpCam_ = {};
+            return;
+        }
+        if (!rpCam_.attached || !Same(c.ped, rpCam_.ped)) {
+            // from the ped's middle: x right, y forward, z up
+            A::ATTACH_CAM_TO_ENTITY(rpCam_.cam, c.ped, V(0.85f, 2.8f, 0.15f), true);
+            rpCam_.attached = true;
+            rpCam_.ped = c.ped;
+        }
+        A::SET_CAM_ROT(rpCam_.cam, V(-3.0f, 0.0f, A::GET_ENTITY_HEADING(c.ped) + 180.0f), 2, false);
+    }
+    void RpStory(bool jason) {
+        const std::uint32_t want = jason ? 0x072B3FF4u : 0xD058819Fu;
+        if (MyCharacter() == want) return;
+        // One switch at a time, and none within 10 s of the last: five asked in 2 s closed the game (2026-12-14).
+        const std::uint32_t now = clock_();
+        if (takeAt_ || takeCheck_ || (rpStoryAt_ && now - rpStoryAt_ < 10000)) {
+            Log("trainer: rp.story: a switch is already under way; not asked again");
+            return;
+        }
+        rpStoryAt_ = now;
+        if (Feature* f = Find("player.storytake")) Activate(*f);
+    }
     void WearItem(const MenyooItem& it, bool stack, const char* done) {
         itemQueue_.push_back({it.item, stack, done});
         itemQueueDone_ = done;
@@ -2034,7 +2150,8 @@ public:
         return out;
     }
     static const char* const* EdGroups() {
-        static const char* const k[] = {"Lights", "Not named yet", "Body", "Paint and materials", "Wheels and brakes",
+        // Wheel size and fitment first (GitHub issue #12, 2026-12-15: tyre size and wheel offset asked for)
+        static const char* const k[] = {"Wheel size and fitment", "Lights", "Not named yet", "Body", "Paint and materials", "Wheels and brakes",
                                         "Stickers, plates and livery", "Interior", "Performance and security", "Wear and dirt",
                                         "Other", nullptr};
         return k;
@@ -2049,6 +2166,8 @@ public:
                 if (n.find(w) != std::string::npos) return true;
             return false;
         };
+        // the game's own size and fitment categories: rim size, camber, tyre wall, tyre presets (front and rear)
+        if (has({"rim_size", "camber", "tyres_wall", "tyre_presets"})) return "Wheel size and fitment";
         if (has({"light", "lamp", "neon", "led", "xenon", "glow", "beam"})) return "Lights";
         if (has({"wear", "dirt"})) return "Wear and dirt";
         if (has({"interior", "seat", "dash", "steering", "speaker", "shifter", "upholstery", "leather", "cloth", "suede",
@@ -2462,6 +2581,7 @@ public:
         const std::size_t parts = look.parts.size();
         carLooks_.push_back(std::move(look));
         SaveCarLooks();
+        savedDirty_ = true;
         EdFindLooks();
         edLookSel_ = static_cast<int>(edLooks_.size()) - 1;
         OptionsChanged();
@@ -2524,6 +2644,7 @@ public:
         const std::string name = carLooks_[edLooks_[static_cast<std::size_t>(edLookSel_)]].name;
         carLooks_.erase(carLooks_.begin() + static_cast<std::ptrdiff_t>(edLooks_[static_cast<std::size_t>(edLookSel_)]));
         SaveCarLooks();
+        savedDirty_ = true;
         EdFindLooks();
         OptionsChanged();
         Notify((name + " deleted.").c_str());
@@ -3386,6 +3507,108 @@ public:
         std::snprintf(b, sizeof(b), "trainer: police version: preset 0x%08X applied", policePreset_);
         Log(b);
         policePreset_ = 0;
+    }
+    // ---- Saved vehicles (the idea of Kerosene 0.11.1's Saved Vehicles, MIT; none of its code): every car saved with the
+    // Car editor's "Save this look" (shvi\trainer_carlooks.txt) on one page, for any model. Spawning one gets the player
+    // in the new car, then the Car editor reads it and puts the saved parts on, as "Put on the saved look" does.
+    static constexpr std::uint32_t kSavedSpawnMs = 20000;
+    std::string SavedCarName(const CarLook& l) const {
+        const Car* car = FindCar(l.model);
+        std::string name = car && !car->name.empty() ? car->name : Hex(l.model);
+        return name + "  -  " + l.name;
+    }
+    // The car the player is in, read by the Car editor and saved as a look of its model.
+    void SaveCarIn() {
+        if (!ctx_.inVehicle || !Valid(ctx_.veh)) { Notify("Get in the car you want to save."); return; }
+        if (!exists_("VI_VEHICLE_MOD_LIST") || !EdCanReadCar()) { Notify("Saving a car is not available in this build."); return; }
+        if (!Same(ctx_.veh, edVeh_)) ScanCarEditor(ctx_.veh);
+        const std::size_t before = carLooks_.size();
+        EdSaveLook();
+        if (carLooks_.size() != before) savedDirty_ = true;
+    }
+    void SpawnSavedCar(std::size_t i) {
+        if (i >= carLooks_.size()) return;
+        const CarLook& l = carLooks_[i];
+        savedSpawn_ = static_cast<int>(i);
+        savedSpawnModel_ = l.model;
+        savedSpawnUntil_ = ctx_.nowMs + kSavedSpawnMs;
+        savedSpawnOld_ = ctx_.inVehicle ? ctx_.veh : Ref{};
+        Log("trainer: saved vehicles: spawning " + SavedCarName(l));
+        const bool getIn = settings.getIn;
+        settings.getIn = true;  // the look goes on the car the player sits in
+        CheatVehicle(l.model);
+        settings.getIn = getIn;
+    }
+    // Every frame until the player sits in a new car of that model, or kSavedSpawnMs pass.
+    void StepSavedSpawn(const Ctx& c) {
+        if (savedSpawn_ < 0) return;
+        if (c.nowMs > savedSpawnUntil_ || static_cast<std::size_t>(savedSpawn_) >= carLooks_.size()) {
+            savedSpawn_ = -1;
+            Notify("Saved vehicle: the new car did not show up; its parts were not put on.");
+            return;
+        }
+        if (!c.inVehicle || Same(c.veh, savedSpawnOld_) || ModelOf(c.veh) != savedSpawnModel_) return;
+        const std::size_t want = static_cast<std::size_t>(savedSpawn_);
+        savedSpawn_ = -1;
+        ScanCarEditor(c.veh);
+        for (std::size_t k = 0; k < edLooks_.size(); ++k)
+            if (edLooks_[k] == want) edLookSel_ = static_cast<int>(k);
+        if (edLookSel_ < 0 || edLookSel_ >= static_cast<int>(edLooks_.size()) || edLooks_[static_cast<std::size_t>(edLookSel_)] != want) return;
+        EdLoadLook();
+    }
+    // Put a saved look on the car the player is in (the same model).
+    void PutSavedOnCar(std::size_t i) {
+        if (i >= carLooks_.size()) return;
+        if (!ctx_.inVehicle || ModelOf(ctx_.veh) != carLooks_[i].model) { Notify("Get in a car of the same model first."); return; }
+        if (!Same(ctx_.veh, edVeh_)) ScanCarEditor(ctx_.veh);
+        for (std::size_t k = 0; k < edLooks_.size(); ++k)
+            if (edLooks_[k] == i) edLookSel_ = static_cast<int>(k);
+        EdLoadLook();
+    }
+    void DeleteSavedCar(std::size_t i) {
+        if (i >= carLooks_.size()) return;
+        const std::string name = SavedCarName(carLooks_[i]);
+        if (savedDelArm_ != static_cast<int>(i) || ctx_.nowMs - savedDelAt_ > 5000) {  // a second Left within 5 s deletes
+            savedDelArm_ = static_cast<int>(i);
+            savedDelAt_ = ctx_.nowMs;
+            Notify("Press Left again within 5 s to delete " + name + ".");
+            return;
+        }
+        savedDelArm_ = -1;
+        carLooks_.erase(carLooks_.begin() + static_cast<std::ptrdiff_t>(i));
+        SaveCarLooks();
+        if (Valid(edVeh_)) EdFindLooks();
+        savedDirty_ = true;
+        Notify(name + " deleted.");
+    }
+    void FillSavedVehicles(shvi::ui::Page& page) {
+        page.Button("Save the car I'm in", [this] { SaveCarIn(); })
+            .Hint("Keeps this car exactly as it is now: every part, read from the game. Spawn it again any time.");
+        if (carLooks_.empty()) {
+            page.Button("No saved vehicles yet", nullptr).Dim().Hint("Get in a car you like and choose Save the car I'm in.");
+            return;
+        }
+        page.Section("Saved");
+        for (std::size_t i = 0; i < carLooks_.size(); ++i) {
+            const CarLook& l = carLooks_[i];
+            char d[48];
+            std::snprintf(d, sizeof(d), "%zu parts", l.parts.size());
+            page.Button(SavedCarName(l), [this, i] { SpawnSavedCar(i); })
+                .Detail(d)
+                .Image("vehicles/" + Hex(l.model))
+                .OnSide([this, i](int dir) {
+                    if (dir > 0) PutSavedOnCar(i);
+                    else DeleteSavedCar(i);
+                })
+                .Hint("Enter: spawns it with its parts.  Right: puts its parts on the car you're in (same model).  Left: deletes it.");
+        }
+    }
+    void RefillSavedVehicles() {
+        savedDirty_ = false;
+        if (!savedPage_) return;
+        savedPage_->Clear();
+        FillSavedVehicles(*savedPage_);
+        savedPage_->Refilter();
     }
     // ---- Map blips (Kerosene 0.9 visuals.cpp and engine::blips, MIT): the game's own blips on the minimap and pause
     // map, one per nearby person or vehicle, pinned to it so the game moves it (and removes it when it goes).
@@ -4324,6 +4547,7 @@ public:
         ctx_.nowMs = now;
         lastTick_ = now;
         if (favDirty_) RefillFavorites();  // here, not in the menu callback that changed them
+        if (savedDirty_) RefillSavedVehicles();
         if (favOptDirty_) RefillFavOptions();
         if (!haveCore_) return;
         ctx_.ped = A::PLAYER_PED_ID();
@@ -4372,6 +4596,7 @@ public:
         StepDaySpeed(now);
         StepFunGun();
         if (!ks_.stage) StepPolicePreset(ctx_);
+        StepSavedSpawn(ctx_);
         StepKeroSpawn(now);
         StepLaunch(ctx_);
         if (settings.showStatus) UpdateStatus();
@@ -4384,6 +4609,7 @@ public:
         StepKerosene0101(now);
         StepPorts2(ctx_);
         StepProne(ctx_);  // worldsmith's prone (trainer_prone.inc)
+        StepRpCam(ctx_);  // Chiev Core's character camera (rp.cam)
         StepVehMods(now);
         RefreshBecomeMenu();
         StartupNotice();
@@ -4624,6 +4850,7 @@ public:
             {C::Misc, "Presets (Palmline)", {"preset.drive", "preset.chaos", "preset.calm"}},
             {C::Mission, "Mission", {"misc.skipstage", "misc.restartstage", "misc.restartmission", "misc.quitmission", "misc.forcefail"}},
             {C::Mission, "Cutscenes", {"skip.cutscene", "skip.auto", "skip.opening"}},
+            {C::Mission, "Go to a mission start (VISE)", {"mission.start", "mission.gostart"}},
             {C::Mission, "Relationship and criminal profile", {"rel.value", "rel.set", "rel.lock", "rel.show", "crim.who", "crim.profile", "crim.apply", "crim.read",
                   "crim.score", "crim.lock", "crim.show"}},
             {C::Mission, "Jason and Lucia", {"player.storytake", "player.storyswitch", "player.bringsecond", "player.stoptasks", "teleport.tosecond", "veh.jasonpersonal", "misc.character"}},
@@ -4980,6 +5207,14 @@ public:
             p.Hint(Hint(f)).Dim(!Usable(f));
         }
         }
+        // 2026-12-14 (players asked): slow motion and the blur first on the page, the blur optional and lighter if wanted.
+        set.Choice("While the menu is open", &settings.menuSlow, {"Game runs normally", "Slow motion 50%", "Slow motion 25%", "Game paused"},
+                   [this] { SaveSettings(); })
+            .Hint("Like the radio wheel: the game slows down or stops while you pick in the menu, and runs again when it closes.")
+            .Toggle("Blur behind the menu", &settings.menuBlur, [this] { SaveSettings(); })
+            .Hint("Like the weapon wheel: the game behind the menu is blurred and darker while it is open.")
+            .Int("Blur strength (%)", &settings.menuBlurStrength, 10, 100, 10, [this] { SaveSettings(); })
+            .Hint("How strong the blur and the dark layer behind the menu are. 100: the full weapon-wheel look. Lower: lighter.");
         {
             std::vector<std::string> names;
             for (const lang::Language& l : lang::Languages()) names.push_back(arabic::Shape(l.name));
@@ -5010,14 +5245,15 @@ public:
             .Hint("For videos: while the menu is closed, nothing of the menu is drawn (no notices, no status line). Kerosene.")
             .Button("Log feature availability", [this] { LogAvailability(); })
             .Hint("Writes every feature's state to shvi.log")
-            .Toggle("Blur behind the menu", &settings.menuBlur, [this] { SaveSettings(); })
-            .Hint("Like the weapon wheel: the game behind the menu is blurred and darker while it is open.")
-            .Choice("While the menu is open", &settings.menuSlow, {"Game runs normally", "Slow motion 50%", "Slow motion 25%", "Game paused"},
-                    [this] { SaveSettings(); })
-            .Hint("Like the radio wheel: the game slows down or stops while you pick in the menu, and runs again when it closes.")
             .Toggle("Experimental UI", &settings.sidebarUi, [this] { SaveSettings(); })
             .Hint("A window with the pages in a sidebar and the options in cards. Off: the list menu (the main one).")
             .Toggle("Show experimental options", &settings.showExperimental, [this] { SaveSettings(); ++carsVersion_; })
+            .TagFn([this] {
+                if (settings.showExperimental) return std::string();
+                char t[64];
+                std::snprintf(t, sizeof t, shvi::ui::Tr("%d hidden").c_str(), HiddenExperimental());
+                return std::string(t);
+            })
             .Hint("Off: options not tested in this game yet are hidden, and the Beta test page with them.")
             .Submenu("Plugins", plugins).Icon("icons/misc").Hint("Other mods Chiev VI installs and opens: Modmee Character Editor");
     }
@@ -5800,6 +6036,7 @@ private:
     // Vehicles: "All vehicles" then one page per kind that has any, each searchable and split by make.
     void BuildVehiclePages(shvi::ui::Menu& menu, shvi::ui::Page& page) {
         favPage_ = nullptr;  // the previous menu's page is gone
+        savedPage_ = nullptr;
         if (cars_.empty()) {
             page.Button(catalogGone_ ? "No vehicle catalog in this game build" : "Reading the game's vehicle list...", nullptr)
                 .Dim()
@@ -5815,6 +6052,15 @@ private:
             page.Submenu("Favorites", fav)
                 .TagFn([this] { return std::to_string(favs_.size()); })
                 .Hint("Your favourite vehicles. Right on any vehicle adds or removes it.");
+        }
+        {
+            shvi::ui::Page& saved = menu.AddPage("Saved vehicles");
+            saved.Searchable();
+            savedPage_ = &saved;
+            FillSavedVehicles(saved);
+            page.Submenu("Saved vehicles", saved)
+                .TagFn([this] { return std::to_string(carLooks_.size()); })
+                .Hint("Cars you saved, with every part. Spawn them again any time.");
         }
         {
             shvi::ui::Page& all = menu.AddPage("All vehicles");
@@ -6432,6 +6678,7 @@ private:
     }
     Ref take_{};                          // Take control of the second character: the ped
     std::uint32_t takeAt_ = 0, takeCheck_ = 0;
+    std::uint32_t rpStoryAt_ = 0;  // when rp.story last asked for a switch
     int takeTries_ = 0;
     Vec3 takeTo_{};
     float takeHeading_ = 0.0f;
@@ -6447,6 +6694,14 @@ private:
         A::SET_ENTITY_HEADING(o, takeHeading_);
     }
     shvi::ui::Page* favPage_ = nullptr;  // in the current menu (BuildMenu sets it)
+    shvi::ui::Page* savedPage_ = nullptr;  // Saved vehicles, in the current menu
+    bool savedDirty_ = false;
+    int savedDelArm_ = -1;                 // the saved vehicle a first Left asked to delete
+    std::uint32_t savedDelAt_ = 0;
+    int savedSpawn_ = -1;                  // the saved look (index into carLooks_) to put on the car being spawned
+    ModelKey savedSpawnModel_ = 0;
+    std::uint32_t savedSpawnUntil_ = 0;
+    Ref savedSpawnOld_{};
     shvi::ui::Page* becomeWho_ = nullptr;  // Become someone, in the current menu (BuildMenu sets it)
     std::vector<std::pair<shvi::ui::Page*, std::size_t>> becomeGroups_;  // its group pages
     int becomeState_ = 0;
@@ -6465,9 +6720,11 @@ public:
         std::FILE* f = settingsFile_.empty() ? nullptr : std::fopen(settingsFile_.c_str(), "r");
         if (!f) return;
         char line[128];
+        bool sawExperimental = false;
         while (std::fgets(line, sizeof(line), f)) {
             int pct = 0;
             int v = 0;
+            if (std::sscanf(line, "show_experimental %d", &v) == 1) sawExperimental = true;
             if (std::sscanf(line, "menu_size_percent %d", &pct) == 1 && pct >= 60 && pct <= 160)
                 settings.menuSize = static_cast<float>(pct) / 100.0f;
             else if (std::sscanf(line, "keyboard %d", &v) == 1 && v >= 0 && v <= 2) settings.keyboard = v;
@@ -6484,6 +6741,8 @@ public:
             else if (std::sscanf(line, "sidebar_ui %d", &v) == 1) settings.sidebarUi = v != 0;
             else if (std::sscanf(line, "menu_slow %d", &v) == 1) settings.menuSlow = std::clamp(v, 0, 3);
             else if (std::sscanf(line, "menu_blur %d", &v) == 1) settings.menuBlur = v != 0;
+            else if (std::sscanf(line, "menu_blur_strength %d", &v) == 1) settings.menuBlurStrength = std::clamp(v, 10, 100);
+            else if (std::sscanf(line, "experimental_notice %d", &v) == 1) settings.experimentalNoticed = v != 0;
             else if (std::sscanf(line, "quick_key %d", &v) == 1) settings.quickKey = std::clamp(v, 0, static_cast<int>(KeyChoices().size()) - 1);
             else if (std::sscanf(line, "quick_mod %d", &v) == 1) settings.quickMod = std::clamp(v, 0, 3);
             else if (std::sscanf(line, "quick_pad %d", &v) == 1) settings.quickPad = std::clamp(v, 0, static_cast<int>(PadChoices().size()) - 1);
@@ -6495,6 +6754,12 @@ public:
             }
         }
         std::fclose(f);
+        // 2026-12-15 (players: "options disappeared"): a settings file from before 2026-12-09 has no show_experimental
+        // line. Those players had every option; the default (off) then hid about 150 of them. They keep seeing them.
+        if (!sawExperimental) {
+            settings.showExperimental = true;
+            settings.experimentalNoticed = true;
+        }
     }
     // Pictures shown beside the menu for the selected vehicle or weapon: shvi\images\weapons\index.txt maps a weapon hash to its
     // picture ("0xHASH<tab>file<tab>name" a line). Vehicles need no index: vehicles\<0xKEY>.<ext>.
@@ -6661,9 +6926,11 @@ public:
         std::fprintf(f, "status_line %d\n", settings.showStatus ? 1 : 0);
         std::fprintf(f, "spawn_limit %d\n", settings.spawnLimit);
         std::fprintf(f, "show_experimental %d\n", settings.showExperimental ? 1 : 0);
+        std::fprintf(f, "experimental_notice %d\n", settings.experimentalNoticed ? 1 : 0);
         std::fprintf(f, "sidebar_ui %d\n", settings.sidebarUi ? 1 : 0);
         std::fprintf(f, "menu_slow %d\n", settings.menuSlow);
         std::fprintf(f, "menu_blur %d\n", settings.menuBlur ? 1 : 0);
+        std::fprintf(f, "menu_blur_strength %d\n", settings.menuBlurStrength);
         std::fprintf(f, "controller %d\n", settings.pad);
         std::fprintf(f, "quick_key %d\nquick_mod %d\nquick_pad %d\n", settings.quickKey, settings.quickMod, settings.quickPad);
         std::fprintf(f, "remember_values %d\n", settings.rememberValues ? 1 : 0);
@@ -8311,6 +8578,61 @@ private:
         Action(C::Teleport, "tp.gointerior", "Go inside", {"REQUEST_COLLISION_AT_COORD", "GET_INTERIOR_AT_COORDS", "PIN_INTERIOR_IN_MEMORY",
                "IS_INTERIOR_READY", "UNPIN_INTERIOR", "_0x7A3440DE25F038B4"},
                [this](Ctx& c, Feature&) { OaiTeleport(c, Find("tp.interior")->i); }).guess = true;
+        // Go to a mission start: where each story mission begins, from letilav0/VISE's 1.0.2.1 mission catalog (MIT,
+        // plugins/vise-menu/src/mission_replay.hpp: the 28 of its 105 missions with a start point). Only the player is
+        // moved: the mission starts the game's own way, when the story has it open. Starting mission scripts from code
+        // (VISE's Mission Replay) is left out: in VISE's own tests most need launch data only the game makes, and
+        // skipping or quitting one started that way crashed the game.
+        ChoiceList(C::Mission, "mission.start", "Mission", {}, MissionStartNames(), [](Ctx&, Feature&) {});
+        Action(C::Mission, "mission.gostart", "Go to its start", {"START_PLAYER_TELEPORT", "GET_PLAYER_INDEX", "GET_ENTITY_HEADING"},
+               [this](Ctx& c, Feature&) {
+                   const int i = Find("mission.start")->i;
+                   if (i < 0 || i >= static_cast<int>(std::size(kMissionStarts))) return;
+                   const MissionStart& m = kMissionStarts[static_cast<std::size_t>(i)];
+                   if (exists_("GET_ENTITY_COORDS")) RememberUndo(c);
+                   A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), V(m.x, m.y, m.z), A::GET_ENTITY_HEADING(c.ped), c.inVehicle, false, false,
+                                            false, false, false);
+                   Notify(std::string("Going to the start of ") + m.name + ". It starts there when the story has it open.");
+               }).guess = true;
+    }
+    struct MissionStart {
+        const char* name;
+        float x, y, z;
+    };
+    static constexpr MissionStart kMissionStarts[] = {
+        {"Adventures in Babysitting", 658.5f, 359.7f, 4.7f},
+        {"Breakfast Run", -5366.9f, 3480.4f, 66.8f},
+        {"Buck Me", -2689.2f, -6149.8f, 4.8f},
+        {"Building a Life", -2350.1f, -5535.9f, 6.0f},
+        {"Child's Play", -476.2f, -294.4f, 4.0f},
+        {"Coming Home", -2692.4f, -2952.0f, 12.4f},
+        {"Company Cars", 1953.4f, 1573.6f, 4.5f},
+        {"Credit Check", -359.3f, 1693.6f, 3.3f},
+        {"Day Release", -2246.8f, -5273.6f, 4.0f},
+        {"Down to Earth", -2547.6f, -5863.2f, 5.7f},
+        {"Feng Shui", -2351.5f, -5526.7f, 7.6f},
+        {"Headliners", 1965.1f, 1165.9f, 6.3f},
+        {"Heavy Lifting", -610.6f, 739.5f, 3.8f},
+        {"Hey Arnold!", -2741.2f, -6418.5f, 5.3f},
+        {"Honest Abe", -549.4f, 188.9f, 2.6f},
+        {"Overnight Charges", -5339.9f, 3508.6f, 67.4f},
+        {"Party Hard", -2697.9f, -79.0f, 5.2f},
+        {"Photo/Shoot", -850.0f, -1538.2f, 8.4f},
+        {"Play Nurse", -5362.9f, 3483.1f, 67.2f},
+        {"Security Expert", -54.7f, 3620.9f, 3.3f},
+        {"Sinfrontera National Bank", -939.2f, -1250.3f, 4.9f},
+        {"Starting From Zero", -2173.7f, -1875.1f, 0.8f},
+        {"Swamped", -2542.4f, -5829.3f, 5.4f},
+        {"The End of the Road (Continue)", -2545.0f, -5814.9f, 3.3f},
+        {"The End of the Road (Finale)", -150.2f, -916.4f, 152.9f},
+        {"The End of the Road (Penthouse)", -1575.8f, 635.2f, 3.9f},
+        {"Tourist Trap", -2352.3f, -5528.4f, 7.4f},
+        {"Welcome to Vice City", -1324.7f, -1300.1f, 15.1f},
+    };
+    static std::vector<std::string> MissionStartNames() {
+        std::vector<std::string> v;
+        for (const MissionStart& m : kMissionStarts) v.emplace_back(m.name);
+        return v;
     }
     void StepPorts2(const Ctx& c) {
         StepEls(c);
@@ -12548,10 +12870,25 @@ public:
     // Settings > While the menu is open (2026-12-13, 4Sitam4's idea, like the radio wheel): Kerosene's game speed
     // (MIT; SET_TIME_SCALE held every frame while slowed, set back once) held while the menu is open. Runs after
     // Tick, so it wins over the game speed rows; on close the speed they ask for is written again.
+    // 2026-12-14 (players on VODKA 0.7.3: the slow motion did nothing): SET_TIME_SCALE combines the time scales with a
+    // maximum while the game's max mode is set (vi_menyoo.h), and the game sets that flag itself too, so 0.5 or 0.25
+    // against the game's own 1 gave 1. The likely cause, not yet confirmed in game: the flag is now cleared right before
+    // each write while the menu slows the game, as ApplyGameSpeed does for speeds of 1 or less.
     void StepMenuSlow() {
         static constexpr float kScale[] = {1.0f, 0.5f, 0.25f, 0.0f};
         if (settings.menuSlow > 0 && menuOpen_ && exists_("SET_TIME_SCALE")) {
-            A::SET_TIME_SCALE(kScale[std::clamp(settings.menuSlow, 0, 3)]);
+            if (exists_("VI_TIME_SCALE_MAX_MODE")) {
+                const std::int32_t rc = shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_TIME_SCALE_MAX_MODE"), false);
+                timeMaxMode_ = false;
+                if (!menuSlowed_ && rc != 1) Log("trainer: menu slow motion: max mode not cleared (" + std::to_string(rc) + ")");
+            }
+            const float scale = kScale[std::clamp(settings.menuSlow, 0, 3)];
+            A::SET_TIME_SCALE(scale);
+            if (!menuSlowed_) {
+                char line[96];
+                std::snprintf(line, sizeof line, "trainer: menu slow motion %.2f on", scale);
+                Log(line);
+            }
             menuSlowed_ = true;
         } else if (menuSlowed_) {
             menuSlowed_ = false;
@@ -12573,10 +12910,16 @@ public:
         const std::uint32_t s = kMenuBlurStacks[menuBlurPick_];
         if (exists_("_ANIMPOSTFX_PRELOAD_POSTFX_BY_STACKHASH")) PostFx("_ANIMPOSTFX_PRELOAD_POSTFX_BY_STACKHASH", s);
         PostFx("_ANIMPOSTFX_PLAY_TAG", s);
-        if (exists_("_ANIMPOSTFX_SET_STRENGTH"))
-            shvi::invoke<void>(shvi::sdk::EngineHash("_ANIMPOSTFX_SET_STRENGTH"), static_cast<std::int32_t>(s), 1.0f);
+        SetMenuBlurStrength();
         menuBlurAt_ = ctx_.nowMs;
         menuBlurChecked_ = false;
+    }
+    // Settings > Blur strength: the stack's strength (0..1), written again when the setting changes while it plays.
+    void SetMenuBlurStrength() {
+        menuBlurStrengthSet_ = settings.menuBlurStrength;
+        if (!exists_("_ANIMPOSTFX_SET_STRENGTH")) return;
+        shvi::invoke<void>(shvi::sdk::EngineHash("_ANIMPOSTFX_SET_STRENGTH"), static_cast<std::int32_t>(kMenuBlurStacks[menuBlurPick_]),
+                           std::clamp(settings.menuBlurStrength, 10, 100) / 100.0f);
     }
     void StepMenuBlur() {
         const bool want = settings.menuBlur && menuOpen_ && exists_("_ANIMPOSTFX_PLAY_TAG") && exists_("_ANIMPOSTFX_STOP_STACKHASH_POSTFX");
@@ -12586,6 +12929,7 @@ public:
             else PostFx("_ANIMPOSTFX_STOP_STACKHASH_POSTFX", kMenuBlurStacks[menuBlurPick_]);
             return;
         }
+        if (want && menuBlurStrengthSet_ != settings.menuBlurStrength) SetMenuBlurStrength();
         if (!want || menuBlurChecked_ || ctx_.nowMs - menuBlurAt_ < 1000 || !exists_("_ANIMPOSTFX_IS_STACKHASH_PLAYING")) return;
         menuBlurChecked_ = true;
         const std::uint32_t s = kMenuBlurStacks[menuBlurPick_];
@@ -12599,10 +12943,18 @@ public:
         PlayMenuBlur();
     }
     bool MenuDimmed() const { return settings.menuBlur && menuOpen_; }  // trainer_main draws the dark layer
+    // The dark layer's alpha: 110 at full strength (the look since 0.7.4), less with a lower Blur strength.
+    std::uint8_t MenuDimAlpha() const { return static_cast<std::uint8_t>(110 * std::clamp(settings.menuBlurStrength, 10, 100) / 100); }
+    // Options left out of the menu only because Settings > Show experimental options is off.
+    int HiddenExperimental() const {
+        int n = 0;
+        for (const auto& f : features_) n += f.available && !f.hidden && f.experimental ? 1 : 0;
+        return n;
+    }
     void Hotkeys(const std::function<bool(int)>& keyDown, std::uint16_t pad, bool menuOpen, bool typing) {
         menuOpen_ = menuOpen;
+        StepMenuBlur();  // first: the slow motion's write must come after anything that starts with the blur
         StepMenuSlow();
-        StepMenuBlur();
         for (FavOption& o : favOptions_) {
             const int combo = PadChoices()[static_cast<std::size_t>(std::clamp(o.pad, 0, static_cast<int>(PadChoices().size()) - 1))].code;
             const bool k = o.key && KeyPressed(keyDown, o.key, o.mod);
@@ -13249,6 +13601,13 @@ private:
         float height = 0, fov = 0;
         std::uint32_t since = 0;
     } fp_;
+    bool rpCamWant_ = false;
+    struct RpCamState {
+        int cam = -1;
+        Ref ped{};
+        bool attached = false, said = false;
+        std::uint32_t tried = 0;
+    } rpCam_;
     std::string status_;
     std::string notice_;
     std::uint32_t noticeTime_ = 0;
@@ -13363,6 +13722,11 @@ private:
     int menuBlurPick_ = 0;       // kMenuBlurStacks: the stack in use (moves on when one does not play)
     std::uint32_t menuBlurAt_ = 0;
     bool menuBlurChecked_ = false;
+    int menuBlurStrengthSet_ = -1;  // the Blur strength last written to the stack
+    bool someMissing_ = false;      // Refresh: more than 1 in 10 options need natives this core lacks (not most)
+    int menuLacking_ = -1;          // Refresh: what the last "trainer: menu:" log line said
+    bool menuLoggedShow_ = false;
+    std::uint32_t experimentalNoticeAt_ = 0;  // the "options are hidden" hint went on screen
     Ref moverPed_{};           // the player No-clip or Fly is moving
     Ref noclipLandEnt_{}, noclipLandPed_{};
     std::uint32_t noclipLandUntil_ = 0, moverLookAt_ = 0;

@@ -400,13 +400,20 @@ struct CommandFile {
                 if (line.rfind("call ", 0) == 0) queue.emplace_back("call", line);
                 else if (std::sscanf(line.c_str(), "%95s %63s", id, arg) >= 1) queue.emplace_back(id, arg);
             }
-            std::remove(path.c_str());
+            // Where the folder does not let us delete it (D:\GTA6\shvi gave Users no delete right, 2026-12-14), it is
+            // emptied instead: else the same lines ran again every half second.
+            if (std::remove(path.c_str()) != 0)
+                if (std::FILE* f = std::fopen(path.c_str(), "wb")) std::fclose(f);
         }
         while (!queue.empty() && now >= resumeAt) {
             auto [id, arg] = queue.front();
             queue.erase(queue.begin());
             if (id == "wait") { resumeAt = now + static_cast<std::uint32_t>(std::atoi(arg.c_str())); return; }
             if (id == "call") { CallNative(t, arg); continue; }
+            if (id == "rp.wear") { t.RpWear(static_cast<std::uint32_t>(std::strtoul(arg.c_str(), nullptr, 16))); continue; }
+            if (id == "rp.clear") { t.RpClear(static_cast<std::uint32_t>(std::strtoul(arg.c_str(), nullptr, 16))); continue; }
+            if (id == "rp.story") { t.RpStory(arg == "jason"); continue; }
+            if (id == "rp.cam") { t.RpCam(arg == "on"); continue; }
             RunStep(t, id, arg, "cmd");
         }
     }
@@ -810,7 +817,7 @@ void ScriptMain(void*) {
             ui::DrawCmd dim;
             dim.kind = ui::DrawCmd::Rect;
             dim.x = 0; dim.y = 0; dim.w = 1; dim.h = 1;
-            dim.color = {0, 0, 0, 110};
+            dim.color = {0, 0, 0, t.MenuDimAlpha()};
             backend.Draw(dim);
         }
         ui::Submit(backend, menu->Layout(drawn));

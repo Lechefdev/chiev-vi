@@ -2,10 +2,12 @@
 #include "ui_win.h"
 
 #include "engine/draw.h"
+#include "log.h"
 
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <mutex>
 #include <unordered_map>
@@ -52,6 +54,71 @@ float g_nx = 0.5f, g_ny = 0.5f;
 constexpr ULONGLONG kWantTimeoutMs = 250;
 int g_wheel = 0;  // WHEEL_DELTA units not yet handed out
 
+// The pointer is the menu's until this tick (GetTickCount64; 0: not). Read lock-free by the raw-input guard,
+// which runs on another component's thread up to thousands of times a second.
+std::atomic<ULONGLONG> g_wantUntil{0};
+
+// ------------------------------------------------------------------ raw mouse guard
+// HookedWndProc (core_main.cpp) keeps WM_INPUT from the game window while a menu has the pointer. Some hosts
+// read the raw mouse on a window of their own instead (VODKA 0.7: a message-only window on a thread of its
+// own, RIDEV_INPUTSINK) and turn the camera from it, so the game window never sees that motion. A
+// WH_GETMESSAGE hook on the thread owning the process's raw mouse target drops its mouse WM_INPUT while the
+// menu has the pointer (DefWindowProc still frees the input), and lets everything else through untouched.
+HHOOK g_rawHook = nullptr;  // under g_mouseMu
+DWORD g_rawThread = 0;
+DWORD g_rawFailed = 0;  // a thread that could not be hooked: not tried again
+std::atomic<HWND> g_rawTarget{nullptr};
+
+LRESULT CALLBACK RawMouseGuard(int code, WPARAM removed, LPARAM l) {
+    if (code == HC_ACTION && removed == PM_REMOVE) {
+        auto* m = reinterpret_cast<MSG*>(l);
+        if (m->message == WM_INPUT && m->hwnd == g_rawTarget.load(std::memory_order_relaxed) &&
+            GetTickCount64() <= g_wantUntil.load(std::memory_order_relaxed)) {
+            RAWINPUTHEADER h{};
+            UINT size = sizeof(h);
+            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(m->lParam), RID_HEADER, &h, &size, sizeof(h)) == sizeof(h) &&
+                h.dwType == RIM_TYPEMOUSE) {
+                DefWindowProcW(m->hwnd, WM_INPUT, m->wParam, m->lParam);
+                m->message = WM_NULL;
+            }
+        }
+    }
+    return CallNextHookEx(nullptr, code, removed, l);
+}
+
+// Under g_mouseMu, while a menu has the pointer: hooks the thread of the raw mouse target when it is a window
+// of this process other than the game window (that one HookedWndProc covers).
+void GuardRawMouse(HWND game) {
+    RAWINPUTDEVICE list[16];
+    UINT count = 16;
+    const UINT got = GetRegisteredRawInputDevices(list, &count, sizeof(RAWINPUTDEVICE));
+    if (got == static_cast<UINT>(-1)) return;
+    HWND target = nullptr;
+    for (UINT i = 0; i < got; ++i)
+        if (list[i].usUsagePage == 0x01 && list[i].usUsage == 0x02) target = list[i].hwndTarget;
+    if (!target || target == game || GetAncestor(target, GA_ROOT) == game) {
+        g_rawTarget = nullptr;
+        return;
+    }
+    DWORD pid = 0;
+    const DWORD tid = GetWindowThreadProcessId(target, &pid);
+    if (!tid || pid != GetCurrentProcessId()) return;
+    g_rawTarget = target;
+    if ((g_rawHook && tid == g_rawThread) || tid == g_rawFailed) return;
+    if (g_rawHook) UnhookWindowsHookEx(g_rawHook);
+    // The hook procedure lives in this module: keep it loaded for the life of the process.
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&RawMouseGuard), &self);
+    g_rawHook = SetWindowsHookExW(WH_GETMESSAGE, RawMouseGuard, self, tid);
+    g_rawThread = g_rawHook ? tid : 0;
+    if (!g_rawHook) g_rawFailed = tid;
+    wchar_t cls[64] = {};
+    GetClassNameW(target, cls, 64);
+    SHVI_LOG("menu pointer: raw mouse goes to another window (%ls, thread %lu): %s", cls, tid,
+             g_rawHook ? "its mouse motion is held back while a menu has the pointer" : "could not hook it");
+}
+
 bool OsCursorHidden() {
     CURSORINFO ci{sizeof(ci)};
     return GetCursorInfo(&ci) && !(ci.flags & CURSOR_SHOWING);
@@ -74,6 +141,7 @@ void FreeClip() {
 void Release() {
     if (!g_active) return;
     g_active = false;
+    g_wantUntil = 0;
     if (g_savedPinned && g_hwnd && Foreground(g_hwnd) && OsCursorHidden()) {
         SetCursorPos((g_savedClip.left + g_savedClip.right) / 2, (g_savedClip.top + g_savedClip.bottom) / 2);
         ClipCursor(&g_savedClip);
@@ -139,6 +207,8 @@ std::uint64_t PollMouse(bool want) {
     HWND hwnd = g_hwnd;
     if (!hwnd || !IsWindow(hwnd) || g_viewW < 1 || g_viewH < 1) return 0;
     g_lastWant = GetTickCount64();
+    g_wantUntil = g_lastWant + kWantTimeoutMs;
+    GuardRawMouse(hwnd);
     const bool fg = Foreground(hwnd);
     if (!g_active) {
         g_active = true;

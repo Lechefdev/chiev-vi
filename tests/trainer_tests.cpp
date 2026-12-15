@@ -361,6 +361,23 @@ void TestWaypoint() {
     CHECK(Count("SET_ENTITY_COORDS") == moves);
 }
 
+// Go to a mission start (VISE's catalog): the player is moved to the mission's start point; no script is started.
+void TestMissionStart() {
+    Fixture fx;
+    g_results[H("GET_PLAYER_INDEX")] = {7};
+    g_results[H("GET_ENTITY_COORDS")] = {PackXY(1.0f, 2.0f), F(44.0f)};
+    trainer::Feature* m = fx.t.Find("mission.start");
+    CHECK(m && m->options.size() == 28 && m->options[2] == "Buck Me");
+    m->i = 2;
+    fx.t.Activate("mission.gostart");
+    const Call* e = Last("START_PLAYER_TELEPORT");
+    CHECK(e && e->args.size() == 10 && e->args[1] == PackXY(-2689.2f, -6149.8f) && e->args[2] == F(4.8f));
+    m->i = 99;  // out of the list: nothing moves
+    const int moves = Count("START_PLAYER_TELEPORT");
+    fx.t.Activate("mission.gostart");
+    CHECK(Count("START_PLAYER_TELEPORT") == moves);
+}
+
 void TestTimeAndWeather() {
     Fixture fx;
     g_results[H("GET_CLOCK_MINUTES")] = {42};
@@ -666,6 +683,34 @@ void TestFirstPersonEntry() {
 #endif
 }
 
+// 2026-12-15: settings from before 2026-12-09 (no show_experimental line) keep every option; newer files keep their choice.
+void TestExperimentalKeptForOldSettings() {
+    const std::string file = (std::filesystem::temp_directory_path() / "fro_trainer_settings_exp_test.txt").string();
+    auto write = [&](const char* text) {
+        std::FILE* f = std::fopen(file.c_str(), "w");
+        std::fputs(text, f);
+        std::fclose(f);
+    };
+    write("menu_size_percent 100\nlanguage en\n");
+    {
+        trainer::Trainer t;
+        t.SetSettingsFile(file);
+        CHECK(t.settings.showExperimental && t.settings.experimentalNoticed);
+    }
+    write("show_experimental 0\n");
+    {
+        trainer::Trainer t;
+        t.SetSettingsFile(file);
+        CHECK(!t.settings.showExperimental && !t.settings.experimentalNoticed);
+    }
+    std::remove(file.c_str());
+    {
+        trainer::Trainer t;  // a new install: hidden, the hint not shown yet
+        t.SetSettingsFile(file);
+        CHECK(!t.settings.showExperimental && !t.settings.experimentalNoticed);
+    }
+}
+
 void TestMenuSizeIsKept() {
     // Settings > Menu size: Right makes it 1.1, the file keeps it, a new session reads it back
     const std::string file = (std::filesystem::temp_directory_path() / "fro_trainer_settings_test.txt").string();
@@ -683,8 +728,24 @@ void TestMenuSizeIsKept() {
     CHECK(at > 0);
     while (menu.Cursor() < at) menu.Handle(shvi::ui::Action::Down);
     menu.Handle(shvi::ui::Action::Select);
-    // Language comes first, then the menu size
-    CHECK(menu.Current().Items()[0].label == "Language" && menu.Current().Items()[1].label == "Menu size" && menu.Cursor() == 0);
+    // Slow motion, the blur and its strength come first (2026-12-14), then Language and the menu size
+    {
+        const auto& set = menu.Current().Items();
+        CHECK(set.size() > 4 && set[0].label == "While the menu is open" && set[1].label == "Blur behind the menu" &&
+              set[2].label == "Blur strength (%)" && set[3].label == "Language" && set[4].label == "Menu size" && menu.Cursor() == 0);
+    }
+    menu.Handle(shvi::ui::Action::Down);
+    menu.Handle(shvi::ui::Action::Down);
+    menu.Handle(shvi::ui::Action::Left);  // Blur strength: 100 -> 90, kept for the next session
+    CHECK(fx.t.settings.menuBlurStrength == 90 && fx.t.MenuDimAlpha() == 99);
+    {
+        trainer::Trainer reloaded;
+        reloaded.SetSettingsFile(file);
+        CHECK(reloaded.settings.menuBlurStrength == 90);
+    }
+    for (int i = 0; i < 20; ++i) menu.Handle(shvi::ui::Action::Left);  // stops at 10 %, never off: the toggle does that
+    CHECK(fx.t.settings.menuBlurStrength == 10);
+    menu.Handle(shvi::ui::Action::Down);
     menu.Handle(shvi::ui::Action::Down);
     menu.Handle(shvi::ui::Action::Right);
     CHECK(fx.t.settings.menuSize > 1.09f && fx.t.settings.menuSize < 1.11f);
@@ -861,24 +922,28 @@ void TestVehicleCatalogPages() {
     for (std::size_t i = 0; i < menu.Root().Items().size(); ++i)
         if (menu.Root().Items()[i].label == "Vehicles") vehAt = static_cast<int>(i);
     const auto& kinds = menu.Root().Items()[static_cast<std::size_t>(vehAt)].page->Items()[0].page->Items();
-    // Favorites, All vehicles, Police & military, one page per kind present, then the spawning options (four switches,
-    // "mark as mine" and "delete my last spawned vehicle")
-    CHECK(kinds.size() == 12 && kinds[0].label == "Favorites" && kinds[0].Badge() == "0");
-    CHECK(kinds[1].label == "All vehicles" && kinds[2].label == "Police & military" && kinds[3].label == "Planes" && kinds[3].tag == "1");
-    CHECK(kinds[4].kind == Item::Section && kinds[5].kind == Item::Toggle && kinds[6].kind == Item::Toggle &&
-          kinds[7].kind == Item::Int && kinds[8].kind == Item::Toggle && kinds[9].kind == Item::Toggle && kinds[10].kind == Item::Button &&
-          kinds[11].label == "Delete my last spawned vehicle");
+    // Favorites, Saved vehicles, All vehicles, Police & military, one page per kind present, then the spawning options
+    // (four switches, "mark as mine" and "delete my last spawned vehicle")
+    CHECK(kinds.size() == 13 && kinds[0].label == "Favorites" && kinds[0].Badge() == "0");
+    CHECK(kinds[1].label == "Saved vehicles" && kinds[1].Badge() == "0");
+    CHECK(kinds[2].label == "All vehicles" && kinds[3].label == "Police & military" && kinds[4].label == "Planes" && kinds[4].tag == "1");
+    CHECK(kinds[5].kind == Item::Section && kinds[6].kind == Item::Toggle && kinds[7].kind == Item::Toggle &&
+          kinds[8].kind == Item::Int && kinds[9].kind == Item::Toggle && kinds[10].kind == Item::Toggle && kinds[11].kind == Item::Button &&
+          kinds[12].label == "Delete my last spawned vehicle");
     const shvi::ui::Page& favs = *kinds[0].page;
     CHECK(favs.IsSearchable() && favs.Items().size() == 1 && favs.Items()[0].dim);  // "No favourites yet"
-    const shvi::ui::Page& all = *kinds[1].page;
+    const shvi::ui::Page& saved = *kinds[1].page;  // "Save the car I'm in", then "No saved vehicles yet"
+    CHECK(saved.Items().size() == 2 && saved.Items()[0].label == "Save the car I'm in" && saved.Items()[1].dim);
+    const shvi::ui::Page& all = *kinds[2].page;
     CHECK(all.IsSearchable() && all.Items().size() == 2);  // the make's heading, then the plane
     CHECK(all.Items()[0].label == "Nagasaki" && all.Items()[1].label == "Velum" && all.Items()[1].detail == "Nagasaki  -  Planes");
-    CHECK(all.Items()[1].Badge().empty() && kinds[3].page->Items()[1].detail == "Nagasaki");
+    CHECK(all.Items()[1].Badge().empty() && kinds[4].page->Items()[1].detail == "Nagasaki");
 
     menu.SetOpen(true);
     while (menu.Cursor() < vehAt) menu.Handle(Action::Down);
     menu.Handle(Action::Select);  // Vehicles
     menu.Handle(Action::Select);  // Spawn vehicle
+    menu.Handle(Action::Down);
     menu.Handle(Action::Down);
     menu.Handle(Action::Select);  // All vehicles
     for (char c : std::string("velu")) menu.Type(c);
@@ -1567,6 +1632,13 @@ void TestCarEditor() {
     CHECK(Trainer::PartGroup("Underglow Front") == "Lights");
     CHECK(Trainer::PartGroup("Window Tints") == "Body");
     CHECK(Trainer::PartGroup("Steering Wheel") == "Interior");
+    // GitHub #12: the game's size and fitment categories on their own, first; rims and lights stay where they were
+    CHECK(Trainer::PartGroup("wheel_rim_size_front") == "Wheel size and fitment");
+    CHECK(Trainer::PartGroup("wheel_camber_rear") == "Wheel size and fitment");
+    CHECK(Trainer::PartGroup("tyres_wall") == "Wheel size and fitment");
+    CHECK(Trainer::PartGroup("tyre_presets_rear") == "Wheel size and fitment");
+    CHECK(Trainer::PartGroup("rims_front") == "Wheels and brakes");
+    CHECK(Trainer::PartGroup("lights_rims") == "Lights");
 
     Fixture fx;
     g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
@@ -2054,6 +2126,7 @@ int main() {
     std::printf("> TestTeleportMovesTheVehicleWhenDriving\n"); TestTeleportMovesTheVehicleWhenDriving();
     std::printf("> TestWaypoint\n"); TestWaypoint();
     std::printf("> TestEngineTeleportKeepsTheCar\n"); TestEngineTeleportKeepsTheCar();
+    std::printf("> TestMissionStart\n"); TestMissionStart();
     std::printf("> TestTimeAndWeather\n"); TestTimeAndWeather();
     std::printf("> TestWorldUsesNearbyEntitiesOnly\n"); TestWorldUsesNearbyEntitiesOnly();
     std::printf("> TestPedCashBlocked\n"); TestPedCashBlocked();
@@ -2080,6 +2153,7 @@ int main() {
     std::printf("> TestRememberValues\n"); TestRememberValues();
     std::printf("> TestKeyBindings\n"); TestKeyBindings();
     std::printf("> TestAutoDriveNeedsDriver\n"); TestAutoDriveNeedsDriver();
+    std::printf("> TestExperimentalKeptForOldSettings\n"); TestExperimentalKeptForOldSettings();
     std::printf("trainer tests: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
