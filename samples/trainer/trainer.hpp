@@ -1082,7 +1082,7 @@ public:
             "player.abilitycharge", "player.abilityfull",
             "weapon.hide", "weapon.keepdrop", "veh.fixtyres", "veh.bursttyres", "veh.delete", "veh.power", "veh.maxspeed",
             "veh.burnout", "veh.nogravity", "veh.fullbeam", "veh.hazards", "tp.waypoint", "tp.noclip", "tp.streamed",
-            "world.holdpeds", "world.holdambient"};
+            "tp.goplace", "world.holdpeds", "world.holdambient"};
         struct Gone { const char* id; const char* why; };
         static const Gone kGone[] = {
             // 2026-12-09: the Z-ROX Give weapons page (the game's list, with pictures) replaces our own weapon picker
@@ -3129,7 +3129,7 @@ public:
                 A::TASK_ENTER_VEHICLE(g, ctx_.veh, 10000, seat++, 2.0f, 1);
             }
             rodeWith_ = ctx_.veh;
-        } else if (Valid(rodeWith_) && exists_("TASK_LEAVE_VEHICLE")) {
+        } else if (Valid(rodeWith_) && !etp_.active && !FeatureOn("cam.freecam") && exists_("TASK_LEAVE_VEHICLE")) {
             for (const Ref& g : guards_)
                 if (A::DOES_ENTITY_EXIST(g) && A::IS_PED_IN_ANY_VEHICLE(g, false, false, false))
                     A::TASK_LEAVE_VEHICLE(g, rodeWith_, 0, Ref{}, 0, 0);
@@ -4478,8 +4478,8 @@ public:
                    const int i = Find("tp.place")->i;
                    if (i < 0 || i >= static_cast<int>(places.size())) return;
                    const MenyooPlace& p = *places[static_cast<std::size_t>(i)];
-                   A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), V(p.x, p.y, p.z), A::GET_ENTITY_HEADING(c.ped), false, false, false,
-                                            false, false, false);
+                   const Vec3 to = V(p.x, p.y, p.z);
+                   if (!EngineTeleport(c, to)) MoveTo(c, to);
                    char b[160];
                    std::snprintf(b, sizeof(b), "Going to %s.", p.name);
                    Notify(b);
@@ -4505,7 +4505,7 @@ public:
         }).guess = true;
         Action(C::Teleport, "tp.waypointahead", "Set the map waypoint 500 m ahead", {"VI_SET_WAYPOINT", "GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR"},
                [this, setWaypoint](Ctx& c, Feature&) {
-                   const Vec3 p = A::GET_ENTITY_COORDS(c.ped, true), f = FlatForward(c.ped);
+                   const Vec3 p = A::GET_ENTITY_COORDS(c.Target(), true), f = FlatForward(c.Target());
                    const auto r = shvi::invoke<std::int32_t>(setWaypoint, p.x + f.x * 500.0f, p.y + f.y * 500.0f, 0.0f);
                    Notify(r == 1 ? "Waypoint set 500 m ahead." : "Waypoint: not available here.");
                }).guess = true;
@@ -5411,6 +5411,71 @@ private:
         return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::fabs(p.x) <= 20000.0f &&
                std::fabs(p.y) <= 20000.0f && p.z >= -500.0f && p.z <= 5000.0f;
     }
+    struct SeatOccupant {
+        int seat = -1;
+        Ref ped{};
+    };
+    int VehicleSeatCount(const Ref& veh) const {
+        int seats = 0;
+        if (exists_("GET_VEHICLE_MODEL_NUMBER_OF_SEATS") && exists_("GET_ENTITY_MODEL"))
+            seats = std::max(seats, A::GET_VEHICLE_MODEL_NUMBER_OF_SEATS(A::GET_ENTITY_MODEL(veh)));
+        if (exists_("GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS"))
+            seats = std::max(seats, A::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(veh) + 1);
+        return std::clamp(seats, 1, 16);
+    }
+    // Every person seated in `veh` (driver -1 and passenger seats 0..N-2), so a vehicle teleport keeps all riders.
+    std::vector<SeatOccupant> CaptureOccupants(const Ref& veh, const Ref& playerPed = {}) const {
+        std::vector<SeatOccupant> out;
+        if (!Valid(veh)) return out;
+        bool sawPlayer = !Valid(playerPed);
+        if (exists_("GET_PED_IN_VEHICLE_SEAT")) {
+            const int seats = VehicleSeatCount(veh);
+            for (int s = -1; s < seats - 1; ++s) {
+                if (exists_("IS_VEHICLE_SEAT_FREE") && A::IS_VEHICLE_SEAT_FREE(veh, s)) continue;
+                const Ref p = A::GET_PED_IN_VEHICLE_SEAT(veh, s);
+                if (!Valid(p)) continue;
+                bool dup = false;
+                for (const auto& o : out)
+                    if (Same(o.ped, p)) { dup = true; break; }
+                if (dup) continue;
+                if (Same(p, playerPed)) sawPlayer = true;
+                out.push_back({s, p});
+            }
+        }
+        if (!sawPlayer && Valid(playerPed)) out.push_back({-2, playerPed});
+        return out;
+    }
+    void RestoreOccupants(const Ref& veh, const std::vector<SeatOccupant>& occs) {
+        if (!Valid(veh) || occs.empty() || !exists_("SET_PED_INTO_VEHICLE")) return;
+        if (exists_("DOES_ENTITY_EXIST") && !A::DOES_ENTITY_EXIST(veh)) return;
+        const bool haveCoords = exists_("GET_ENTITY_COORDS");
+        const Vec3 vp = haveCoords ? A::GET_ENTITY_COORDS(veh, true) : Vec3{};
+        for (const SeatOccupant& o : occs) {
+            if (!Valid(o.ped)) continue;
+            if (exists_("DOES_ENTITY_EXIST") && !A::DOES_ENTITY_EXIST(o.ped)) continue;
+            const bool inOwnSeat = o.seat >= -1 && exists_("GET_PED_IN_VEHICLE_SEAT") &&
+                                   Same(A::GET_PED_IN_VEHICLE_SEAT(veh, o.seat), o.ped);
+            bool inVeh = inOwnSeat;
+            if (!inVeh && exists_("GET_VEHICLE_PED_IS_USING") && Same(A::GET_VEHICLE_PED_IS_USING(o.ped, false), veh))
+                inVeh = true;
+            if (inVeh && haveCoords && Dist2(vp, A::GET_ENTITY_COORDS(o.ped, true)) > 15.0f * 15.0f) inVeh = false;
+            if (inVeh) continue;
+            if (o.seat >= -1 && (inOwnSeat || !exists_("IS_VEHICLE_SEAT_FREE") || A::IS_VEHICLE_SEAT_FREE(veh, o.seat))) {
+                A::SET_PED_INTO_VEHICLE(o.ped, veh, o.seat);
+            } else if (exists_("IS_VEHICLE_SEAT_FREE")) {
+                const int seats = VehicleSeatCount(veh);
+                for (int s = -1; s < std::max(seats - 1, 0); ++s) {
+                    if (A::IS_VEHICLE_SEAT_FREE(veh, s)) {
+                        A::SET_PED_INTO_VEHICLE(o.ped, veh, s);
+                        break;
+                    }
+                }
+            } else {
+                A::SET_PED_INTO_VEHICLE(o.ped, veh, o.seat >= -1 ? o.seat : -1);
+            }
+        }
+    }
+
     // Where the last teleport started, for Teleport > Undo last teleport.
     static inline Vec3 undoPos_{};
     static inline bool haveUndo_ = false;
@@ -5418,7 +5483,7 @@ private:
         undoPos_ = A::GET_ENTITY_COORDS(c.Target(), true);
         haveUndo_ = OnMap(undoPos_);
     }
-    static bool MoveTo(const Ctx& c, const Vec3& p) {
+    bool MoveTo(const Ctx& c, const Vec3& p) {
         char b[160];
         if (!OnMap(p)) {
             std::snprintf(b, sizeof(b), "trainer: teleport refused, not a place on the map (%g, %g, %g)", p.x, p.y, p.z);
@@ -5426,11 +5491,13 @@ private:
             return false;
         }
         RememberUndo(c);
+        const std::vector<SeatOccupant> occs = c.inVehicle ? CaptureOccupants(c.veh, c.ped) : std::vector<SeatOccupant>{};
         // SET_ENTITY_COORDS(entity, pos, 4 flags, float): layout verified; the script-typical call passes
         // the flags false and -1.0f.
         // First flag true keeps the ped's tasks: false tore them down each call, and quick repeats crashed the game
         // inside that teardown (ScriptHook VI, 2026-12-06).
         A::SET_ENTITY_COORDS(c.Target(), p, true, false, false, false, -1.0f);
+        if (c.inVehicle) RestoreOccupants(c.veh, occs);
         std::snprintf(b, sizeof(b), "trainer: teleport to (%.1f, %.1f, %.1f)%s", p.x, p.y, p.z, c.inVehicle ? " with the vehicle" : "");
         Log(b);
         return true;
@@ -6479,8 +6546,12 @@ private:
     // Watched for 20 s: how it ended goes to the log, and one still running then is cancelled.
     struct EngineTp {
         bool active = false;
+        bool hadVeh = false;
         std::uint32_t since = 0, lastLook = 0;
-        Vec3 to{};
+        Vec3 from{}, to{};
+        float heading = 0.0f;
+        Ref veh{};
+        std::vector<SeatOccupant> occs;
     };
     // First-person view. Started only when no script camera is on screen (a mission's or a cutscene's),
     // and stopped, never fought, when the game takes the screen back.
@@ -6550,23 +6621,52 @@ private:
         fp_ = {};
     }
 
-    bool EngineTeleport(Ctx& c, const Vec3& p) {
+    bool EngineTeleport(Ctx& c, const Vec3& p, bool findGround = false) {
         if (!OnMap(p) || !exists_("START_PLAYER_TELEPORT") || !exists_("GET_PLAYER_INDEX") || !exists_("GET_ENTITY_HEADING")) return false;
         if (exists_("GET_ENTITY_COORDS")) RememberUndo(c);
-        // The first flag is the game's "keep vehicle": with it off, a player in a car is moved and the car stays
-        // behind. In a car the heading is the car's.
-        A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), p, A::GET_ENTITY_HEADING(c.Target()), c.inVehicle, false, false, false, false, false);
         etp_ = {};
         etp_.active = true;
         etp_.since = clock_();
         etp_.to = p;
+        etp_.hadVeh = c.inVehicle && Valid(c.veh);
+        if (etp_.hadVeh) {
+            etp_.veh = c.veh;
+            if (exists_("GET_ENTITY_COORDS")) etp_.from = A::GET_ENTITY_COORDS(c.veh, true);
+            etp_.occs = CaptureOccupants(c.veh, c.ped);
+        }
+        etp_.heading = A::GET_ENTITY_HEADING(c.Target());
+        // The first flag keeps the vehicle; the second asks the engine teleport to probe collision ground height
+        // once the destination streams in. All occupants in the vehicle are tracked and kept with it.
+        A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), p, etp_.heading, c.inVehicle, findGround, false, false, false, false);
         char b[128];
         std::snprintf(b, sizeof(b), "trainer: engine teleport to (%.1f, %.1f, %.1f) asked of the game", p.x, p.y, p.z);
         Log(b);
         return true;
     }
+    void RescueEngineTeleportVehicle(bool finished) {
+        if (!etp_.hadVeh || !Valid(etp_.veh) || !Valid(ctx_.ped) || FeatureOn("cam.freecam")) return;
+        if (exists_("DOES_ENTITY_EXIST") && !A::DOES_ENTITY_EXIST(etp_.veh)) return;
+        const bool haveCoords = exists_("GET_ENTITY_COORDS");
+        const Vec3 pedPos = haveCoords ? A::GET_ENTITY_COORDS(ctx_.ped, true) : etp_.to;
+        const bool pedMoved = !haveCoords || !OnMap(etp_.from) || Dist2(pedPos, etp_.from) > 25.0f * 25.0f;
+        if (!finished && !pedMoved) return;
+        if (haveCoords && exists_("SET_ENTITY_COORDS") && OnMap(pedPos)) {
+            const Vec3 vehPos = A::GET_ENTITY_COORDS(etp_.veh, true);
+            const bool playerInVeh = exists_("GET_VEHICLE_PED_IS_USING") && Same(A::GET_VEHICLE_PED_IS_USING(ctx_.ped, false), etp_.veh);
+            const float maxGap2 = finished ? (playerInVeh ? 16.0f * 16.0f : 2.0f * 2.0f) : 25.0f * 25.0f;
+            if (Dist2(pedPos, vehPos) > maxGap2) {
+                A::SET_ENTITY_COORDS(etp_.veh, pedPos, true, false, false, false, -1.0f);
+                if (exists_("SET_ENTITY_HEADING") && std::isfinite(etp_.heading)) A::SET_ENTITY_HEADING(etp_.veh, etp_.heading);
+                if (finished && exists_("SET_VEHICLE_ON_GROUND_PROPERLY"))
+                    A::SET_VEHICLE_ON_GROUND_PROPERLY(etp_.veh, true, 0, false);
+            }
+        }
+        RestoreOccupants(etp_.veh, etp_.occs);
+    }
     void StepEngineTeleport(std::uint32_t now) {
-        if (!etp_.active || now - etp_.lastLook < 250) return;
+        if (!etp_.active) return;
+        RescueEngineTeleportVehicle(false);
+        if (now - etp_.lastLook < 250) return;
         etp_.lastLook = now;
         const bool running = exists_("IS_PLAYER_TELEPORT_ACTIVE") && A::IS_PLAYER_TELEPORT_ACTIVE();
         if (running && now - etp_.since < 20000) return;
@@ -6577,6 +6677,7 @@ private:
             Log("trainer: engine teleport still running after 20 s: cancelled");
             return;
         }
+        RescueEngineTeleportVehicle(true);
         const Vec3 at = exists_("GET_ENTITY_COORDS") ? A::GET_ENTITY_COORDS(ctx_.ped, true) : Vec3{};
         std::snprintf(b, sizeof(b), "trainer: engine teleport over after %u ms, player at (%.1f, %.1f, %.1f), %.0f m from the target",
                       now - etp_.since, at.x, at.y, at.z, std::sqrt(Dist2(at, etp_.to)));
@@ -8248,7 +8349,7 @@ private:
         if (Valid(ent) && A::IS_ENTITY_A_VEHICLE(ent) && !Same(ent, c.veh)) {
             if (SeatIn(c.ped, ent)) { Log("trainer: teleport gun: into a vehicle"); return; }
         }
-        A::SET_ENTITY_COORDS(c.Target(), V(end[0], end[1], end[2] + 0.5f), false, false, false, false, -1.0f);
+        MoveTo(c, V(end[0], end[1], end[2] + 0.5f));
     }
     // The driver's seat if nobody drives, else a free passenger seat; nobody is pulled out (WorldSmith).
     bool SeatIn(const Ref& ped, const Ref& veh) {
@@ -8589,9 +8690,8 @@ private:
                    const int i = Find("mission.start")->i;
                    if (i < 0 || i >= static_cast<int>(std::size(kMissionStarts))) return;
                    const MissionStart& m = kMissionStarts[static_cast<std::size_t>(i)];
-                   if (exists_("GET_ENTITY_COORDS")) RememberUndo(c);
-                   A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), V(m.x, m.y, m.z), A::GET_ENTITY_HEADING(c.ped), c.inVehicle, false, false,
-                                            false, false, false);
+                   const Vec3 to = V(m.x, m.y, m.z);
+                   if (!EngineTeleport(c, to)) MoveTo(c, to);
                    Notify(std::string("Going to the start of ") + m.name + ". It starts there when the story has it open.");
                }).guess = true;
     }
@@ -9756,7 +9856,10 @@ private:
                    if (!Valid(o) || (o.lo == c.ped.lo && o.hi == c.ped.hi)) { Log("trainer: no second character ped"); return; }
                    Vec3 q = A::GET_ENTITY_COORDS(o, false);
                    if (q.z > 2000.0f) { Log("trainer: the second character is parked off-world; bring it here instead"); return; }
-                   MoveTo(c, V(q.x + 1.0f, q.y, q.z));
+                   const Vec3 to = V(q.x + (c.inVehicle ? 3.5f : 1.0f), q.y, q.z);
+                   const Vec3 me = A::GET_ENTITY_COORDS(c.Target(), true);
+                   if (Dist2(me, to) > 250.0f * 250.0f && EngineTeleport(c, to)) return;
+                   MoveTo(c, to);
                });
         Action(C::Player, "player.heal", "Heal", {"SET_ENTITY_HEALTH", "GET_ENTITY_MAX_HEALTH"}, [none](Ctx& c, Feature&) {
             A::SET_ENTITY_HEALTH(c.ped, A::GET_ENTITY_MAX_HEALTH(c.ped, false), none, false, false);
@@ -10920,7 +11023,7 @@ private:
                    const Vec3 to = V(w.x, w.y, w.z != 0.0f ? w.z : me.z);
                    // Moving the player straight across the map crashed the game (30/11, 16:51): the game's own
                    // teleport, which its scripts use, is asked first; the direct move stays for builds without it.
-                   if (!EngineTeleport(c, to)) MoveTo(c, to);
+                   if (!EngineTeleport(c, to, w.z == 0.0f)) MoveTo(c, to);
                });
         Action(C::Teleport, "tp.clearwaypoint", "Remove map waypoint", {"SET_WAYPOINT_OFF"}, [](Ctx&, Feature&) { A::SET_WAYPOINT_OFF(); });
         Float(C::Teleport, "tp.step", "Step (m)", {}, 5.0f, 1.0f, 500.0f, 1.0f, [](Ctx&, Feature&) {});
@@ -10954,7 +11057,7 @@ private:
         Action(C::Teleport, "tp.go", "Go to X Y Z", {"SET_ENTITY_COORDS"}, [this](Ctx& c, Feature&) {
             MoveTo(c, V(Find("tp.x")->f, Find("tp.y")->f, Find("tp.z")->f));
         });
-        Action(C::Teleport, "tp.undo", "Undo last teleport", {"GET_ENTITY_COORDS", "SET_ENTITY_COORDS"}, [](Ctx& c, Feature&) {
+        Action(C::Teleport, "tp.undo", "Undo last teleport", {"GET_ENTITY_COORDS", "SET_ENTITY_COORDS"}, [this](Ctx& c, Feature&) {
             if (!haveUndo_) { Log("trainer: no teleport to undo yet"); return; }
             MoveTo(c, undoPos_);  // remembers where it left from: a second undo goes back again
         });
@@ -10964,9 +11067,9 @@ private:
         });
         Action(C::Teleport, "tp.streamed", "Go to X Y Z (engine teleport, loads the area)", {"START_PLAYER_TELEPORT", "GET_PLAYER_INDEX", "GET_ENTITY_HEADING"},
                [this](Ctx& c, Feature&) {
-                   A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), V(Find("tp.x")->f, Find("tp.y")->f, Find("tp.z")->f),
-                                            A::GET_ENTITY_HEADING(c.ped), false, false, false, false, false, false);
-               }).guess = true;  // six flags, their meaning is not known; all false
+                   const Vec3 to = V(Find("tp.x")->f, Find("tp.y")->f, Find("tp.z")->f);
+                   if (!EngineTeleport(c, to) && exists_("SET_ENTITY_COORDS")) MoveTo(c, to);
+               }).guess = true;
         Action(C::Teleport, "tp.streamedstop", "Cancel engine teleport", {"STOP_PLAYER_TELEPORT"}, [](Ctx&, Feature&) { A::STOP_PLAYER_TELEPORT(); });
         Float(C::Teleport, "tp.heading", "Heading (degrees)", {"SET_ENTITY_HEADING"}, 0.0f, 0.0f, 359.0f, 15.0f,
               [](Ctx& c, Feature& f) { A::SET_ENTITY_HEADING(c.Target(), f.f * kDegToRad); });  // radians on both sides: the getter is atan2 folded into [0, 2pi) (0x142084FA0), the setter wraps with pi and 2pi (0x143C27550)
@@ -12513,16 +12616,53 @@ private:
     // Kerosene freecam (no-clip mode): remember where you stood; on exit, back there (unless Move player to camera).
     void FreecamSwitch(Ctx& c, bool on) {
         if (on) {
-            freecamStart_ = A::GET_ENTITY_COORDS(c.ped, true);
-            freecamHeading_ = exists_("GET_ENTITY_HEADING") ? A::GET_ENTITY_HEADING(c.ped) : 0.0f;
             freecamStay_ = false;
+            if (c.inVehicle && Valid(c.veh)) {
+                freecamVeh_ = c.veh;
+                freecamOccs_ = CaptureOccupants(c.veh, c.ped);
+                freecamStart_ = A::GET_ENTITY_COORDS(c.veh, true);
+                freecamHeading_ = exists_("GET_ENTITY_HEADING") ? A::GET_ENTITY_HEADING(c.veh) : 0.0f;
+                if (exists_("SET_ENTITY_COORDS") && OnMap(freecamStart_)) {
+                    A::SET_ENTITY_COORDS(c.ped, V(freecamStart_.x, freecamStart_.y, freecamStart_.z + 1.5f), false, false, false, false, -1.0f);
+                    c.inVehicle = false;
+                    c.veh = Ref{};
+                }
+            } else {
+                freecamVeh_ = Ref{};
+                freecamOccs_.clear();
+                freecamStart_ = A::GET_ENTITY_COORDS(c.ped, true);
+                freecamHeading_ = exists_("GET_ENTITY_HEADING") ? A::GET_ENTITY_HEADING(c.ped) : 0.0f;
+            }
             Notify("Freecam on: W A S D, look to steer, Space up, Ctrl down, Shift faster. You go back on exit.");
             return;
         }
         if (!FeatureOn("tp.noclip") && !FeatureOn("player.fly")) MoverRelease(c.nowMs);
-        if (!freecamStay_ && OnMap(freecamStart_))
+        if (Valid(freecamVeh_) && (!exists_("DOES_ENTITY_EXIST") || A::DOES_ENTITY_EXIST(freecamVeh_))) {
+            if (freecamStay_ && OnMap(freecamStart_)) {
+                const Vec3 vehAt = A::GET_ENTITY_COORDS(freecamVeh_, true);
+                if (Dist2(vehAt, freecamStart_) > 150.0f * 150.0f && exists_("START_PLAYER_TELEPORT") &&
+                    exists_("GET_PLAYER_INDEX") && exists_("GET_ENTITY_HEADING")) {
+                    RestoreOccupants(freecamVeh_, freecamOccs_);
+                    c.veh = freecamVeh_;
+                    c.inVehicle = true;
+                    EngineTeleport(c, freecamStart_);
+                } else if (exists_("SET_ENTITY_COORDS")) {
+                    RememberUndo(c);
+                    A::SET_ENTITY_COORDS(freecamVeh_, freecamStart_, true, false, false, false, -1.0f);
+                    RestoreOccupants(freecamVeh_, freecamOccs_);
+                }
+            } else {
+                if (OnMap(freecamStart_))
+                    shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_PLAYER_TELEPORT"), freecamStart_.x, freecamStart_.y,
+                                               freecamStart_.z + 1.0f, freecamHeading_ * 0.0174532925f, true);
+                RestoreOccupants(freecamVeh_, freecamOccs_);
+            }
+            freecamVeh_ = Ref{};
+            freecamOccs_.clear();
+        } else if (!freecamStay_ && OnMap(freecamStart_)) {
             shvi::invoke<std::int32_t>(shvi::sdk::EngineHash("VI_PLAYER_TELEPORT"), freecamStart_.x, freecamStart_.y, freecamStart_.z,
                                        freecamHeading_ * 0.0174532925f, true);
+        }
         freecamStay_ = false;
         if (!FeatureOn("cam.ghost")) Notify("Freecam off");
     }
@@ -13503,6 +13643,8 @@ private:
     Vec3 freecamStart_{};
     float freecamHeading_ = 0;
     bool freecamStay_ = false;
+    Ref freecamVeh_{};
+    std::vector<SeatOccupant> freecamOccs_;
     std::vector<std::string> ghostHad_;
     void MoverRelease(std::uint32_t now) {
         if (!Valid(moverPed_)) return;
