@@ -2108,8 +2108,140 @@ void TestCarEditorTools() {
     std::filesystem::remove(looks);
 }
 
+void TestTeleportKeepsVehicleAndAllOccupants() {
+    Fixture fx;
+    const shvi_entity_ref kPass1{0x7777, 0x8888}, kPass2{0x9999, 0xAAAA};
+    g_results[H("DOES_ENTITY_EXIST")] = {1};
+    g_results[H("GET_PLAYER_INDEX")] = {7};
+    g_results[H("GET_VEHICLE_MODEL_NUMBER_OF_SEATS")] = {4};
+    g_results[H("GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS")] = {3};
+
+    // Places > Go there and Streamed X Y Z both pass keepVehicle = 1 and vehicle heading when in a car.
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    g_results[H("GET_ENTITY_COORDS")] = {PackXY(10.0f, 20.0f), F(30.0f)};
+    fx.Frame();
+    CHECK(fx.t.Context().inVehicle);
+    CHECK(!fx.t.Find("tp.goplace")->experimental);
+
+    CHECK(fx.t.Activate("tp.goplace"));
+    const Call* e = Last("START_PLAYER_TELEPORT");
+    CHECK(e && e->args.size() == 10 && e->args[4] == 1);
+    const Call* h = Last("GET_ENTITY_HEADING");
+    CHECK(h && h->args.size() >= 2 && h->args[0] == kVeh.lo && h->args[1] == kVeh.hi);
+
+    fx.t.Find("tp.x")->f = 250.0f;
+    fx.t.Find("tp.y")->f = -350.0f;
+    fx.t.Find("tp.z")->f = 18.0f;
+    CHECK(fx.t.Activate("tp.streamed"));
+    e = Last("START_PLAYER_TELEPORT");
+    CHECK(e && e->args.size() == 10 && e->args[1] == PackXY(250.0f, -350.0f) && e->args[2] == F(18.0f) && e->args[4] == 1);
+
+    // Mission start in a car also uses the vehicle's heading and keepVehicle = 1.
+    fx.t.Find("mission.start")->i = 2;
+    CHECK(fx.t.Activate("mission.gostart"));
+    e = Last("START_PLAYER_TELEPORT");
+    h = Last("GET_ENTITY_HEADING");
+    CHECK(e && e->args.size() == 10 && e->args[4] == 1);
+    CHECK(h && h->args.size() >= 2 && h->args[0] == kVeh.lo && h->args[1] == kVeh.hi);
+
+    // Waypoint with z == 0 asks START_PLAYER_TELEPORT to probe ground collision (b4 = args[5] == 1),
+    // and if the engine moves only the player and abandons the vehicle + passengers behind, StepEngineTeleport
+    // brings the vehicle to the player and re-seats every occupant (driver + passengers) in their original seats.
+    shvi_entity_ref seatOcc[4] = {kPass1, kPed, kPass2, {0, 0}};  // seat -1: kPass1 driving, seat 0: player passenger, seat 1: kPass2
+    trainer::Vec3 pedPos{10.0f, 20.0f, 30.0f}, vehPos{10.0f, 20.0f, 30.0f}, pass1Pos{10.0f, 20.0f, 30.0f}, pass2Pos{10.0f, 20.0f, 30.0f};
+    bool detachPass2OnVehWarp = false;
+    std::vector<std::pair<shvi_entity_ref, int>> reseated;
+    g_onCall = [&](std::uint64_t hash, const std::vector<std::uint64_t>& a) {
+        if (hash == H("IS_VEHICLE_SEAT_FREE") && a.size() >= 3) {
+            const int s = static_cast<std::int32_t>(a[2]);
+            const bool free = (s < -1 || s > 2) ? true : !trainer::Valid(seatOcc[s + 1]);
+            g_ret[0] = free ? 1 : 0;
+        } else if (hash == H("GET_PED_IN_VEHICLE_SEAT") && a.size() >= 3) {
+            const int s = static_cast<std::int32_t>(a[2]);
+            const shvi_entity_ref occ = (s >= -1 && s <= 2) ? seatOcc[s + 1] : shvi_entity_ref{};
+            g_ret[0] = occ.lo;
+            g_ret[1] = occ.hi;
+        } else if (hash == H("GET_VEHICLE_PED_IS_USING") && a.size() >= 2) {
+            const shvi_entity_ref who{a[0], a[1]};
+            bool inside = false;
+            for (const auto& o : seatOcc)
+                if (trainer::Same(o, who)) inside = true;
+            g_ret[0] = inside ? kVeh.lo : 0;
+            g_ret[1] = inside ? kVeh.hi : 0;
+        } else if (hash == H("GET_ENTITY_COORDS") && a.size() >= 2) {
+            const shvi_entity_ref who{a[0], a[1]};
+            const trainer::Vec3 p = trainer::Same(who, kVeh) ? vehPos
+                         : trainer::Same(who, kPass1) ? pass1Pos
+                         : trainer::Same(who, kPass2) ? pass2Pos
+                                                      : pedPos;
+            g_ret[0] = PackXY(p.x, p.y);
+            g_ret[1] = F(p.z);
+        } else if (hash == H("SET_ENTITY_COORDS") && a.size() >= 4) {
+            const shvi_entity_ref who{a[0], a[1]};
+            const float x = shvi_u2f(static_cast<std::uint32_t>(a[2]));
+            const float y = shvi_u2f(static_cast<std::uint32_t>(a[2] >> 32));
+            const float z = shvi_u2f(static_cast<std::uint32_t>(a[3]));
+            if (trainer::Same(who, kVeh)) {
+                vehPos = {x, y, z};
+                if (detachPass2OnVehWarp) seatOcc[2] = {};
+            } else if (trainer::Same(who, kPed)) pedPos = {x, y, z};
+        } else if (hash == H("SET_PED_INTO_VEHICLE") && a.size() >= 5) {
+            const shvi_entity_ref who{a[0], a[1]};
+            const int s = static_cast<std::int32_t>(a[4]);
+            if (s >= -1 && s <= 2) seatOcc[s + 1] = who;
+            if (trainer::Same(who, kPed)) pedPos = vehPos;
+            if (trainer::Same(who, kPass1)) pass1Pos = vehPos;
+            if (trainer::Same(who, kPass2)) pass2Pos = vehPos;
+            reseated.emplace_back(who, s);
+        }
+    };
+
+    fx.Frame();
+    g_results[H("IS_WAYPOINT_ACTIVE")] = {1};
+    g_results[H("_GET_WAYPOINT_COORDS")] = {PackXY(800.0f, -900.0f), F(0.0f)};
+    CHECK(fx.t.Activate("tp.waypoint"));
+    e = Last("START_PLAYER_TELEPORT");
+    CHECK(e && e->args.size() == 10 && e->args[4] == 1 && e->args[5] == 1);
+
+    // Simulate engine teleport warping only kPed across the map and detaching everyone from kVeh.
+    pedPos = {800.0f, -900.0f, 14.5f};
+    seatOcc[0] = seatOcc[1] = seatOcc[2] = {};
+    g_results[H("IS_PLAYER_TELEPORT_ACTIVE")] = {0};
+    fx.Frame(300);
+
+    CHECK(vehPos.x == 800.0f && vehPos.y == -900.0f && vehPos.z == 14.5f);
+    CHECK(reseated.size() == 3);
+    CHECK(trainer::Same(seatOcc[0], kPass1) && trainer::Same(seatOcc[1], kPed) && trainer::Same(seatOcc[2], kPass2));
+
+    // Direct MoveTo (Teleport > Go to X Y Z) also re-seats any passenger left behind or detached.
+    reseated.clear();
+    fx.t.Find("tp.x")->f = 120.0f;
+    fx.t.Find("tp.y")->f = 240.0f;
+    fx.t.Find("tp.z")->f = 11.0f;
+    pass2Pos = {800.0f, -900.0f, 14.5f};  // simulate kPass2 lagging behind at old position
+    detachPass2OnVehWarp = true;          // simulate SET_ENTITY_COORDS detaching kPass2 during warp
+    fx.Frame();
+    CHECK(fx.t.Activate("tp.go"));
+    detachPass2OnVehWarp = false;
+    CHECK(vehPos.x == 120.0f && vehPos.y == 240.0f && vehPos.z == 11.0f);
+    CHECK(trainer::Same(seatOcc[2], kPass2));
+    CHECK(!reseated.empty() && trainer::Same(reseated.back().first, kPass2) && reseated.back().second == 1);
+
+    // Freecam > Move player to camera from a vehicle brings the vehicle and all occupants to the camera.
+    fx.Frame();
+    CHECK(fx.t.Set("cam.freecam", true));
+    pedPos = {160.0f, 280.0f, 15.0f};  // fly camera nearby
+    seatOcc[0] = seatOcc[1] = seatOcc[2] = {};
+    CHECK(fx.t.Activate("cam.movetocam"));
+    CHECK(vehPos.x == 160.0f && vehPos.y == 280.0f && vehPos.z == 15.0f);
+    CHECK(trainer::Same(seatOcc[0], kPass1) && trainer::Same(seatOcc[1], kPed) && trainer::Same(seatOcc[2], kPass2));
+
+    g_onCall = nullptr;
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the tests that ran
+    std::printf("> TestTeleportKeepsVehicleAndAllOccupants\n"); TestTeleportKeepsVehicleAndAllOccupants();
     std::printf("> TestCarEditor\n"); TestCarEditor();
     std::printf("> TestCarEditorShops\n"); TestCarEditorShops();
     std::printf("> TestCarEditorTools\n"); TestCarEditorTools();
