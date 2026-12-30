@@ -367,26 +367,35 @@ inline Bank FindBank(std::uintptr_t manager) {
     return b;
 }
 
+inline std::uintptr_t& CachedGameImage() {
+    static std::uintptr_t cached = 0;
+    return cached;
+}
+inline void ResetGameImageCache() { CachedGameImage() = 0; }
 // Base of the title image (the mapped exe whose PE timestamp is `build`), or 0.
 inline std::uintptr_t GameImage(std::uint32_t build) {
 #ifdef _WIN32
-    static std::uintptr_t cached = 0;
+    std::uintptr_t& cached = CachedGameImage();
     if (cached) return cached;
-    MEMORY_BASIC_INFORMATION m{};
-    for (std::uintptr_t a = 0x10000; VirtualQuery(reinterpret_cast<void*>(a), &m, sizeof(m));) {
-        std::uintptr_t base = reinterpret_cast<std::uintptr_t>(m.BaseAddress);
-        if (m.Type == MEM_IMAGE && m.AllocationBase == m.BaseAddress && m.State == MEM_COMMIT &&
-            !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
-            IMAGE_DOS_HEADER dos{};
-            IMAGE_NT_HEADERS64 nt{};
-            if (Read(base, dos) && dos.e_magic == IMAGE_DOS_SIGNATURE && dos.e_lfanew > 0 && dos.e_lfanew < 0x1000 &&
-                Read(base + static_cast<std::uintptr_t>(dos.e_lfanew), nt) && nt.Signature == IMAGE_NT_SIGNATURE &&
-                nt.FileHeader.TimeDateStamp == build)
-                return cached = base;
+    for (int anyType = 0; anyType < 2; ++anyType) {
+        MEMORY_BASIC_INFORMATION m{};
+        for (std::uintptr_t a = 0x10000; VirtualQuery(reinterpret_cast<void*>(a), &m, sizeof(m));) {
+            std::uintptr_t base = reinterpret_cast<std::uintptr_t>(m.BaseAddress);
+            if ((anyType || m.Type == MEM_IMAGE) && m.AllocationBase == m.BaseAddress && m.State == MEM_COMMIT &&
+                !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+                IMAGE_DOS_HEADER dos{};
+                IMAGE_NT_HEADERS64 nt{};
+                std::uint64_t probe = 0;
+                if (Read(base, dos) && dos.e_magic == IMAGE_DOS_SIGNATURE && dos.e_lfanew > 0 && dos.e_lfanew < 0x1000 &&
+                    Read(base + static_cast<std::uintptr_t>(dos.e_lfanew), nt) && nt.Signature == IMAGE_NT_SIGNATURE &&
+                    nt.OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC && nt.FileHeader.TimeDateStamp == build &&
+                    (!anyType || (nt.OptionalHeader.SizeOfImage >= kManagerRva + 8 && Read(base + kManagerRva, probe))))
+                    return cached = base;
+            }
+            std::uintptr_t next = base + m.RegionSize;
+            if (next <= a) break;
+            a = next;
         }
-        std::uintptr_t next = base + m.RegionSize;
-        if (next <= a) break;
-        a = next;
     }
 #else
     (void)build;
@@ -1179,6 +1188,8 @@ public:
             if (Feature* f = Find(id); f && !f->checked) f->checked = "worked in the 2026-12-06 larp 1.1.8 retest";
         for (const char* id : {"crim.who", "crim.profile", "crim.apply", "crim.read", "crim.score", "crim.lock", "crim.show"})
             if (Feature* f = Find(id); f && !f->checked) f->checked = "worked in the 2026-12-11 VODKA 0.5.5 play test";
+        for (const char* id : {"rel.value", "rel.set", "rel.lock", "rel.show"})
+            if (Feature* f = Find(id); f && !f->checked) f->checked = "worked in the 2026-12-30 VODKA play test";
 
         if (Feature* f = Find("body.method"); f && !f->hidden) f->hidden = "a test switch, not for players";
         // The full list (all 166 weathers) is "Weather" now; the old short list and its hold left the menu (2026-12-08).
@@ -7875,8 +7886,10 @@ private:
         k01_.crimScore[w] = CrimScore(w);
         k01_.crimCond[w] = CrimCond(w);
     }
-    // Relationship: the object at image + 0x0A94B7A8 holds a high bound (+0x188), a low bound (+0x18C) and a blocked byte
-    // (+0x191); a value outside them is ignored. The range is widened for the one call, then put back.
+    // Relationship: the object at image + 0x0A94B7A8 holds points (+0x17C), a high bound (+0x188), a low bound (+0x18C),
+    // a story-disabled byte (+0x190), a blocked byte (+0x191) and the grade (+0x194); both gate bytes prevent changes
+    // when non-zero, and a value outside [low, high] is clamped. Both gate bytes are cleared and the range is widened
+    // for the call, then put back.
     static constexpr std::uintptr_t kRelObjectPtr = 0x0A94B7A8, kRelHigh = 0x188, kRelLow = 0x18C, kRelWord = 0x190;
     std::uintptr_t RelObject(int* hi = nullptr, int* lo = nullptr) {
         const std::uint32_t build = shvi::api() && shvi::api()->game_build ? shvi::api()->game_build() : 0;
@@ -7887,8 +7900,8 @@ private:
         int h = 0, l = 0;
         std::uint32_t w = 0;
         if (!guarded::Copy(&h, obj + kRelHigh, 4) || !guarded::Copy(&l, obj + kRelLow, 4) || !guarded::Copy(&w, obj + kRelWord, 4)) return 0;
-        const std::uint32_t blocked = (w >> 8) & 0xFF;
-        if (l < 0 || h > 100 || l > h || blocked > 1) return 0;
+        const std::uint32_t disabled = w & 0xFF, blocked = (w >> 8) & 0xFF;
+        if (l < 0 || h > 100 || l > h || disabled > 1 || blocked > 1) return 0;
         if (hi) *hi = h;
         if (lo) *lo = l;
         return obj;
@@ -7906,7 +7919,7 @@ private:
         guarded::Copy(&w, obj + kRelWord, 4);
         guarded::Store32(obj + kRelHigh, static_cast<std::uint32_t>(points > h ? points : h));
         guarded::Store32(obj + kRelLow, static_cast<std::uint32_t>(points < l ? points : l));
-        guarded::Store32(obj + kRelWord, w & ~0xFF00u);
+        guarded::Store32(obj + kRelWord, w & ~0xFFFFu);
         shvi::nativedb::PLAYER::_0xE511D254B392363D(points, 0);
         guarded::Store32(obj + kRelHigh, static_cast<std::uint32_t>(h));
         guarded::Store32(obj + kRelLow, static_cast<std::uint32_t>(l));
@@ -8019,7 +8032,10 @@ private:
             if (f.on) Notify("Bank locked at " + Dollars(k01_.bankLock));
         });
         // Relationship
-        Int(C::Misc, "rel.value", "Relationship (0-100)", {}, 50, 0, 100, 5, [](Ctx&, Feature&) {});
+        Int(C::Misc, "rel.value", "Relationship (0-100)", {"_0xE511D254B392363D", "_0x3F29BC097139E9E0", "_0x90E741FD01D39097"},
+            50, 0, 100, 5, [this](Ctx&, Feature& f) {
+                if (RelApply(f.i, false) && FeatureOn("rel.lock")) k01_.relLocked = f.i;
+            });
         Action(C::Misc, "rel.set", "Set relationship", {"_0xE511D254B392363D", "_0x3F29BC097139E9E0", "_0x90E741FD01D39097"},
                [this](Ctx&, Feature&) {
                    const int v = Find("rel.value")->i;
@@ -8149,7 +8165,7 @@ private:
             if (obj && obj == k01_.relObj) {
                 std::uint32_t w = 0;
                 guarded::Copy(&w, obj + kRelWord, 4);
-                guarded::Store32(obj + kRelWord, w & ~0xFF00u);
+                guarded::Store32(obj + kRelWord, w & ~0xFFFFu);
                 shvi::nativedb::PLAYER::_0x3F29BC097139E9E0(RelGrade(k01_.relPoints));
                 guarded::Store32(obj + kRelWord, w);
                 const float actual = RelValue();
