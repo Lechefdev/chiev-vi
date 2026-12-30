@@ -4589,6 +4589,7 @@ public:
                 if (f.run) f.run(ctx_, f);
             }
         }
+        StepSeatbelt(ctx_);
         StepMorphRefresh();
         StepStrip();
         StepSquad();
@@ -10657,8 +10658,9 @@ private:
         Action(C::Vehicle, "veh.closedoors", "Close all doors", {"SET_VEHICLE_DOORS_SHUT"}, [](Ctx& c, Feature&) {
             if (c.inVehicle) A::SET_VEHICLE_DOORS_SHUT(c.veh, true);
         });
-        Toggle(C::Vehicle, "veh.seatbelt", "Never fall off or fly out", {"SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE"}, Hold::Interval,
-               [](Ctx& c, Feature& f) { A::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(c.ped, f.on ? 1 : 0); });
+        Toggle(C::Vehicle, "veh.seatbelt", "Never fall off or fly out",
+               {"SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE", "SET_PED_CONFIG_FLAG"}, Hold::Interval,
+               [this](Ctx& c, Feature& f) { SyncSeatbelt(c, f.on); });
         Toggle(C::Vehicle, "veh.nogravity", "No gravity", {"SET_VEHICLE_GRAVITY"}, Hold::Interval, [](Ctx& c, Feature& f) {
             if (c.inVehicle) A::SET_VEHICLE_GRAVITY(c.veh, !f.on);
         });
@@ -13727,6 +13729,32 @@ private:
     int menuLacking_ = -1;          // Refresh: what the last "trainer: menu:" log line said
     bool menuLoggedShow_ = false;
     std::uint32_t experimentalNoticeAt_ = 0;  // the "options are hidden" hint went on screen
+    // Seatbelt: SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE keeps riders on bikes and open vehicles; ped config flag 6
+    // stops windshield ejection from cars on frontal crashes in build 1.0.2.1.
+    static constexpr int kPedFlagNoWindscreenEject = 6;
+    void ApplySeatbelt(const Ref& p, bool on) {
+        if (!Valid(p)) return;
+        A::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(p, on ? 1 : 0);
+        A::SET_PED_CONFIG_FLAG(p, kPedFlagNoWindscreenEject, on);
+    }
+    void SyncSeatbelt(const Ctx& c, bool on) {
+        if (Valid(seatbeltPed_) && !Same(seatbeltPed_, c.ped)) {
+            if (!exists_("DOES_ENTITY_EXIST") || A::DOES_ENTITY_EXIST(seatbeltPed_)) ApplySeatbelt(seatbeltPed_, false);
+        }
+        ApplySeatbelt(c.ped, on);
+        seatbeltPed_ = on ? c.ped : Ref{};
+        seatbeltVeh_ = on ? c.veh : Ref{};
+    }
+    void StepSeatbelt(const Ctx& c) {
+        Feature* f = Find("veh.seatbelt");
+        if (!f || !f->on || !Usable(*f)) return;
+        if (!Same(seatbeltPed_, c.ped) || !Same(seatbeltVeh_, c.veh)) {
+            f->lastApply = c.nowMs;
+            SyncSeatbelt(c, true);
+        }
+    }
+
+    Ref seatbeltPed_{}, seatbeltVeh_{};
     Ref moverPed_{};           // the player No-clip or Fly is moving
     Ref noclipLandEnt_{}, noclipLandPed_{};
     std::uint32_t noclipLandUntil_ = 0, moverLookAt_ = 0;

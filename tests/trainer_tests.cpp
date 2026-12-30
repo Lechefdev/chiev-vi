@@ -2108,8 +2108,50 @@ void TestCarEditorTools() {
     std::filesystem::remove(looks);
 }
 
+void TestSeatbeltPreventsKnockOffAndWindscreenEject() {
+    Fixture fx;
+    g_results[H("DOES_ENTITY_EXIST")] = {1};
+    trainer::Feature* sb = fx.t.Find("veh.seatbelt");
+    CHECK(sb && sb->available && !sb->experimental);
+    CHECK(fx.t.Set("veh.seatbelt", true));
+    const Call* knock = Last("SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE");
+    const Call* flag = Last("SET_PED_CONFIG_FLAG");
+    CHECK(knock && knock->args == (std::vector<std::uint64_t>{kPed.lo, kPed.hi, 1}));
+    CHECK(flag && flag->args == (std::vector<std::uint64_t>{kPed.lo, kPed.hi, 6, 1}));
+
+    // Entering a vehicle immediately re-asserts both without waiting for the 750 ms interval.
+    int nKnock = Count("SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE"), nFlag = Count("SET_PED_CONFIG_FLAG");
+    g_results[H("GET_VEHICLE_PED_IS_USING")] = {kVeh.lo, kVeh.hi};
+    fx.Frame(16);
+    CHECK(Count("SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE") == nKnock + 1);
+    CHECK(Count("SET_PED_CONFIG_FLAG") == nFlag + 1);
+
+    // Switching characters restores the previous ped and protects the new ped immediately.
+    const shvi_entity_ref kPed2{0x5555, 0x6666};
+    g_results[H("PLAYER_PED_ID")] = {kPed2.lo, kPed2.hi};
+    std::vector<Call> seen;
+    g_onCall = [&](std::uint64_t h, const std::vector<std::uint64_t>& a) {
+        if (h == H("SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE") || h == H("SET_PED_CONFIG_FLAG")) seen.push_back({h, a});
+    };
+    fx.Frame(16);
+    g_onCall = nullptr;
+    CHECK(seen.size() == 4);
+    if (seen.size() == 4) {
+        CHECK(seen[0].args == (std::vector<std::uint64_t>{kPed.lo, kPed.hi, 0}));
+        CHECK(seen[1].args == (std::vector<std::uint64_t>{kPed.lo, kPed.hi, 6, 0}));
+        CHECK(seen[2].args == (std::vector<std::uint64_t>{kPed2.lo, kPed2.hi, 1}));
+        CHECK(seen[3].args == (std::vector<std::uint64_t>{kPed2.lo, kPed2.hi, 6, 1}));
+    }
+
+    // Switching off clears both on the active ped.
+    CHECK(fx.t.Set("veh.seatbelt", false));
+    CHECK(Last("SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE")->args == (std::vector<std::uint64_t>{kPed2.lo, kPed2.hi, 0}));
+    CHECK(Last("SET_PED_CONFIG_FLAG")->args == (std::vector<std::uint64_t>{kPed2.lo, kPed2.hi, 6, 0}));
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the tests that ran
+    std::printf("> TestSeatbeltPreventsKnockOffAndWindscreenEject\n"); TestSeatbeltPreventsKnockOffAndWindscreenEject();
     std::printf("> TestCarEditor\n"); TestCarEditor();
     std::printf("> TestCarEditorShops\n"); TestCarEditorShops();
     std::printf("> TestCarEditorTools\n"); TestCarEditorTools();
