@@ -2108,8 +2108,109 @@ void TestCarEditorTools() {
     std::filesystem::remove(looks);
 }
 
+void TestRelationshipMenuAndGateBytes() {
+    Fixture fx;
+    fx.t.settings.showExperimental = false;  // default setting in trainer_settings.txt
+    for (const char* id : {"rel.value", "rel.set", "rel.lock", "rel.show"}) {
+        trainer::Feature* f = fx.t.Find(id);
+        CHECK(f && f->available && !f->experimental);
+    }
+    shvi::ui::Menu menu("CHIEV VI");
+    fx.t.BuildMenu(menu);
+    const shvi::ui::Page* mission = nullptr;
+    for (const auto& it : menu.Root().Items())
+        if (it.label == "Mission and story") mission = it.page;
+    CHECK(mission != nullptr);
+    int relRows = 0;
+    if (mission) {
+        for (const auto& it : mission->Items()) {
+            if (it.label == "Relationship (0-100)" || it.label == "Set relationship" ||
+                it.label == "Lock relationship" || it.label == "Show relationship")
+                ++relRows;
+        }
+    }
+    CHECK(relRows == 4);
+
+#if defined(_MSC_VER)
+    // Synthetic mapped 1794606036 image + RelObject with both +0x190 (story-disabled) and +0x191 (blocked) set to 1,
+    // and story bounds [40, 60] narrower than the requested 100 points.
+    constexpr std::size_t kImgSize = 0x0B06D000;
+    auto* img = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, kImgSize, MEM_RESERVE, PAGE_NOACCESS));
+    CHECK(img != nullptr);
+    if (img) {
+        (void)VirtualAlloc(img, 0x1000, MEM_COMMIT, PAGE_READWRITE);
+        (void)VirtualAlloc(img + (trainer::cash::kManagerRva & ~std::uintptr_t(0xFFF)), 0x1000, MEM_COMMIT, PAGE_READWRITE);
+        (void)VirtualAlloc(img + (0x0A94B7A8u & ~std::uintptr_t(0xFFF)), 0x1000, MEM_COMMIT, PAGE_READWRITE);
+        auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(img);
+        dos->e_magic = IMAGE_DOS_SIGNATURE;
+        dos->e_lfanew = 0x80;
+        auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(img + 0x80);
+        nt->Signature = IMAGE_NT_SIGNATURE;
+        nt->FileHeader.TimeDateStamp = trainer::cash::kBuild;
+        nt->OptionalHeader.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+        nt->OptionalHeader.SizeOfImage = static_cast<DWORD>(kImgSize);
+
+        alignas(16) std::uint8_t relObj[0x200] = {};
+        auto rd32 = [&](std::size_t o) { std::int32_t v; std::memcpy(&v, relObj + o, 4); return v; };
+        auto wr32 = [&](std::size_t o, std::int32_t v) { std::memcpy(relObj + o, &v, 4); };
+        wr32(0x17C, 50);   // initial points
+        wr32(0x188, 60);   // high bound
+        wr32(0x18C, 40);   // low bound
+        relObj[0x190] = 1; // story-disabled gate byte
+        relObj[0x191] = 1; // blocked gate byte
+        wr32(0x194, 1);    // initial grade
+        const std::uintptr_t objPtr = reinterpret_cast<std::uintptr_t>(relObj);
+        std::memcpy(img + 0x0A94B7A8u, &objPtr, sizeof(objPtr));
+
+        trainer::cash::ResetGameImageCache();
+        fx.api.game_build = []() -> std::uint32_t { return trainer::cash::kBuild; };
+
+        // Simulates the relationship points, grade and reader natives against the synthetic object.
+        g_onCall = [&](std::uint64_t h, const std::vector<std::uint64_t>& a) {
+            if (h == H("_0xE511D254B392363D") && !a.empty()) {
+                if (relObj[0x190] != 0 || relObj[0x191] != 0) return;
+                std::int32_t pts = static_cast<std::int32_t>(a[0]);
+                const std::int32_t lo = rd32(0x18C), hi = std::min<std::int32_t>(100, rd32(0x188));
+                pts = std::max(lo, std::min(hi, pts));
+                wr32(0x17C, pts);
+            } else if (h == H("_0x3F29BC097139E9E0") && !a.empty()) {
+                if (relObj[0x190] != 0 || relObj[0x191] != 0) return;
+                wr32(0x194, static_cast<std::int32_t>(a[0]));
+            } else if (h == H("_0x90E741FD01D39097")) {
+                g_ret[0] = F(static_cast<float>(rd32(0x17C)));
+            }
+        };
+
+        // Changing "Relationship (0-100)" directly applies the points and 0.25 s later the grade,
+        // even with both +0x190 and +0x191 active and story bounds [40, 60].
+        trainer::Feature* rv = fx.t.Find("rel.value");
+        rv->i = 100;
+        CHECK(fx.t.Activate(*rv));
+        CHECK(rd32(0x17C) == 100);
+        CHECK(rd32(0x188) == 60 && rd32(0x18C) == 40 && relObj[0x190] == 1 && relObj[0x191] == 1);
+        fx.Frame(300);
+        CHECK(rd32(0x194) == 3);
+        CHECK(relObj[0x190] == 1 && relObj[0x191] == 1);
+        CHECK(fx.t.Status() == "Relationship set to 100");
+
+        // Lowering via Set relationship below the story's 40 bound also works.
+        rv->i = 15;
+        CHECK(fx.t.Activate("rel.set"));
+        CHECK(rd32(0x17C) == 15);
+        fx.Frame(300);
+        CHECK(rd32(0x194) == 0);
+        CHECK(fx.t.Status() == "Relationship set to 15");
+
+        g_onCall = nullptr;
+        trainer::cash::ResetGameImageCache();
+        VirtualFree(img, 0, MEM_RELEASE);
+    }
+#endif
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still shows the tests that ran
+    std::printf("> TestRelationshipMenuAndGateBytes\n"); TestRelationshipMenuAndGateBytes();
     std::printf("> TestCarEditor\n"); TestCarEditor();
     std::printf("> TestCarEditorShops\n"); TestCarEditorShops();
     std::printf("> TestCarEditorTools\n"); TestCarEditorTools();
