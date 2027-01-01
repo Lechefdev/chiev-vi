@@ -3635,6 +3635,67 @@ std::int32_t PedHasMoneyComponent(std::uint64_t lo, std::uint64_t hi) {
     return t_tickThread ? pguard::Has(pguard::kMoney, lo, hi) : pguard::kNotGameThread;
 }
 
+// Build 1794606036: resets the 0x50-byte wanted-vehicle snapshot in all 3 law slots (CPlayerWanted+0x56F0+i*0x1E0+0xE0)
+// and in every active crime/witness entry (CPlayerWanted+0x5FB0+i*0x2410+0x80+j*0x180) under the game's law mutex.
+struct LawVehHeatState {
+    void* (*resolve)(const std::uint64_t*) = nullptr;
+    void* (*getWanted)(void*) = nullptr;
+    void (*resetVehSnap)(void*) = nullptr;
+    void (*lock)(void*) = nullptr;
+    void (*unlock)(void*) = nullptr;
+    void* mutex = nullptr;
+} g_lawVehHeat;
+
+bool InstallLawVehHeat(std::uintptr_t base, std::size_t size, void* (*resolve)(const std::uint64_t*)) {
+    g_lawVehHeat = {};
+    if (!resolve || size < 0x07C332B0u) return false;
+    static constexpr std::uint8_t kGetWantedBytes[] = {
+        0x48, 0x85, 0xC9, 0x74, 0x0B, 0x8B, 0x89, 0x9C, 0x00, 0x00, 0x00, 0xE9, 0xE0, 0x1A, 0xC6, 0xFE, 0x31, 0xC0, 0xC3};
+    static constexpr std::uint8_t kResetVehBytes[] = {
+        0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x31, 0xFF, 0xC5, 0xF8, 0x57, 0xC0, 0x48, 0x89, 0xCE};
+    if (!pguard::SehMatch(base + 0x020A0320u, kGetWantedBytes, sizeof(kGetWantedBytes))) return false;
+    if (!pguard::SehMatch(base + 0x0037D8D0u, kResetVehBytes, sizeof(kResetVehBytes))) return false;
+    g_lawVehHeat.resolve = resolve;
+    g_lawVehHeat.getWanted = reinterpret_cast<void* (*)(void*)>(base + 0x020A0320u);
+    g_lawVehHeat.resetVehSnap = reinterpret_cast<void (*)(void*)>(base + 0x0037D8D0u);
+    g_lawVehHeat.lock = reinterpret_cast<void (*)(void*)>(base + 0x00004B40u);
+    g_lawVehHeat.unlock = reinterpret_cast<void (*)(void*)>(base + 0x04D9DAB0u);
+    g_lawVehHeat.mutex = reinterpret_cast<void*>(base + 0x07C332A0u);
+    return true;
+}
+
+std::int32_t SehLawClearVehicleHeat(const LawVehHeatState& s, const std::uint64_t* ref) {
+    bool locked = false;
+    __try {
+        void* ped = s.resolve(ref);
+        if (!ped) return -2;
+        auto* wanted = reinterpret_cast<std::uint8_t*>(s.getWanted(ped));
+        if (!wanted) return 0;
+        for (std::size_t i = 0; i < 3; ++i) s.resetVehSnap(wanted + 0x56F0u + i * 0x1E0u + 0xE0u);
+        s.lock(s.mutex);
+        locked = true;
+        for (std::size_t i = 0; i < 3; ++i) {
+            std::uint8_t* list = wanted + 0x5FB0u + i * 0x2410u;
+            const std::size_t count = list[1];
+            for (std::size_t j = 0; j < count; ++j) s.resetVehSnap(list + 0x80u + j * 0x180u);
+        }
+        s.unlock(s.mutex);
+        locked = false;
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (locked) s.unlock(s.mutex);
+        return -4;
+    }
+}
+
+std::int32_t LawClearVehicleHeat(std::uint64_t lo, std::uint64_t hi) {
+    if (!t_tickThread) return -7;
+    if (!g_lawVehHeat.resolve || !g_lawVehHeat.resetVehSnap) return -1;
+    if (lo == 0) return -2;
+    const std::uint64_t ref[2] = {lo, hi};
+    return SehLawClearVehicleHeat(g_lawVehHeat, ref);
+}
+
 // T2.4: the first live script instance running program `prog`, then the VM's
 // static formula on its thread. Read-only; no C++ objects with destructors here.
 std::uintptr_t SehStaticPtr(std::uintptr_t instances, std::uint32_t prog, std::uint32_t module, std::uint32_t field) {
@@ -4421,6 +4482,8 @@ private:
                 engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_PED_HAS_HEALTH_COMPONENT"), &PedHasHealthComponent);
             if (can & pguard::kCanMoney)
                 engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_PED_HAS_MONEY_COMPONENT"), &PedHasMoneyComponent);
+            if (InstallLawVehHeat(exe.image.begin, exe.image.size, entityResolve_))
+                engine_.Bind<std::int32_t(std::uint64_t, std::uint64_t)>(EngineHash("VI_LAW_CLEAR_VEHICLE_HEAT"), &LawClearVehicleHeat);
         }
         SHVI_LOG("gta6: %s", rep.log.c_str());
         InstallNativeTrace(t, exe.image.begin, exe.image.size);
